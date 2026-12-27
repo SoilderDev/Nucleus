@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 OUT=$PWD/build/tests
 ROOT=$OUT/root
 CFLAGS="-O1 -w -pthread"
-KINDS="static static-pie dynamic dynamic-nopie io debug dev block fs sysfs usb"
+KINDS="static static-pie dynamic dynamic-nopie io debug dev block fs sysfs usb media"
 
 rm -rf "$OUT"
 mkdir -p "$ROOT/tests"
@@ -27,7 +27,7 @@ cc $CFLAGS -static -no-pie -o "$ROOT/tests/static" tests/syscalls.c &
 cc $CFLAGS -static-pie -fPIE -o "$ROOT/tests/static-pie" tests/syscalls.c &
 cc $CFLAGS -pie -fPIE -o "$ROOT/tests/dynamic" tests/syscalls.c &
 cc $CFLAGS -no-pie -fno-pie -o "$ROOT/tests/dynamic-nopie" tests/syscalls.c &
-for name in io debug dev block fs sysfs usb; do
+for name in io debug dev block fs sysfs usb media; do
     cc $CFLAGS -static -no-pie -o "$ROOT/tests/$name" "tests/$name.c" &
 done
 wait
@@ -100,6 +100,24 @@ if have_tools; then
     set -- -drive "if=none,id=fs,format=raw,file=$FS_DISK" -device "ide-hd,drive=fs,$(place 1 "${DISKS#* }")" "$@"
 fi
 
+# An NVMe disk, a USB stick and a CD, for tests/media.c
+for name in "nvme NUCLEUS NVME DISK" "stick NUCLEUS USB STICK"; do
+    printf '%s\0' "${name#* }" >"$OUT/${name%% *}"
+    truncate -s 64M "$OUT/${name%% *}"
+done
+
+CD=$OUT/cd-root
+mkdir -p "$CD/d/1/2/3/4/5/6/7/8/9" "$CD/many"
+echo hello >"$CD/A long name.txt"
+chmod 640 "$CD/A long name.txt"
+touch -d @1000000000 "$CD/A long name.txt"
+echo deep >"$CD/d/1/2/3/4/5/6/7/8/9/deep"
+"$ROOT/tests/media" --random >"$CD/d/random"
+ln -s d/../d/ "$CD/link"
+: >"$CD/$(printf 'n%.0s' $(seq 250))"
+for number in $(seq 300); do echo "$number" >"$CD/many/file number $number"; done
+xorriso -as mkisofs -quiet -R -J -joliet-long -V NUCLEUS_CD -o "$OUT/cd" "$CD" 2>/dev/null
+
 timeout "${TIMEOUT:-120}" qemu-system-x86_64 -machine q35 -m 512M -smp 4 -display none -no-reboot \
     -serial "file:$OUT/log" -cdrom build/kernel.iso -boot d \
     -device piix3-ide,id=pata -drive "if=none,id=disk,format=raw,file=$OUT/disk" \
@@ -107,7 +125,9 @@ timeout "${TIMEOUT:-120}" qemu-system-x86_64 -machine q35 -m 512M -smp 4 -displa
     -device piix3-usb-uhci,id=usb -device usb-hub,bus=usb.0,port=1 -device usb-kbd,bus=usb.0,port=1.1 \
     -device usb-ehci,id=ehci -device usb-kbd,bus=ehci.0 -device usb-mouse,bus=ehci.0 \
     -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1 -device usb-kbd,bus=xhci.0,port=1.1 \
-    -drive if=none,id=stick,format=raw,file=null-co://,file.read-zeroes=on -device usb-storage,bus=xhci.0,drive=stick "$@" </dev/null || true
+    -drive "if=none,id=stick,format=raw,file=$OUT/stick" -device usb-storage,bus=xhci.0,drive=stick \
+    -drive "if=none,id=nvme,format=raw,file=$OUT/nvme" -device nvme,serial=nucleus-test,drive=nvme \
+    -drive "if=none,id=cd,media=cdrom,format=raw,file=$OUT/cd" -device ide-cd,bus=pata.1,drive=cd "$@" </dev/null || true
 grep -v '^\[' "$OUT/log" || true
 grep -q '^TESTS PASSED' "$OUT/log"
 

@@ -15,7 +15,8 @@
 #define MAX_TESTS 16
 
 static int is_late(const char* name) {
-    return !strcmp(name, "fs") || !strcmp(name, "sysfs") || !strcmp(name, "usb");
+    return !strcmp(name, "fs") || !strcmp(name, "sysfs") || !strcmp(name, "usb") ||
+           !strcmp(name, "media");
 }
 
 // Returns how many failed, and adds the number of programs to `total`
