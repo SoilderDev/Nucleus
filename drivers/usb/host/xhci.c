@@ -748,10 +748,8 @@ static int xhci_start(struct usb_hcd* hcd) {
     return 0;
 }
 
-static void xhci_stop(struct usb_hcd* hcd) {
+static void xhci_shutdown(struct usb_hcd* hcd) {
     struct xhci* xhci = to_xhci(hcd);
-
-    if (!usb_hcd_is_primary(hcd)) return;
 
     u64 flags = lock_acquire_irqsave(&xhci->lock);
     xhci->dead = true;
@@ -759,6 +757,14 @@ static void xhci_stop(struct usb_hcd* hcd) {
 
     del_timer_sync(&xhci->watchdog);
     halt(xhci);
+}
+
+static void xhci_stop(struct usb_hcd* hcd) {
+    struct xhci* xhci = to_xhci(hcd);
+
+    if (!usb_hcd_is_primary(hcd)) return;
+
+    xhci_shutdown(hcd);
     reset_controller(xhci);
     free_memory(xhci);
 }
@@ -776,6 +782,7 @@ static const struct hc_driver xhci_driver = {
     .reset = xhci_reset,
     .start = xhci_start,
     .stop = xhci_stop,
+    .shutdown = xhci_shutdown,
     .get_frame_number = xhci_get_frame_number,
     .urb_enqueue = xhci_urb_enqueue,
     .urb_dequeue = xhci_urb_dequeue,
@@ -870,6 +877,13 @@ static void xhci_remove(struct pci_dev* pdev) {
     usb_put_hcd(hcd);
 }
 
+static void xhci_pci_shutdown(struct pci_dev* pdev) {
+    struct usb_hcd* hcd = dev_get_drvdata(&pdev->dev);
+
+    if (hcd)
+        usb_hcd_shutdown(hcd);
+}
+
 static const struct pci_device_id xhci_ids[] = {
     { PCI_ANY_ID, PCI_ANY_ID, 0x0C0330, 0xFFFFFF },
     { 0 },
@@ -877,6 +891,7 @@ static const struct pci_device_id xhci_ids[] = {
 
 static struct pci_driver xhci_pci_driver = {
     .name = "xhci_hcd", .id_table = xhci_ids, .probe = xhci_probe, .remove = xhci_remove,
+    .shutdown = xhci_pci_shutdown,
 };
 
 static int xhci_init(void) {

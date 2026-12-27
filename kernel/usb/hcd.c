@@ -661,6 +661,14 @@ static int register_root_hub(struct usb_hcd* hcd) {
     return 0;
 }
 
+static void stop_polling(struct usb_hcd* hcd) {
+    hcd->state = HC_STATE_HALT;
+
+    // Twice, as it may just have started itself again
+    del_timer_sync(&hcd->rh_timer);
+    del_timer_sync(&hcd->rh_timer);
+}
+
 static void stop_hcd(struct usb_hcd* hcd) {
     hcd->registered = false;
 
@@ -677,11 +685,7 @@ static void stop_hcd(struct usb_hcd* hcd) {
         hcd->self.root_hub = NULL;
     }
 
-    hcd->state = HC_STATE_HALT;
-
-    // Twice, as it may just have started itself again
-    del_timer_sync(&hcd->rh_timer);
-    del_timer_sync(&hcd->rh_timer);
+    stop_polling(hcd);
     hcd->driver->stop(hcd);
 
     if (hcd->irq && usb_hcd_is_primary(hcd))
@@ -751,6 +755,15 @@ int usb_add_hcd(struct usb_hcd* hcd, u32 irq) {
         stop_hcd(hcd);
 
     return result;
+}
+
+void usb_hcd_shutdown(struct usb_hcd* hcd) {
+    if (hcd->shared_hcd)
+        stop_polling(hcd->shared_hcd);
+
+    stop_polling(hcd);
+    hcd->driver->shutdown(hcd);
+    pr_info("%s %s: stopped\n", hcd->driver->description, hcd->controller->name);
 }
 
 void usb_remove_hcd(struct usb_hcd* hcd) {

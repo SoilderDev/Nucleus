@@ -86,6 +86,9 @@ struct hc_driver {
     int (*reset)(struct usb_hcd* hcd);      // once, before anything else
     int (*start)(struct usb_hcd* hcd);
     void (*stop)(struct usb_hcd* hcd);
+    // The system goes down: the controller must not touch memory any more. Nothing is
+    // freed, as devices may still be in use. Only for the primary hcd.
+    void (*shutdown)(struct usb_hcd* hcd);
     int (*get_frame_number)(struct usb_hcd* hcd);
 
     // Transfers. Both can be called in an interrupt.
@@ -147,6 +150,7 @@ struct usb_hcd* usb_get_hcd(struct usb_hcd* hcd);
 void usb_put_hcd(struct usb_hcd* hcd);
 int usb_add_hcd(struct usb_hcd* hcd, u32 irq);
 void usb_remove_hcd(struct usb_hcd* hcd);
+void usb_hcd_shutdown(struct usb_hcd* hcd);     // the system goes down
 // The controller has failed
 void usb_hc_died(struct usb_hcd* hcd);
 
