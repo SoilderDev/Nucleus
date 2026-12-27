@@ -3,6 +3,7 @@
 
 #include <nucleus/block/blk_mq.h>
 #include <nucleus/dev/device.h>
+#include <nucleus/scsi/scsi.h>
 
 // What the drivers for ATA controllers have in common
 
@@ -43,6 +44,7 @@
 #define ATA_ID_WORDS       256
 #define ATA_MAX_SECTORS_28 256
 #define ATA_MAX_SECTORS_48 2048
+#define ATAPI_MAX_SECTORS  240
 #define ATA_LIMIT_28       (1ULL << 28)
 
 #define ATA_REQUEST_TIMEOUT (30 * TIMER_HZ)
@@ -52,7 +54,8 @@ struct ata_disk {
     int number;                     // on this port
     u16 id[ATA_ID_WORDS];           // the answer to IDENTIFY
     bool lba48;
-    struct gendisk* disk;
+    struct gendisk* disk;           // NULL before ata_add_disk()
+    struct scsi_device* sdev;
 };
 
 // ata_disk.c
@@ -64,13 +67,11 @@ bool ata_error_is_final(u8 status, u8 error);
 cstr ata_op_name(enum req_op op);
 // Creates /dev/sdX. `mode` is for the log, `queuedata` for the queue. No request may
 // have more pieces than max_segments, unless that is 0.
-int ata_add_disk(struct ata_disk* disk, struct device* host, struct blk_mq_tag_set* set, void* queuedata, cstr mode,
+int ata_add_disk(struct ata_disk* disk, struct scsi_host* host, struct blk_mq_tag_set* set, void* queuedata, cstr mode,
                  u32 max_segments);
 
-// ata_scsi.c: the devices in /sys that a disk belongs to. `port` is the number in
-// "ata1". Without a controller they are in /sys/devices. Return NULL on errors.
-struct device* ata_add_host(struct device* controller, int port, cstr driver);
-struct device* ata_add_scsi_device(struct device* host, const struct ata_disk* disk, int queue_depth, cstr model,
-                                   cstr revision);
+// ata_scsi.c: the SCSI host in /sys that a port appears as. `port` is the number in
+// "ata1". Without a controller it is in /sys/devices. Returns NULL on errors.
+struct scsi_host* ata_add_host(struct device* controller, int port, const struct scsi_host_ops* ops, void* priv);
 
 #endif // _ATA_H

@@ -1,0 +1,21 @@
+menu "SCSI devices"
+
+config BLK_DEV_SD
+	bool "Disks"
+	default y
+	select SCSI
+	help
+	  Disks that speak SCSI, such as USB sticks, USB disks and card
+	  readers. They appear as /dev/sda and so on, like ATA disks, which do
+	  not need this.
+
+config BLK_DEV_SR
+	bool "CD, DVD and Blu-ray drives"
+	default y
+	select SCSI
+	help
+	  Drives on SATA, IDE and USB. They appear as /dev/sr0 and so on. Discs
+	  can be read, but not written. For most discs you also want
+	  ISO9660_FS.
+
+endmenu

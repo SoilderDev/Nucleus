@@ -33,7 +33,7 @@ BDEV_ATTR(start, "%llu", bdev->start_sect);
 BDEV_ATTR(diskseq, "%llu", disk->diskseq);
 BDEV_ATTR(range, "%u", disk->minors);
 BDEV_ATTR(ext_range, "%u", disk->flags & GENHD_FL_NO_PART ? 1 : DISK_MAX_PARTS);
-FIXED_ATTR(removable, "0");
+BDEV_ATTR(removable, "%u", !!(disk->flags & GENHD_FL_REMOVABLE));
 FIXED_ATTR(hidden, "0");
 FIXED_ATTR(capability, "0");
 FIXED_ATTR(alignment_offset, "0");

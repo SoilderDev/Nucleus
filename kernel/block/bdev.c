@@ -1,4 +1,5 @@
 #include <nucleus/proc/signal.h>
+#include <nucleus/net/netlink.h>
 #include "internal.h"
 
 // Page cache ------------------------------------------------------------------
@@ -164,6 +165,21 @@ static void unclaim(struct block_device* bdev) {
         bdev->disk->partition_holders--;
 }
 
+// There is another medium in the drive. The disk is not in use, so nothing of the old one
+// is in the cache.
+static void reread_media(struct gendisk* disk) {
+    disk->media_changed = false;
+    page_mapping_register(&disk->part0->mapping);
+
+    if (!(disk->flags & GENHD_FL_NO_PART))
+        rescan_partitions(disk);
+
+    page_mapping_unregister(&disk->part0->mapping);
+#ifdef CONFIG_NETLINK
+    kobject_uevent(&disk->part0->dev, "change");
+#endif
+}
+
 int blkdev_get_by_dev(dev_t devt, u32 mode, void* holder, struct block_device** out) {
     struct block_device* bdev = bdev_lookup(devt);
     if (!bdev) return -ENXIO;
@@ -173,19 +189,26 @@ int blkdev_get_by_dev(dev_t devt, u32 mode, void* holder, struct block_device** 
 
     mutex_lock(&disk->open_mutex);
 
+    if (disk->dead)
+        result = -ENXIO;
+
+    if (!result && disk->fops->open)
+        result = disk->fops->open(disk, mode);
+
+    bool opened = !result;
+
+    if (opened && disk->media_changed)
+        reread_media(disk);
+
     // A partition can also have been deleted since
-    if (disk->dead || (bdev->partno && disk_get_part(disk, bdev->partno) != bdev))
+    if (!result && bdev->partno && disk_get_part(disk, bdev->partno) != bdev)
         result = -ENXIO;
 
     if (!result && holder)
         result = claim(bdev, holder);
 
-    if (!result && disk->fops->open) {
-        result = disk->fops->open(disk, mode);
-
-        if (result && holder)
-            unclaim(bdev);
-    }
+    if (result && opened && disk->fops->release)
+        disk->fops->release(disk);
 
     if (!result && !bdev->openers++) {
         page_mapping_register(&bdev->mapping);
@@ -263,7 +286,8 @@ ssize_t bdev_write(struct block_device* bdev, u64 pos, const void* buf, usize co
 
 static int blkdev_open(struct inode* inode, struct file* file) {
     struct block_device* bdev;
-    int result = blkdev_get_by_dev(inode->rdev, file->mode, file->flags & O_EXCL ? file : NULL, &bdev);
+    u32 mode = file->mode | (file->flags & O_NONBLOCK ? FMODE_NDELAY : 0);
+    int result = blkdev_get_by_dev(inode->rdev, mode, file->flags & O_EXCL ? file : NULL, &bdev);
 
     if (result) return result;
 

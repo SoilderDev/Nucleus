@@ -8,6 +8,7 @@
 // also exist without CONFIG_SYSFS, and then do nothing.
 
 struct kobject;
+struct sysfs_node;
 
 struct attribute {
     cstr name;
@@ -75,7 +76,23 @@ void sysfs_remove_link(struct kobject* kobj, cstr name);
 // The value has changed: wakes those who wait for that with poll()
 void sysfs_notify(struct kobject* kobj, cstr dir, cstr attr);
 
+// For attributes that remove their own object when they are written to. Removing waits for
+// calls of store() that are running, but not for one between these two. The object needs a
+// reference meanwhile.
+struct sysfs_node* sysfs_break_active_protection(struct kobject* kobj, const struct attribute* attr);
+void sysfs_unbreak_active_protection(struct sysfs_node* node);
+
 #else
+
+static inline struct sysfs_node* sysfs_break_active_protection(struct kobject* kobj, const struct attribute* attr) {
+    (void)kobj;
+    (void)attr;
+    return NULL;
+}
+
+static inline void sysfs_unbreak_active_protection(struct sysfs_node* node) {
+    (void)node;
+}
 
 static inline int sysfs_create_dir(struct kobject* kobj) {
     (void)kobj;

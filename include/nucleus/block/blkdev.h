@@ -60,11 +60,14 @@ struct block_device_operations {
     // bio_endio() when it is done.
     void (*submit_bio)(struct bio* bio);
 
-    // The rest is optional. `mode` is FMODE_READ and FMODE_WRITE.
+    // The rest is optional. `mode` is FMODE_READ, FMODE_WRITE and FMODE_NDELAY. open()
+    // sets disk->media_changed if there is another medium than before, but only while
+    // nobody else uses the disk.
     int  (*open)(struct gendisk* disk, u32 mode);
     void (*release)(struct gendisk* disk);
     int  (*ioctl)(struct block_device* bdev, u32 mode, u32 cmd, void* arg); // -ENOTTY: not mine
     int  (*getgeo)(struct gendisk* disk, struct hd_geometry* geo);
+    u32  (*last_session)(struct gendisk* disk); // of a CD: the block where it starts
     void (*free_disk)(struct gendisk* disk);    // no references are left
 };
 
@@ -75,7 +78,8 @@ struct queue_limits {
     u32 max_segments;
 };
 
-#define GENHD_FL_NO_PART 1          // has no partitions
+#define GENHD_FL_NO_PART   1        // has no partitions
+#define GENHD_FL_REMOVABLE 2        // the medium can be changed
 
 struct gendisk {
     // Set by the driver before add_disk(). Partitions get the minor numbers
@@ -96,6 +100,7 @@ struct gendisk {
     mutex_t open_mutex;             // opening, closing and partitions
     u32 open_partitions;
     u32 partition_holders;
+    bool media_changed;
     bool unflushed;                 // something was written since the last flush
     bool added;
     bool dead;
@@ -144,6 +149,11 @@ static inline u64 bdev_nr_bytes(struct block_device* bdev) {
 
 static inline u32 bdev_logical_block_size(struct block_device* bdev) {
     return bdev->disk->limits.logical_block_size;
+}
+
+// Whether anybody has the disk or a partition open. With disk->open_mutex, as in open().
+static inline bool disk_in_use(struct gendisk* disk) {
+    return disk->part0->openers || disk->open_partitions;
 }
 
 static inline bool bdev_read_only(struct block_device* bdev) {

@@ -296,3 +296,20 @@ void sysfs_notify(struct kobject* kobj, cstr dir, cstr attr) {
     node_put(node);
     node_put(parent);
 }
+
+struct sysfs_node* sysfs_break_active_protection(struct kobject* kobj, const struct attribute* attr) {
+    struct sysfs_node* node = find_get(kobj->sd, attr->name);
+
+    if (node)
+        node_deactivate(node);
+
+    return node;
+}
+
+void sysfs_unbreak_active_protection(struct sysfs_node* node) {
+    if (!node) return;
+
+    // The one who called store() will take it back
+    __atomic_add_fetch(&node->active, 1, __ATOMIC_RELAXED);
+    node_put(node);
+}

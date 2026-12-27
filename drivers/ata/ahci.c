@@ -139,6 +139,7 @@ struct ahci_port {
     struct ahci* ahci;
     volatile u8* regs;
     struct ata_disk info;
+    struct scsi_host* host;
     u64 reset_at;
     struct ahci_memory* memory;
     u64 memory_dma;
@@ -762,6 +763,8 @@ static void find_disks(struct ahci* ahci) {
     }
 }
 
+static const struct scsi_host_ops ahci_host_ops = { .name = "ahci" };
+
 static void start_disk(struct ahci_port* port) {
     static const cstr speeds[] = { "", " 1.5 Gb/s", " 3 Gb/s", " 6 Gb/s" };
     struct ahci* ahci = port->ahci;
@@ -800,9 +803,16 @@ static void start_disk(struct ahci_port* port) {
         return;
     }
 
+    port->host = ata_add_host(&ahci->pdev->dev, port->info.port, &ahci_host_ops, port);
+
+    if (!port->host) {
+        pr_err("ata%d: no memory for the disk\n", port->info.port);
+        return;
+    }
+
     port_write(port, PORT_IS, ~0U);
     port_write(port, PORT_IE, IRQ_ERRORS | IRQ_LINK | IRQ_DONE);
-    ata_add_disk(&port->info, ata_add_host(&ahci->pdev->dev, port->info.port, "ahci"), &port->set, port, mode,
+    ata_add_disk(&port->info, port->host, &port->set, port, mode,
                  MAX_PIECES);
 }
 

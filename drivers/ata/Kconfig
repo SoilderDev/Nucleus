@@ -2,6 +2,7 @@ menu "ATA disks"
 
 config ATA
 	bool
+	select SCSI
 
 config SATA_AHCI
 	bool "AHCI controllers (SATA)"

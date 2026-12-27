@@ -569,7 +569,7 @@ static bool identify(struct ata_device* dev) {
     return ata_is_disk(&dev->info);
 }
 
-static void add_disk_of(struct ata_device* dev, struct device* host) {
+static void add_disk_of(struct ata_device* dev, struct scsi_host* host) {
     struct ata_port* port = dev->port;
     const u16* id = dev->info.id;
     u8 modes = id[53] & 4 ? id[88] >> 8 : 0;        // the UDMA mode that is active
@@ -611,6 +611,8 @@ static void alloc_dma_memory(struct ata_port* port) {
         port->bounce = 0;
     }
 }
+
+static const struct scsi_host_ops ide_host_ops = { .name = "ata_ide" };
 
 static void probe_port(struct device* controller, u16 command, u16 control, u16 bus_master, u8 irq) {
     struct ata_port* port = kzalloc(sizeof(*port));
@@ -661,9 +663,9 @@ static void probe_port(struct device* controller, u16 command, u16 control, u16 
 
     outb(control, 0);
 
-    struct device* host = ata_add_host(controller, port->id, "ata_ide");
+    struct scsi_host* host = ata_add_host(controller, port->id, &ide_host_ops, port);
 
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 2 && host; i++) {
         if (port->devices[i].present)
             add_disk_of(&port->devices[i], host);
     }

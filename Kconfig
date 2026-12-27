@@ -15,6 +15,7 @@ config NOINIT_WARN
 
 source "kernel/fs/Kconfig"
 source "kernel/block/Kconfig"
+source "kernel/scsi/Kconfig"
 source "kernel/net/Kconfig"
 source "kernel/font/Kconfig"
 source "kernel/tty/Kconfig"
@@ -22,6 +23,7 @@ source "kernel/tty/Kconfig"
 menu "Drivers"
 
 source "drivers/ata/Kconfig"
+source "drivers/scsi/Kconfig"
 source "drivers/input/Kconfig"
 source "drivers/usb/Kconfig"
 source "drivers/video/Kconfig"

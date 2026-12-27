@@ -142,6 +142,7 @@ struct flock {
 
 #define FMODE_READ  1
 #define FMODE_WRITE 2
+#define FMODE_NDELAY 0100           // only for block devices: also without a medium
 
 struct inode;
 struct dentry;

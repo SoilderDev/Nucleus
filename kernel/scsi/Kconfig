@@ -1,0 +1,3 @@
+# Chosen by the drivers that need it
+config SCSI
+	bool

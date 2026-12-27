@@ -1,0 +1,1 @@
+obj-$(CONFIG_SCSI) += hosts.o lib.o scan.o disks.o ioctl.o

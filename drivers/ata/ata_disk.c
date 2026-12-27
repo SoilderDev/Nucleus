@@ -2,19 +2,23 @@
 #include <nucleus/errno.h>
 #include <nucleus/init.h>
 #include <nucleus/stdio.h>
+#include <nucleus/string.h>
+#include <nucleus/mem/slab.h>
 #include <nucleus/uaccess.h>
 #include "ata.h"
 
 // Disks as programs see them, no matter which driver talks to them
 
-#define SD_MINORS 16
 #define HDIO_GET_IDENTITY 0x030D
-#define SCSI_IOCTL_GET_IDLUN 0x5382
-#define SCSI_IOCTL_GET_BUS_NUMBER 0x5386
+
+// Belongs to the disk, which programs can still have open when the driver has another one
+struct ata_gendisk {
+    struct scsi_device* sdev;
+    int index;
+    u16 id[ATA_ID_WORDS];
+};
 
 static int next_port = 1;
-static int next_disk = 0;
-static int sd_major = 0;
 
 int ata_new_port(void) {
     return next_port++;
@@ -51,27 +55,28 @@ static int ata_getgeo(struct gendisk* disk, struct hd_geometry* geo) {
 }
 
 static int ata_ioctl(struct block_device* bdev, u32 mode, u32 cmd, void* arg) {
-    struct ata_disk* ata = bdev->disk->private_data;
+    struct ata_gendisk* own = bdev->disk->private_data;
 
     (void)mode;
 
-    if (cmd == HDIO_GET_IDENTITY) return copy_to_user(arg, ata->id, sizeof(ata->id)) ? -EFAULT : 0;
+    if (cmd == HDIO_GET_IDENTITY) return copy_to_user(arg, own->id, sizeof(own->id)) ? -EFAULT : 0;
 
     // Linux shows ATA disks as SCSI disks, and some programs ask for the address
-    if (cmd == SCSI_IOCTL_GET_IDLUN) {
-        u32 address[2] = { ata->number | (u32)(ata->port - 1) << 24, ata->port };
+    return scsi_ioctl(own->sdev, cmd, arg);
+}
 
-        return copy_to_user(arg, address, sizeof(address)) ? -EFAULT : 0;
-    }
+static void ata_free_disk(struct gendisk* disk) {
+    struct ata_gendisk* own = disk->private_data;
 
-    if (cmd == SCSI_IOCTL_GET_BUS_NUMBER) return put_user(ata->port - 1, (int*)arg) ? -EFAULT : 0;
-
-    return -ENOTTY;
+    scsi_disk_put_index(own->index);
+    put_device(&own->sdev->dev);
+    kfree(own);
 }
 
 static const struct block_device_operations ata_fops = {
     .ioctl = ata_ioctl,
     .getgeo = ata_getgeo,
+    .free_disk = ata_free_disk,
 };
 
 // Text in the identification has its bytes swapped and is filled with blanks
@@ -89,23 +94,7 @@ static void id_string(const u16* words, int count, char* out) {
     out[length] = '\0';
 }
 
-static void disk_name(int number, char* out, usize size) {
-    char letters[8];
-    int count = 0;
-
-    // sda to sdz, then sdaa
-    for (number++; number > 0; number /= 26)
-        letters[count++] = 'a' + --number % 26;
-
-    usize pos = snprintf(out, size, "sd");
-
-    while (count && pos + 1 < size)
-        out[pos++] = letters[--count];
-
-    out[pos] = '\0';
-}
-
-int ata_add_disk(struct ata_disk* ata, struct device* host, struct blk_mq_tag_set* set, void* queuedata, cstr mode,
+int ata_add_disk(struct ata_disk* ata, struct scsi_host* host, struct blk_mq_tag_set* set, void* queuedata, cstr mode,
                  u32 max_segments) {
     const u16* id = ata->id;
     char model[41], revision[9];
@@ -116,15 +105,39 @@ int ata_add_disk(struct ata_disk* ata, struct device* host, struct blk_mq_tag_se
 
     if (!sectors) return -ENODEV;
 
-    struct gendisk* disk = blk_mq_alloc_disk(set, queuedata);
-    if (!disk) return -ENOMEM;
+    id_string(id + 27, 20, model);
+    id_string(id + 23, 4, revision);
+    pr_info("ata%d.%02d: %s, %s%s\n", ata->port, ata->number, model, mode, ata->lba48 ? ", LBA48" : "");
 
-    ata->disk = disk;
-    disk->major = sd_major;
-    disk->first_minor = next_disk * SD_MINORS;
-    disk->minors = SD_MINORS;
+    if ((id[106] & 0xD000) == 0x5000) {
+        pr_warn("ata%d.%02d: logical blocks of this size are not supported\n", ata->port, ata->number);
+        return -EINVAL;
+    }
+
+    // The end of the revision says more, if it does not fit
+    usize length = strlen(revision);
+    struct ata_gendisk* own = kzalloc(sizeof(*own));
+    int index = scsi_disk_get_index();
+    struct gendisk* disk = own && index >= 0 ? blk_mq_alloc_disk(set, queuedata) : NULL;
+    struct scsi_device* sdev = disk ? scsi_add_emulated(host, ata->number, "ATA", model,
+                                                        length > 4 ? revision + length - 4 : revision,
+                                                        set->queue_depth) : NULL;
+
+    if (!sdev) {
+        if (index >= 0)
+            scsi_disk_put_index(index);
+
+        put_disk(disk);
+        kfree(own);
+        return -ENOMEM;
+    }
+
+    get_device(&sdev->dev);
+    own->sdev = sdev;
+    own->index = index;
+    memcpy(own->id, id, sizeof(own->id));
     disk->fops = &ata_fops;
-    disk->private_data = ata;
+    disk->private_data = own;
     disk->write_cache = id[85] & 0x20;
     disk->rotational = id[217] != 1;
     disk->limits.max_sectors = ata->lba48 ? ATA_MAX_SECTORS_48 : ATA_MAX_SECTORS_28;
@@ -136,33 +149,21 @@ int ata_add_disk(struct ata_disk* ata, struct device* host, struct blk_mq_tag_se
     if ((id[106] & 0xE000) == 0x6000)
         disk->limits.physical_block_size = SECTOR_SIZE << (id[106] & 0xF);
 
-    disk_name(next_disk, disk->disk_name, sizeof(disk->disk_name));
+    scsi_disk_set_name(disk, index);
     set_capacity(disk, sectors);
-    id_string(id + 27, 20, model);
-    id_string(id + 23, 4, revision);
-    pr_info("ata%d.%02d: %s, %s%s\n", ata->port, ata->number, model, mode, ata->lba48 ? ", LBA48" : "");
     pr_info("%s: %llu 512-byte logical blocks, %llu MiB\n", disk->disk_name, sectors, sectors / 2048);
 
-    if ((id[106] & 0xD000) == 0x5000) {
-        pr_warn("%s: logical blocks of this size are not supported\n", disk->disk_name);
+    // The interrupt handler can need them as soon as the disk is there
+    ata->disk = disk;
+    ata->sdev = sdev;
+
+    int result = device_add_disk(&sdev->dev, disk);
+
+    if (result < 0) {
+        ata->disk = NULL;
         put_disk(disk);
-        return -EINVAL;
+        scsi_remove_device(sdev);
     }
-
-    int result = device_add_disk(ata_add_scsi_device(host, ata, set->queue_depth, model, revision), disk);
-
-    if (result < 0)
-        put_disk(disk);
-    else
-        next_disk++;
 
     return result;
 }
-
-static int ata_init(void) {
-    sd_major = register_blkdev(SCSI_DISK0_MAJOR, "sd") < 0 ? 0 : SCSI_DISK0_MAJOR;
-
-    return 0;
-}
-
-subsys_initcall(ata_init);

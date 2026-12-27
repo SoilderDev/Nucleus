@@ -58,11 +58,13 @@ MODULES := \
 	kernel/net \
 	kernel/input \
 	kernel/usb \
+	kernel/scsi \
 	kernel/font \
 	kernel/video \
 	kernel/tty \
 	drivers/ata \
 	drivers/input \
+	drivers/scsi \
 	drivers/usb \
 	drivers/usb/host \
 	drivers/video \
