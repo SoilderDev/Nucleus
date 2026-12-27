@@ -54,4 +54,14 @@ config USB_MOUSE
 	  tablets that report a position, like the one of QEMU with
 	  -device usb-tablet.
 
+config USB_STORAGE
+	bool "Sticks, disks, card readers and CD drives"
+	default y
+	select SCSI
+	select BLK_DEV_SD
+	help
+	  Mass storage that uses the bulk-only transport, which are practically
+	  all devices but floppy drives. Disks appear as /dev/sda and so on, and
+	  CD drives as /dev/sr0 if their driver is there, too (BLK_DEV_SR).
+
 endif

@@ -1,2 +1,3 @@
 obj-$(CONFIG_USB_KBD) += usbkbd.o
 obj-$(CONFIG_USB_MOUSE) += usbmouse.o
+obj-$(CONFIG_USB_STORAGE) += storage.o

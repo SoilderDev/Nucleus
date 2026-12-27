@@ -85,6 +85,7 @@ struct usb_device {
     char devpath[16];               // ports on the way, such as "2.1"
     u32 route;                      // the same as numbers of 4 bits, for xHCI
     enum usb_device_state state;
+    bool configuring;               // its drivers are being replaced
     enum usb_device_speed speed;
     struct usb_tt* tt;              // NULL if none is needed
     int ttport;

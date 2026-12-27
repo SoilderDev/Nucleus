@@ -974,7 +974,7 @@ static int run_on_bus(struct usb_device* dev, int (*func)(struct usb_device*, in
     init_completion(&request.done);
 
     u64 flags = lock_acquire_irqsave(&request_lock);
-    bool possible = dev->state != USB_STATE_NOTATTACHED && !dev->bus->stopping;
+    bool possible = dev->state != USB_STATE_NOTATTACHED && !dev->configuring && !dev->bus->stopping;
 
     if (possible)
         list_add_tail(&request.node, &requests);
@@ -994,9 +994,14 @@ int usb_reset_device(struct usb_device* dev) {
 }
 
 static int do_set_configuration(struct usb_device* dev, int value) {
+    // The drivers have to go, and might wait for a request that only we can fulfil
+    __atomic_store_n(&dev->configuring, true, __ATOMIC_SEQ_CST);
+    cancel_requests(dev->bus, dev);
+
     mutex_lock(&dev->dev.lock);
     int result = usb_set_configuration(dev, value);
     mutex_unlock(&dev->dev.lock);
+    __atomic_store_n(&dev->configuring, false, __ATOMIC_SEQ_CST);
 
     return result;
 }

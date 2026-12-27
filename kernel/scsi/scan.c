@@ -70,6 +70,10 @@ void scsi_scan(struct scsi_host* host) {
 static int scan_thread(void* arg) {
     struct scsi_host* host = arg;
 
+    // In short steps, as it can be gone before that
+    for (u32 waited = 0; waited < host->scan_delay && !__atomic_load_n(&host->gone, __ATOMIC_SEQ_CST); waited += 20)
+        timer_sleep_ms(20);
+
     scsi_scan(host);
     complete(&host->scanned);
 

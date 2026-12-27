@@ -102,6 +102,7 @@ struct scsi_host {
     int number;
     u32 max_lun;                    // the highest number to try
     u32 max_sectors;                // in one command
+    u32 scan_delay;                 // ms, for devices that are not awake yet
     mutex_t lock;                   // held during a command
     bool gone;
 
@@ -153,7 +154,7 @@ static inline struct scsi_host* to_scsi_host(struct device* dev) {
 // Hosts ---------------------------------------------------------------------------------
 
 // The controller keeps one reference, which it drops with put_device(&host->dev). Set
-// max_lun and max_sectors before adding it.
+// what is needed of max_lun, max_sectors and scan_delay before adding it.
 struct scsi_host* scsi_alloc_host(const struct scsi_host_ops* ops, void* priv);
 int scsi_add_host(struct scsi_host* host, struct device* parent);
 // Looks for devices in the background
