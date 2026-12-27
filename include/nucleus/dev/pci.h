@@ -51,6 +51,7 @@ struct pci_driver {
     const struct pci_device_id* id_table;   // up to an entry with zeros
     int (*probe)(struct pci_dev* dev);
     void (*remove)(struct pci_dev* dev);
+    void (*shutdown)(struct pci_dev* dev);  // the power goes off or the system restarts
     struct device_driver driver;
 };
 
@@ -60,6 +61,7 @@ int pci_register_driver(struct pci_driver* driver);
 void pci_enable_device(struct pci_dev* dev);
 // Lets it read and write memory on its own
 void pci_set_master(struct pci_dev* dev);
+void pci_clear_master(struct pci_dev* dev);
 // The offset of a capability in the configuration space, or 0
 u8 pci_find_capability(struct pci_dev* dev, u8 id);
 

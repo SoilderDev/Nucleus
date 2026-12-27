@@ -46,6 +46,7 @@ struct device_driver {
     struct bus_type* bus;
     int (*probe)(struct device* dev);
     void (*remove)(struct device* dev);
+    void (*shutdown)(struct device* dev);   // the power goes off or the system restarts
     struct list_head node;
     struct kobject* dir;            // /sys/bus/BUS/drivers/NAME
 };
@@ -72,6 +73,7 @@ struct device {
     struct device_driver* tried;
     mutex_t lock;                   // held while a driver is bound or unbound
     bool gone;                      // no driver gets it any more
+    bool shut_down;
     dev_t devt;
     mode_t mode;
     bool is_block;
@@ -97,6 +99,7 @@ void driver_unregister(struct device_driver* drv);
 int device_claim(struct device* dev, struct device_driver* drv);
 void device_release_driver(struct device* dev, struct device_driver* drv);
 void device_attach(struct device* dev);         // looks for a driver once more
+void device_shutdown(void);                     // before the power goes off
 
 // The first device on a bus for which the function returns something else than 0, with
 // a reference, or NULL

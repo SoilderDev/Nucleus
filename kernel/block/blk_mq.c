@@ -81,6 +81,10 @@ static bool may_merge(struct request_queue* q, struct request* rq, u32 sectors, 
            rq->nr_segments + segments <= q->disk->limits.max_segments;
 }
 
+static bool fits_behind(struct request_queue* q, struct bio* first, struct bio* second) {
+    return limits_allow_gap(&q->disk->limits, &first->vecs[first->vcnt - 1], second->vecs[0].phys);
+}
+
 // Adds a bio to a waiting request for the sectors before or behind it
 static bool try_merge(struct request_queue* q, struct bio* bio) {
     struct request* rq;
@@ -93,6 +97,7 @@ static bool try_merge(struct request_queue* q, struct bio* bio) {
         bool before = bio->disk_sector + sectors == rq->sector;
 
         if ((!behind && !before) || !may_merge(q, rq, sectors, bio->vcnt)) continue;
+        if (behind ? !fits_behind(q, rq->last_bio, bio) : !fits_behind(q, bio, rq->bio)) continue;
 
         if (behind) {
             rq->last_bio->next = bio;

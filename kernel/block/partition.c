@@ -28,7 +28,10 @@ void put_partition(struct parsed_partitions* state, u32 partno, sector_t from, s
 
     state->parts[partno].from = from;
     state->parts[partno].size = size;
-    part_print(state, " %s%u", state->bdev->dev.name, partno);
+    cstr disk = state->bdev->dev.name;
+    char last = disk[strlen(disk) - 1];
+
+    part_print(state, last >= '0' && last <= '9' ? " %sp%u" : " %s%u", disk, partno);
 }
 
 void part_print(struct parsed_partitions* state, cstr fmt, ...) {

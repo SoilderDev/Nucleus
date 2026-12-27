@@ -30,8 +30,11 @@ void bio_put(struct bio* bio) {
 }
 
 bool bio_add_page(struct bio* bio, u64 phys, u32 len) {
+    const struct queue_limits* limits = &bio->bdev->disk->limits;
+
     if (bio->vcnt == bio->max_vecs) return false;
-    if (bio->size + len > (u64)bio->bdev->disk->limits.max_sectors << SECTOR_SHIFT) return false;
+    if (bio->size + len > (u64)limits->max_sectors << SECTOR_SHIFT) return false;
+    if (bio->vcnt && !limits_allow_gap(limits, &bio->vecs[bio->vcnt - 1], phys)) return false;
 
     bio->vecs[bio->vcnt++] = (struct bio_vec) { phys, len };
     bio->size += len;

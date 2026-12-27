@@ -653,6 +653,38 @@ void device_destroy(dev_t devt) {
     device_unregister(found);
 }
 
+void device_shutdown(void) {
+    for (;;) {
+        struct device* found = NULL;
+        struct device* dev;
+
+        mutex_lock(&device_lock);
+
+        // The last ones first, because they can depend on others
+        list_for_each_entry(dev, &all_devices, all_node) {
+            if (dev->driver && dev->driver->shutdown && !dev->shut_down)
+                found = dev;
+        }
+
+        if (found) {
+            found->shut_down = true;
+            get_device(found);
+        }
+
+        mutex_unlock(&device_lock);
+
+        if (!found) return;
+
+        mutex_lock(&found->lock);
+
+        if (found->driver)
+            found->driver->shutdown(found);
+
+        mutex_unlock(&found->lock);
+        put_device(found);
+    }
+}
+
 static int make_directories(void) {
     int result = kobject_core_init();
     if (result < 0) return result;

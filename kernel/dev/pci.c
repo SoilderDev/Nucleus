@@ -153,9 +153,17 @@ static void pci_remove(struct device* dev) {
         driver->remove(to_pci_dev(dev));
 }
 
+static void pci_shutdown(struct device* dev) {
+    struct pci_driver* driver = to_pci_driver(dev->driver);
+
+    if (driver->shutdown)
+        driver->shutdown(to_pci_dev(dev));
+}
+
 int pci_register_driver(struct pci_driver* driver) {
     driver->driver = (struct device_driver) {
         .name = driver->name, .bus = &pci_bus, .probe = pci_probe, .remove = pci_remove,
+        .shutdown = pci_shutdown,
     };
 
     return driver_register(&driver->driver);
@@ -216,6 +224,12 @@ void pci_enable_device(struct pci_dev* pdev) {
 
 void pci_set_master(struct pci_dev* pdev) {
     set_command(pdev, PCI_COMMAND_MASTER);
+}
+
+void pci_clear_master(struct pci_dev* pdev) {
+    u32 command = pci_read32(pdev->address, PCI_COMMAND) & 0xFFFF;
+
+    pci_write32(pdev->address, PCI_COMMAND, command & ~PCI_COMMAND_MASTER);
 }
 
 // Finding devices -----------------------------------------------------------------------

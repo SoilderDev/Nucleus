@@ -76,7 +76,17 @@ struct queue_limits {
     u32 physical_block_size;        // smallest one that needs no read before a write
     u32 max_sectors;                // per request
     u32 max_segments;
+    // If not 0, a request may only go from one piece of memory to another where both
+    // addresses have none of these bits, or where the second piece follows the first. For
+    // devices that get a list of pages, of which only the first and last can be partial.
+    u32 virt_boundary_mask;
 };
+
+static inline bool limits_allow_gap(const struct queue_limits* limits, const struct bio_vec* before, u64 phys) {
+    u64 end = before->phys + before->len;
+
+    return end == phys || !((end | phys) & limits->virt_boundary_mask);
+}
 
 #define GENHD_FL_NO_PART   1        // has no partitions
 #define GENHD_FL_REMOVABLE 2        // the medium can be changed

@@ -4,6 +4,8 @@
 #include <nucleus/arch/cpu.h>
 #include <nucleus/smp/smp.h>
 #include <nucleus/stdio.h>
+#include <nucleus/dev/device.h>
+#include <nucleus/util/workqueue.h>
 #include <generated/version.h>
 #include "internal.h"
 
@@ -354,10 +356,20 @@ SYSCALL_DEFINE3(getrandom, void*, user, usize, count, u32, flags) {
 
 static bool restart_on_cad = true;
 
+static void restart(struct work_struct* work) {
+    (void)work;
+
+    device_shutdown();
+    pr_notice("reboot: restarting system\n");
+    acpi_reboot();
+}
+
 void ctrl_alt_del(void) {
+    static struct work_struct work = { .func = restart };
+
+    // Devices cannot be shut down in the interrupt of the keyboard
     if (restart_on_cad) {
-        pr_notice("reboot: restarting system\n");
-        acpi_reboot();
+        schedule_work(&work);
         return;
     }
 
@@ -380,14 +392,15 @@ SYSCALL_DEFINE4(reboot, u32, magic1, u32, magic2, u32, cmd, void*, arg) {
 
     switch (cmd) {
     case LINUX_REBOOT_CMD_RESTART:
-        pr_notice("reboot: restarting system\n");
-        acpi_reboot();
+        restart(NULL);
         return -EIO;
     case LINUX_REBOOT_CMD_POWER_OFF:
+        device_shutdown();
         pr_notice("reboot: power down\n");
         acpi_poweroff();
         // fall through: without ACPI, halting is the best that can be done
     case LINUX_REBOOT_CMD_HALT:
+        device_shutdown();
         pr_notice("reboot: system halted\n");
         smp_stop_others();
         cpu_halt_forever();
