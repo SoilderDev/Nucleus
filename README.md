@@ -18,17 +18,17 @@ The current version is **1.0.0-rc1 (Kris)**. [Versions](CONTRIBUTING.md#versions
 | SMP | All CPUs started at boot, cross-CPU calls, TLB shootdown |
 | Processes | Threads, `fork`, `execve`, signals, futexes, copy-on-write, preemptive per-CPU scheduling of user programs |
 | Executables | ELF64, PIE and non-PIE, static or with an interpreter; `#!` scripts |
-| System calls | 208, with the numbers and structures of x86_64 Linux; see [the list](docs/syscalls.md) |
+| System calls | 209, with the numbers and structures of x86_64 Linux; see [the list](docs/syscalls.md) |
 | Debugging | `ptrace` for debuggers and tracers, without hardware breakpoints |
 | Filesystems | VFS with mounts, symlinks, permissions, `poll` and `epoll`; `ext2`, `vfat`, `msdos`, `ramfs`, `devtmpfs`, `devpts`, `proc` and `sysfs` |
-| Disks | ATA disks on IDE controllers, GPT and MBR partitions, page cache |
+| Disks | SATA disks on AHCI controllers with NCQ, ATA disks on IDE controllers, GPT and MBR partitions, page cache |
 | Devices | Bus/driver model with PCI, character and misc devices; `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom` |
 | Terminals | Virtual terminals on the screen, serial ports, pseudo terminals, job control |
 | Graphics | `/dev/fb0` from the bootloader or a driver for QEMU's VGA; BDF, PSF and TrueType fonts |
-| Input | `/dev/input/event0` and the console, from PS/2 and USB keyboards |
-| USB | Framework for all controller types, hubs, hotplug; drivers for xHCI (USB 3), UHCI and keyboards |
+| Input | Keyboards for the console, mice in `/dev/input/mice`, and `/dev/input/eventN` for both; PS/2 and USB |
+| USB | Framework for all controller types, hubs, hotplug; drivers for xHCI (USB 3), EHCI (USB 2), UHCI, keyboards, mice and tablets |
 | Sockets | UNIX and netlink |
-| Not started | AHCI, EHCI and network drivers, internet protocols |
+| Not started | Network drivers, internet protocols |
 
 ## Quick start
 

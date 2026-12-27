@@ -4,6 +4,8 @@
 #
 #   tests/run.sh [QEMU options]
 #
+# DISKS says how the two disks are attached: "ahci ide" (default), "ahci ahci" or
+# "ide ide".
 # Needs the C compiler of the host with static libraries, cpio and QEMU. The file
 # systems are only tested if sfdisk and the mkfs and fsck programs for ext2 and FAT
 # are there.
@@ -67,7 +69,13 @@ PARTITIONS="24 mkfs.ext2 -q -b 1024
 40 mkfs.fat -F 32 -s 1 -i 12345678
 12 mkfs.fat -F 16 -i 12345678"
 FS_DISK=
+DISKS=${DISKS:-ahci ide}
 PATH=$PATH:/usr/sbin:/sbin
+
+# The q35 machine has an AHCI controller with the buses ide.0 to ide.5
+place() {
+    if [ "$2" = ahci ]; then echo "bus=ide.$1"; else echo "bus=pata.0,unit=$1"; fi
+}
 
 have_tools() {
     for tool in sfdisk mkfs.ext2 e2fsck mkfs.fat fsck.fat; do
@@ -89,13 +97,13 @@ if have_tools; then
         dd if="$FS_DISK.$number" of="$FS_DISK" bs=1M seek="$start" conv=notrunc,sparse status=none
         start=$((start + size)) number=$((number + 1))
     done
-    set -- -drive "if=none,id=fs,format=raw,file=$FS_DISK" -device ide-hd,drive=fs,bus=pata.0,unit=1 "$@"
+    set -- -drive "if=none,id=fs,format=raw,file=$FS_DISK" -device "ide-hd,drive=fs,$(place 1 "${DISKS#* }")" "$@"
 fi
 
 timeout "${TIMEOUT:-120}" qemu-system-x86_64 -machine q35 -m 512M -smp 4 -display none -no-reboot \
-    -serial "file:$OUT/log" -cdrom build/kernel.iso \
+    -serial "file:$OUT/log" -cdrom build/kernel.iso -boot d \
     -device piix3-ide,id=pata -drive "if=none,id=disk,format=raw,file=$OUT/disk" \
-    -device ide-hd,drive=disk,bus=pata.0 \
+    -device "ide-hd,drive=disk,$(place 0 "${DISKS% *}")" \
     -device piix3-usb-uhci,id=usb -device usb-hub,bus=usb.0,port=1 -device usb-kbd,bus=usb.0,port=1.1 \
     -device usb-ehci,id=ehci -device usb-kbd,bus=ehci.0 -device usb-mouse,bus=ehci.0 \
     -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1 -device usb-kbd,bus=xhci.0,port=1.1 \

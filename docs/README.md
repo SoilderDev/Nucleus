@@ -15,7 +15,7 @@
 | [Processes and scheduling](processes.md) | Running programs, ELF loader, scheduler, signals, `ptrace` |
 | [System calls](syscalls.md) | Linux compatibility, adding and testing calls |
 | [Devices](devices.md) | Adding drivers and options, driver model, character, misc and PCI devices |
-| [Block devices](block.md) | Disks, partitions, the page cache, the ATA driver |
+| [Block devices](block.md) | Disks, partitions, the page cache, the ATA drivers |
 | [Terminals](terminals.md) | Virtual, serial and pseudo terminals, the system console |
 | [Framebuffers and fonts](graphics.md) | `/dev/fb0`, drawing, font formats |
 | [Input devices](input.md) | Keyboards, `/dev/input` |

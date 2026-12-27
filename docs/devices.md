@@ -6,7 +6,7 @@
 
 | Framework | Drivers |
 |---|---|
-| [Block devices](block.md) | `drivers/ata/ata_ide.c` |
+| [Block devices](block.md) | `drivers/ata/ahci.c`, `ata_ide.c` |
 | [Input](input.md) | `drivers/input/ps2kbd.c`, `ps2mouse.c` |
 | [Framebuffer](graphics.md) | `drivers/video/limine_fb.c`, `bochs_fb.c`, `virtual_fb.c` |
 | [Terminals](terminals.md) | `drivers/tty/serial8250.c` |

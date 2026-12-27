@@ -51,12 +51,13 @@ test: $(BUSYBOX) $(TEST_DISK)
 	if grep -q '^CONFIG_USB_XHCI_HCD=y' $(CONFIG_FILE); then usb="-device qemu-xhci,id=usb"; \
 	elif grep -q '^CONFIG_USB_EHCI_HCD=y' $(CONFIG_FILE); then usb="-device usb-ehci,id=usb"; \
 	elif grep -q '^CONFIG_USB_UHCI_HCD=y' $(CONFIG_FILE); then usb="-device piix3-usb-uhci,id=usb"; fi; \
+	disk="-device piix3-ide,id=pata -device ide-hd,drive=disk,bus=pata.0"; \
+	if grep -q '^CONFIG_SATA_AHCI=y' $(CONFIG_FILE); then disk="-device ide-hd,drive=disk,bus=ide.0"; fi; \
 	if [ "$$usb" ] && grep -q '^CONFIG_USB_KBD=y' $(CONFIG_FILE); then usb="$$usb -device usb-kbd,bus=usb.0"; fi; \
 	qemu-system-x86_64 -machine q35 -accel kvm -accel tcg -cpu max -m 1G -smp 4 \
 		-cdrom $(BUILD_DIR)/kernel.iso -boot d \
 		-serial mon:stdio -debugcon file:$(TEST_DIR)/kernel.log \
-		-device piix3-ide,id=pata -drive if=none,id=disk,format=raw,file=$(TEST_DISK) \
-		-device ide-hd,drive=disk,bus=pata.0 \
+		-drive if=none,id=disk,format=raw,file=$(TEST_DISK) $$disk \
 		$$usb $(QEMUFLAGS)
 
 .PHONY: test

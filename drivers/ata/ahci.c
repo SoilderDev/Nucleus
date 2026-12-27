@@ -6,6 +6,7 @@
 #include <nucleus/dev/pci.h>
 #include <nucleus/irq/irq.h>
 #include <nucleus/mem/dma.h>
+#include <nucleus/mem/pmm.h>
 #include <nucleus/mem/slab.h>
 #include <nucleus/mem/vmalloc.h>
 #include <nucleus/proc/sched.h>
@@ -18,6 +19,12 @@
 // Each port has one disk and a list of 32 slots for commands in memory. The driver fills
 // a slot and sets its bit in a register, and the controller clears it when the command is
 // done.
+//
+// If the disk supports it (NCQ), it gets many commands and chooses their order. It cannot
+// mix them with others, such as FLUSH, so those wait in a list until all are done.
+//
+// After an error, nobody knows which commands are finished. A thread then resets the disk
+// and repeats them one by one, which also shows which one is the problem.
 
 // Registers of the controller [3.1]
 #define HOST_CAP    0x00
@@ -91,7 +98,13 @@
 #define EMPTY_MS    200
 #define READY_MS    10000           // a disk may have to start its motor
 #define COMMAND_MS  10000
+#define REQUEST_MS  30000
+#define MAX_TRIES   4
+#define MAX_NCQ_ERRORS 3
 #define LOW_MEMORY  (1ULL << 32)
+#define BOUNCE_BYTES (ATA_MAX_SECTORS_48 * SECTOR_SIZE)
+
+extern u64 hhdm_offset;
 
 struct ahci_header {
     u32 options;                    // length of the FIS, direction, number of pieces
@@ -126,10 +139,29 @@ struct ahci_port {
     struct ahci* ahci;
     volatile u8* regs;
     struct ata_disk info;
+    u64 reset_at;
     struct ahci_memory* memory;
     u64 memory_dma;
     struct ahci_table* tables[MAX_SLOTS];
     u8 status, error;               // of the last command that has failed
+    struct blk_mq_tag_set set;
+    void* bounce;                   // for controllers that cannot reach all memory
+    u64 bounce_dma;
+
+    spinlock_t lock;
+    struct request* running[MAX_SLOTS];
+    u32 active;                     // slots in use
+    bool queued;                    // these are NCQ commands
+    bool ncq;                       // use them
+    int ncq_errors;
+    struct list_head waiting;       // for others to finish
+    bool offline;                   // has stopped to answer
+
+    // The thread takes over after errors
+    bool recovering;
+    bool timed_out;
+    u32 events, link_errors;
+    wait_queue_head_t wait;
 };
 
 struct ahci {
@@ -195,17 +227,17 @@ static void begin_reset(struct ahci_port* port) {
 
     port_write(port, PORT_CMD, command | CMD_POWER | CMD_SPIN_UP | CMD_ACTIVE | CMD_RECEIVE);
     port_write(port, PORT_SCTL, LINK_NO_SLEEP | LINK_RESET);
+    timer_sleep_ms(2);
+    port_write(port, PORT_SCTL, LINK_NO_SLEEP);
+    port->reset_at = timer_ticks();
 }
 
 static bool finish_reset(struct ahci_port* port) {
-    timer_sleep_ms(2);
-    port_write(port, PORT_SCTL, LINK_NO_SLEEP);
-
-    for (u32 waited = 0;; waited++) {
+    for (;;) {
         u32 link = port_read(port, PORT_SSTS) & LINK_MASK;
 
         if (link == LINK_UP) break;
-        if (waited >= (link ? LINK_MS : EMPTY_MS)) return false;
+        if (timer_ticks() - port->reset_at >= (link ? LINK_MS : EMPTY_MS)) return false;
 
         timer_sleep_ms(1);
     }
@@ -285,6 +317,14 @@ static bool run_polled(struct ahci_port* port, u32 ms) {
     return done && !failed && !(task & (ATA_STATUS_ERR | ATA_STATUS_DF));
 }
 
+// Leaves the answer in port->memory->id
+static bool read_id(struct ahci_port* port) {
+    set_piece(port, 0, 0, port->memory_dma + __builtin_offsetof(struct ahci_memory, id), sizeof(port->memory->id));
+    set_command(port, 0, ATA_CMD_IDENTIFY, 0, 0, 0, 0, false, 1);
+
+    return run_polled(port, COMMAND_MS);
+}
+
 static bool identify(struct ahci_port* port) {
     u32 signature = port_read(port, PORT_SIG);
 
@@ -295,10 +335,7 @@ static bool identify(struct ahci_port* port) {
     }
 
     for (int i = 0; i < 3; i++) {
-        set_piece(port, 0, 0, port->memory_dma + __builtin_offsetof(struct ahci_memory, id), sizeof(port->info.id));
-        set_command(port, 0, ATA_CMD_IDENTIFY, 0, 0, 0, 0, false, 1);
-
-        if (run_polled(port, COMMAND_MS)) {
+        if (read_id(port)) {
             memcpy(port->info.id, port->memory->id, sizeof(port->info.id));
             return ata_is_disk(&port->info);
         }
@@ -318,6 +355,7 @@ static void free_port(struct ahci_port* port) {
         dma_free_coherent(port->tables[i], sizeof(struct ahci_table));
 
     dma_free_coherent(port->memory, sizeof(struct ahci_memory));
+    dma_free_coherent(port->bounce, BOUNCE_BYTES);
     kfree(port);
 }
 
@@ -325,6 +363,9 @@ static struct ahci_port* alloc_port(struct ahci* ahci, int index) {
     struct ahci_port* port = kzalloc(sizeof(*port));
     if (!port) return NULL;
 
+    lock_init(&port->lock);
+    INIT_LIST_HEAD(&port->waiting);
+    init_waitqueue_head(&port->wait);
     port->ahci = ahci;
     port->regs = ahci->regs + HOST_PORTS + index * PORT_SIZE;
     port->memory = dma_alloc_coherent(sizeof(struct ahci_memory), ahci->mask, &port->memory_dma);
@@ -347,6 +388,311 @@ static struct ahci_port* alloc_port(struct ahci* ahci, int index) {
     free_port(port);
 
     return NULL;
+}
+
+// Requests ------------------------------------------------------------------------------------
+
+static void copy_bounce(struct ahci_port* port, struct request* rq) {
+    u8* bounce = port->bounce;
+    struct req_iterator iter;
+    struct bio_vec* vec;
+
+    rq_for_each_segment(vec, rq, iter) {
+        void* data = (void*)(vec->phys + hhdm_offset);
+
+        if (rq->op == REQ_OP_WRITE)
+            memcpy(bounce, data, vec->len);
+        else
+            memcpy(data, bounce, vec->len);
+
+        bounce += vec->len;
+    }
+}
+
+static void fill_slot(struct ahci_port* port, int slot, struct request* rq, bool queued) {
+    bool writing = rq->op == REQ_OP_WRITE;
+    struct req_iterator iter;
+    struct bio_vec* vec;
+    u32 pieces = 0;
+
+    if (rq->op == REQ_OP_FLUSH) {
+        set_command(port, slot, port->info.lba48 ? ATA_CMD_FLUSH_EXT : ATA_CMD_FLUSH, 0, 0, 0, 0, false, 0);
+        return;
+    }
+
+    if (port->bounce) {
+        if (writing)
+            copy_bounce(port, rq);
+
+        set_piece(port, slot, pieces++, port->bounce_dma, rq->nr_sectors * SECTOR_SIZE);
+    } else {
+        rq_for_each_segment(vec, rq, iter)
+            set_piece(port, slot, pieces++, vec->phys, vec->len);
+    }
+
+    if (queued) {
+        // The number of sectors is where others have the features, and the slot is there
+        set_command(port, slot, writing ? ATA_CMD_WRITE_FPDMA : ATA_CMD_READ_FPDMA, ATA_DEVICE_LBA, rq->sector,
+                    slot << 3, rq->nr_sectors, writing, pieces);
+    } else if (ata_needs_ext(&port->info, rq)) {
+        set_command(port, slot, writing ? ATA_CMD_WRITE_DMA_EXT : ATA_CMD_READ_DMA_EXT, ATA_DEVICE_LBA, rq->sector,
+                    rq->nr_sectors, 0, writing, pieces);
+    } else {
+        // The upper 4 bits of the address are with the device
+        set_command(port, slot, writing ? ATA_CMD_WRITE_DMA : ATA_CMD_READ_DMA,
+                    ATA_DEVICE_LBA | (rq->sector >> 24 & 0xF), rq->sector & 0xFFFFFF, rq->nr_sectors & 0xFF, 0,
+                    writing, pieces);
+    }
+}
+
+// Starts what can run now. The lock is held.
+static void start_waiting(struct ahci_port* port) {
+    while (!list_empty(&port->waiting) && !port->recovering) {
+        struct request* rq = list_entry(port->waiting.next, struct request, node);
+        bool queued = port->ncq && rq->op != REQ_OP_FLUSH;
+
+        if (port->active && !(queued && port->queued)) return;
+
+        // There is one, because the queue is not deeper
+        int slot = __builtin_ctz(~port->active);
+
+        list_del(&rq->node);
+        port->running[slot] = rq;
+        port->active |= 1U << slot;
+        port->queued = queued;
+        fill_slot(port, slot, rq, queued);
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+
+        if (queued)
+            port_write(port, PORT_SACT, 1U << slot);
+
+        port_write(port, PORT_CI, 1U << slot);
+    }
+}
+
+// Lets the thread deal with a problem. The lock is held.
+static void start_recovery(struct ahci_port* port, u32 events, bool timed_out) {
+    u32 task = port_read(port, PORT_TFD);
+
+    port_write(port, PORT_IE, 0);
+    port->status = task;
+    port->error = task >> 8;
+    port->events = events;
+    port->link_errors = port_read(port, PORT_SERR);
+    port->timed_out = timed_out;
+    __atomic_store_n(&port->recovering, true, __ATOMIC_RELEASE);
+    wake_up_all(&port->wait);
+}
+
+static void ahci_queue_rq(struct request* rq) {
+    struct ahci_port* port = rq->queue->queuedata;
+    u64 flags = lock_acquire_irqsave(&port->lock);
+    bool offline = port->offline;
+
+    if (!offline) {
+        list_add_tail(&rq->node, &port->waiting);
+        start_waiting(port);
+    }
+
+    lock_release_irqrestore(&port->lock, flags);
+
+    if (offline)
+        blk_mq_end_request(rq, -EIO);
+}
+
+static void ahci_timeout(struct request* rq) {
+    struct ahci_port* port = rq->queue->queuedata;
+    u64 flags = lock_acquire_irqsave(&port->lock);
+
+    if (!port->recovering && (port->active || !list_empty(&port->waiting)))
+        start_recovery(port, 0, true);
+
+    lock_release_irqrestore(&port->lock, flags);
+}
+
+static const struct blk_mq_ops ahci_mq_ops = {
+    .queue_rq = ahci_queue_rq,
+    .timeout = ahci_timeout,
+};
+
+static void port_interrupt(struct ahci_port* port) {
+    struct request* done[MAX_SLOTS];
+    int count = 0;
+    u64 flags = lock_acquire_irqsave(&port->lock);
+
+    // The thread looks at the events itself
+    if (!port->recovering) {
+        u32 events = port_read(port, PORT_IS);
+
+        port_write(port, PORT_IS, events);
+
+        // A bit is only cleared after success, also if another command has failed
+        u32 finished = port->active & ~(port_read(port, PORT_CI) | port_read(port, PORT_SACT));
+
+        // Without NCQ, that is not so sure
+        if ((events & IRQ_ERRORS) && !port->queued)
+            finished = 0;
+
+        port->active &= ~finished;
+
+        for (; finished; finished &= finished - 1) {
+            struct request* rq = port->running[__builtin_ctz(finished)];
+
+            if (port->bounce && rq->op == REQ_OP_READ)
+                copy_bounce(port, rq);
+
+            done[count++] = rq;
+        }
+
+        if (events & (IRQ_ERRORS | IRQ_LINK))
+            start_recovery(port, events, false);
+        else
+            start_waiting(port);
+    }
+
+    lock_release_irqrestore(&port->lock, flags);
+
+    for (int i = 0; i < count; i++)
+        blk_mq_end_request(done[i], 0);
+}
+
+static void ahci_interrupt(interrupt_frame_t* frame, void* ctx) {
+    struct ahci* ahci = ctx;
+    u32 ports = host_read(ahci, HOST_IS);
+
+    (void)frame;
+
+    for (u32 left = ports; left; left &= left - 1) {
+        struct ahci_port* port = ahci->ports[__builtin_ctz(left)];
+
+        if (port)
+            port_interrupt(port);
+    }
+
+    // Only now, because it stays set while a port has something to say
+    if (ports)
+        host_write(ahci, HOST_IS, ports);
+}
+
+// Error recovery ------------------------------------------------------------------------------
+
+// Resets the disk. Somebody may have put another one there, which must not be written to.
+static bool restore_disk(struct ahci_port* port) {
+    if (!reset_port(port) && !reset_port(port)) return false;
+    if (!read_id(port) && !(reset_port(port) && read_id(port))) return false;
+
+    // Serial number and model
+    return !memcmp(port->memory->id + 10, port->info.id + 10, 20) &&
+           !memcmp(port->memory->id + 27, port->info.id + 27, 40);
+}
+
+// Tries a request alone, until it works or there is no hope
+static int repeat(struct ahci_port* port, struct request* rq) {
+    for (int i = 0; i < MAX_TRIES && !port->offline; i++) {
+        fill_slot(port, 0, rq, false);
+
+        if (run_polled(port, REQUEST_MS)) {
+            if (port->bounce && rq->op == REQ_OP_READ)
+                copy_bounce(port, rq);
+
+            return 0;
+        }
+
+        pr_err("ata%d.00: %s failed, sector %llu: status 0x%02x, error 0x%02x\n", port->info.port,
+               ata_op_name(rq->op), rq->sector, port->status, port->error);
+
+        bool final = ata_error_is_final(port->status, port->error);
+
+        port->offline = !restore_disk(port);
+
+        // One more attempt can still help for a sector that is hard to read
+        if (final && i) break;
+    }
+
+    pr_err("%s: I/O error, sector %llu\n", port->info.disk->disk_name, rq->sector);
+
+    return -EIO;
+}
+
+static void recover(struct ahci_port* port) {
+    struct list_head waiting;
+    u64 flags = lock_acquire_irqsave(&port->lock);
+    u32 active = port->active;
+    bool failed = false;
+    int count = 0;
+
+    for (u32 left = active; left; left &= left - 1)
+        count++;
+
+    port->active = 0;
+    lock_release_irqrestore(&port->lock, flags);
+    pr_err("ata%d.00: %s, commands: %d, events 0x%x, status 0x%02x, error 0x%02x, link errors 0x%x\n",
+           port->info.port, port->timed_out ? "timeout" : port->events & IRQ_LINK ? "connection lost" : "error",
+           count, port->events, port->status, port->error, port->link_errors);
+    port->offline = !restore_disk(port);
+
+    for (u32 left = active; left; left &= left - 1) {
+        struct request* rq = port->running[__builtin_ctz(left)];
+
+        del_timer_sync(&rq->timer);
+
+        int result = repeat(port, rq);
+
+        failed |= result != 0;
+        blk_mq_end_request(rq, result);
+    }
+
+    // If all work alone, NCQ may be the problem
+    if (active && port->queued && !failed && !(port->events & IRQ_LINK) && port->ncq &&
+        ++port->ncq_errors == MAX_NCQ_ERRORS) {
+        pr_warn("ata%d.00: too many errors, using one command at a time\n", port->info.port);
+        port->ncq = false;
+    }
+
+    if (port->offline) {
+        pr_err("ata%d.00: does not answer any more, disabled\n", port->info.port);
+        stop_port(port);
+    }
+
+    INIT_LIST_HEAD(&waiting);
+    flags = lock_acquire_irqsave(&port->lock);
+    port->recovering = false;
+
+    struct request* rq;
+    struct request* next;
+
+    list_for_each_entry_safe(rq, next, &port->waiting, node) {
+        if (port->offline) {
+            list_del(&rq->node);
+            list_add_tail(&rq->node, &waiting);
+        } else {
+            mod_timer(&rq->timer, timer_ticks() + port->set.timeout);
+        }
+    }
+
+    if (!port->offline) {
+        port_write(port, PORT_IE, IRQ_ERRORS | IRQ_LINK | IRQ_DONE);
+        start_waiting(port);
+    }
+
+    lock_release_irqrestore(&port->lock, flags);
+
+    while (!list_empty(&waiting)) {
+        rq = list_entry(waiting.next, struct request, node);
+        list_del(&rq->node);
+        blk_mq_end_request(rq, -EIO);
+    }
+}
+
+static int recovery_thread(void* arg) {
+    struct ahci_port* port = arg;
+
+    for (;;) {
+        if (!wait_event_interruptible(port->wait, __atomic_load_n(&port->recovering, __ATOMIC_ACQUIRE)))
+            recover(port);
+    }
+
+    return 0;
 }
 
 // Controllers --------------------------------------------------------------------------------
@@ -406,10 +752,7 @@ static void find_disks(struct ahci* ahci) {
 
         port->info.port = ata_new_port();
 
-        if (finish_reset(port) && identify(port)) {
-            pr_info("ata%d: disk\n", port->info.port);
-            continue;
-        }
+        if (finish_reset(port) && identify(port)) continue;
 
         ahci->ports[i] = NULL;
 
@@ -417,6 +760,50 @@ static void find_disks(struct ahci* ahci) {
         if (stop_port(port))
             free_port(port);
     }
+}
+
+static void start_disk(struct ahci_port* port) {
+    static const cstr speeds[] = { "", " 1.5 Gb/s", " 3 Gb/s", " 6 Gb/s" };
+    struct ahci* ahci = port->ahci;
+    const u16* id = port->info.id;
+    u32 speed = port_read(port, PORT_SSTS) >> 4 & 0xF;
+    char mode[40];
+    int depth = 1;
+
+    if (!(ahci->caps & CAP_64BIT) && (u64)pmm_get_end_of_memory() > LOW_MEMORY) {
+        port->bounce = dma_alloc_coherent(BOUNCE_BYTES, ahci->mask, &port->bounce_dma);
+
+        if (!port->bounce) {
+            pr_err("ata%d: no memory for the disk\n", port->info.port);
+            return;
+        }
+    }
+
+    // Word 76 is only valid if it is not all ones, and there is only one bounce buffer
+    if ((ahci->caps & CAP_NCQ) && port->info.lba48 && !port->bounce && id[76] != 0xFFFF && (id[76] & 0x100)) {
+        port->ncq = true;
+        depth = (id[75] & 0x1F) + 1;
+
+        if (depth > ahci->slots)
+            depth = ahci->slots;
+    }
+
+    snprintf(mode, sizeof(mode), "SATA%s, %d command%s", speed < 4 ? speeds[speed] : "", depth, depth > 1 ? "s" : "");
+    port->set.ops = &ahci_mq_ops;
+    port->set.queue_depth = depth;
+    port->set.timeout = ATA_REQUEST_TIMEOUT;
+    port->set.driver_data = port;
+    blk_mq_init_tag_set(&port->set);
+
+    if (kernel_thread(recovery_thread, port, "ata_eh", -1) < 0) {
+        pr_err("ata%d: no memory for the disk\n", port->info.port);
+        return;
+    }
+
+    port_write(port, PORT_IS, ~0U);
+    port_write(port, PORT_IE, IRQ_ERRORS | IRQ_LINK | IRQ_DONE);
+    ata_add_disk(&port->info, ata_add_host(&ahci->pdev->dev, port->info.port, "ahci"), &port->set, port, mode,
+                 MAX_PIECES);
 }
 
 static int ahci_probe(struct pci_dev* pdev) {
@@ -451,6 +838,20 @@ static int ahci_probe(struct pci_dev* pdev) {
     pr_info("ahci %s: AHCI %d.%d, %d commands%s, ports 0x%x\n", pdev->dev.name, version >> 16, version >> 8 & 0xFF,
             ahci->slots, ahci->caps & CAP_NCQ ? ", NCQ" : "", host_read(ahci, HOST_PI));
     find_disks(ahci);
+
+    if (pci_alloc_irq_vectors(pdev, 1, 1, PCI_IRQ_ALL_TYPES) < 1 ||
+        !irq_register(pci_irq_vector(pdev, 0), ahci_interrupt, ahci, "ahci")) {
+        pr_err("ahci %s: cannot set up the interrupt\n", pdev->dev.name);
+        return -EIO;
+    }
+
+    host_write(ahci, HOST_IS, ~0U);
+    host_write(ahci, HOST_GHC, GHC_AHCI | GHC_IRQ);
+
+    for (int i = 0; i < MAX_PORTS; i++) {
+        if (ahci->ports[i])
+            start_disk(ahci->ports[i]);
+    }
 
     return 0;
 }

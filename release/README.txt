@@ -70,9 +70,11 @@ GOOD TO KNOW
 
 - Your disks are not touched unless you mount them yourself. If you do, use
   read-only mode:  mount -o ro /dev/sda1 /mnt
-  FAT and ext2 work. Most disks do not appear at all, because there are only
-  drivers for old IDE disks so far, not for SATA (AHCI), NVMe or USB.
-- There is no network, sound or mouse yet.
+  FAT and ext2 work. SATA and old IDE disks appear as /dev/sda and so on.
+  There are no drivers for NVMe disks and USB sticks yet.
+- A PS/2 or USB mouse works, but only programs that read /dev/input/mice see
+  it. Try:  hexdump -C /dev/input/mice
+- There is no network or sound yet.
 - If it stops with a "kernel panic", take a photo of the screen. The lines
   above that message are the important ones.
 

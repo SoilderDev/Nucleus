@@ -18,20 +18,22 @@ The structure and names follow Linux:
 | `blk_mq.c` | Request queues: merging, order, timeouts |
 | `sysfs.c` | Attributes in `/sys/block` |
 | `kernel/mem/filemap.c` | The page cache |
-| `drivers/ata/ata_ide.c`, `ata_scsi.c` | ATA disks, and how they appear in `/sys` |
+| `drivers/ata/ahci.c`, `ata_ide.c` | Drivers for ATA controllers |
+| `drivers/ata/ata_disk.c`, `ata_scsi.c` | What they have in common: `/dev/sda`, and how disks appear in `/sys` |
 
 ## Trying it
 
-Create a disk and attach it to an IDE controller. QEMU's `q35` machine connects disks to an AHCI controller otherwise, for which there is no driver:
+Create a disk and attach it. QEMU's `q35` machine has an AHCI controller with the buses `ide.0` to `ide.5`:
 
 ```sh
 truncate -s 1G disk.img
 printf 'label: gpt\nsize=100M\n,\n' | sfdisk disk.img
 
 qemu-system-x86_64 -machine q35 -m 4G -smp 4 -cdrom build/kernel.iso -boot d \
-    -device piix3-ide,id=pata -drive if=none,id=disk,format=raw,file=disk.img \
-    -device ide-hd,drive=disk,bus=pata.0
+    -drive if=none,id=disk,format=raw,file=disk.img -device ide-hd,drive=disk,bus=ide.0
 ```
+
+For an IDE controller, add `-device piix3-ide,id=pata` and use `bus=pata.0`.
 
 Keep `-boot d`: the firmware prefers a disk with a partition table to the CD. With `-machine pc`, `-hda disk.img` is enough.
 
@@ -68,7 +70,7 @@ A driver for hardware uses a request queue. It provides two functions:
 - `queue_rq` starts a request and returns. When it is done, usually in an interrupt, call `blk_mq_end_request`.
 - `timeout` is called in an interrupt if that takes too long. Take note, recover in a thread, and still end the request.
 
-A `blk_mq_tag_set` limits how many requests run at a time. Disks that share a cable share one set. `ata_ide.c` is a complete example.
+A `blk_mq_tag_set` limits how many requests run at a time. Disks that share a cable share one set. `ata_ide.c` is a complete example for one request at a time, and `ahci.c` for many.
 
 A device made of software needs no queue:
 
@@ -134,13 +136,18 @@ A `page_mapping` holds the cached pages of one file. Block devices have one each
 - Clean pages are given up when memory runs out. `free` counts them as `buff/cache`.
 - As in Linux, a disk and its partitions have separate caches. Do not use both at the same time.
 
-## The ATA driver
+## The ATA drivers
+
+`ahci.c` (`SATA_AHCI`) is for the SATA controllers of all machines since about 2006. If disk and controller support it (NCQ), the disk gets up to 32 commands and does them in the order that suits it. FLUSH cannot be mixed with these, so it waits until the others are done, and new ones wait for it.
+
+After an error, a thread resets the disk and repeats all commands that were running, one at a time. That also shows which one was the problem. NCQ is switched off if it causes errors three times. After each reset, the thread checks that it is still the same disk, and gives it up otherwise.
 
 `ata_ide.c` (`ATA_IDE`) supports two channels with two disks each, at the traditional ports and interrupts 14 and 15. It uses bus master DMA if the firmware has set it up, and falls back to PIO after repeated errors. After an error or a timeout, a thread resets the channel and tries again.
 
 ## Limitations
 
-- No AHCI, NVMe, USB storage or CD-ROM drives.
+- No NVMe, USB storage or CD-ROM drives.
+- SATA disks have to be there at the start. One that is pulled out only reports errors. No port multipliers, and no controllers in RAID mode.
 - No discard (TRIM) and no I/O priorities; the readahead size is fixed.
 - IDE controllers in native PCI mode are used only if they can be switched to compatibility mode.
 - PIO writes are very slow under KVM, about 0.3 MB/s. DMA is not affected.
