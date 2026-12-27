@@ -90,7 +90,8 @@ struct scsi_host_ops {
     int (*transfer)(struct scsi_cmnd* cmd);
     // Optional: a program wants to know whether there is something new
     void (*scan)(struct scsi_host* host);
-    // For devices from scsi_add_emulated(), when a program wants to have one removed
+    // Optional: a program wants to have a device removed. The driver calls
+    // scsi_remove_device() when it does not need it any more.
     void (*remove)(struct scsi_device* sdev);
 };
 
@@ -100,7 +101,7 @@ struct scsi_host {
     const struct scsi_host_ops* ops;
     void* priv;                     // of the driver
     int number;
-    u32 max_lun;                    // the highest number to try
+    u32 max_id, max_lun;            // the highest numbers to try
     u32 max_sectors;                // in one command
     u32 scan_delay;                 // ms, for devices that are not awake yet
     mutex_t lock;                   // held during a command
@@ -154,11 +155,12 @@ static inline struct scsi_host* to_scsi_host(struct device* dev) {
 // Hosts ---------------------------------------------------------------------------------
 
 // The controller keeps one reference, which it drops with put_device(&host->dev). Set
-// what is needed of max_lun, max_sectors and scan_delay before adding it.
+// what is needed of max_id, max_lun, max_sectors and scan_delay before adding it.
 struct scsi_host* scsi_alloc_host(const struct scsi_host_ops* ops, void* priv);
 int scsi_add_host(struct scsi_host* host, struct device* parent);
 // Looks for devices in the background
 void scsi_scan_host(struct scsi_host* host);
+void scsi_scan(struct scsi_host* host);         // now
 // Commands fail from the start, and transfer() is not called any more at the end
 void scsi_remove_host(struct scsi_host* host);
 
@@ -177,7 +179,8 @@ int scsi_register_driver(struct scsi_driver* driver);
 // Commands ------------------------------------------------------------------------------
 
 // Runs a command and repeats it if that can help. Returns 0, or an error: -ENOMEDIUM,
-// -EIO, -ETIMEDOUT, -ENODEV, or -EREMOTEIO if the device does not know the command.
+// -EIO, -ENODEV, -EBUSY if it is not ready, or -EREMOTEIO if the device does not know the
+// command.
 int scsi_execute(struct scsi_cmnd* cmd);
 int scsi_command(struct scsi_device* sdev, const u8* cdb, u32 cdb_len, enum scsi_direction direction, void* buffer,
                  u32 length, u32 timeout, u32* transferred);

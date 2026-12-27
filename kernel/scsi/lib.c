@@ -161,9 +161,12 @@ int scsi_execute(struct scsi_cmnd* cmd) {
         if (error == -ENODEV || verdict == FAILED) return error;
 
         if (verdict == WAIT) {
-            if (cmd->nowait || timer_ticks() >= end || fatal_signal_pending(current)) return error ? error : -EBUSY;
+            // It has only told some news, and is ready
+            bool news = scsi_sense(cmd, NULL, NULL) == UNIT_ATTENTION;
 
-            timer_sleep_ms(scsi_sense(cmd, NULL, NULL) == UNIT_ATTENTION ? 1 : RETRY_DELAY);
+            if ((cmd->nowait && !news) || timer_ticks() >= end || fatal_signal_pending(current)) return -EBUSY;
+
+            timer_sleep_ms(news ? 1 : RETRY_DELAY);
         } else if (failed++ >= cmd->retries) {
             return error;
         }

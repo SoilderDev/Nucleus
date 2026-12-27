@@ -13,10 +13,10 @@
 #include <nucleus/util/wait.h>
 #include "ata.h"
 
-// SATA disks on AHCI controllers. The numbers in brackets are chapters of the AHCI
+// SATA disks and CD drives on AHCI controllers. The numbers in brackets are chapters of the AHCI
 // specification.
 //
-// Each port has one disk and a list of 32 slots for commands in memory. The driver fills
+// Each port has one device and a list of 32 slots for commands in memory. The driver fills
 // a slot and sets its bit in a register, and the controller clears it when the command is
 // done.
 //
@@ -25,6 +25,12 @@
 //
 // After an error, nobody knows which commands are finished. A thread then resets the disk
 // and repeats them one by one, which also shows which one is the problem.
+//
+// The same thread takes care of devices that are plugged in or pulled out, which the
+// controller reports as a change of the connection. A disk with the same serial number that
+// comes back at once goes on as if nothing had happened.
+//
+// CD drives get SCSI commands in packets (ATAPI), one at a time and without interrupts.
 
 // Registers of the controller [3.1]
 #define HOST_CAP    0x00
@@ -77,6 +83,7 @@
 #define LINK_NO_SLEEP 0x300         // it would report changes of the link
 
 #define IRQ_LINK    0x00400040U     // PRCS, PCS
+#define SERR_LINK   0x04010000U     // the reasons for these two
 #define IRQ_ERRORS  0x78000010U     // TFES, HBFS, HBDS, IFS, UFS
 #define IRQ_DONE    0x0000000FU     // the disk has sent something
 
@@ -86,6 +93,7 @@
 // Commands in memory [4.2]
 #define FIS_COMMAND 0x27            // register, host to device
 #define FIS_DWORDS  5
+#define HEADER_ATAPI 0x20U
 #define HEADER_WRITE 0x40U
 
 #define MAX_PORTS   32
@@ -96,12 +104,16 @@
 #define ENGINE_MS   500
 #define LINK_MS     1000            // for a disk that shows signs of life
 #define EMPTY_MS    200
+#define SETTLE_MS   200             // while a plug is moved, the connection comes and goes
+#define LINK_TRIES  5
 #define READY_MS    10000           // a disk may have to start its motor
 #define COMMAND_MS  10000
 #define REQUEST_MS  30000
 #define MAX_TRIES   4
 #define MAX_NCQ_ERRORS 3
 #define LOW_MEMORY  (1ULL << 32)
+#define PACKET_BYTES (ATAPI_MAX_SECTORS * SECTOR_SIZE)
+#define PACKET_LIMIT 0xF800         // bytes at a time without DMA
 #define BOUNCE_BYTES (ATA_MAX_SECTORS_48 * SECTOR_SIZE)
 
 extern u64 hhdm_offset;
@@ -135,12 +147,19 @@ struct ahci_memory {
 
 struct ahci;
 
+enum port_kind { PORT_EMPTY, PORT_DISK, PORT_ATAPI };
+
 struct ahci_port {
     struct ahci* ahci;
     volatile u8* regs;
+    enum port_kind kind;
     struct ata_disk info;
-    struct scsi_host* host;
+    mutex_t disk_lock;              // for removing the disk
+    struct scsi_host* host;         // its lock protects the port while there is no disk
     u64 reset_at;
+    bool connected;                 // after the last reset
+    void* packet;                   // data of ATAPI commands
+    u64 packet_dma;
     struct ahci_memory* memory;
     u64 memory_dma;
     struct ahci_table* tables[MAX_SLOTS];
@@ -158,7 +177,13 @@ struct ahci_port {
     struct list_head waiting;       // for others to finish
     bool offline;                   // has stopped to answer
 
-    // The thread takes over after errors
+    // For the thread, which clears them when it is done
+    bool link_changed;
+    bool rescan;                    // look for a device
+    bool eject;                     // the disk is not needed any more
+    wait_queue_head_t done;
+
+    // It takes over after errors
     bool recovering;
     bool timed_out;
     u32 events, link_errors;
@@ -234,6 +259,8 @@ static void begin_reset(struct ahci_port* port) {
 }
 
 static bool finish_reset(struct ahci_port* port) {
+    port->connected = false;
+
     for (;;) {
         u32 link = port_read(port, PORT_SSTS) & LINK_MASK;
 
@@ -243,6 +270,7 @@ static bool finish_reset(struct ahci_port* port) {
         timer_sleep_ms(1);
     }
 
+    port->connected = true;
     port_write(port, PORT_SERR, ~0U);
     port_write(port, PORT_IS, ~0U);
 
@@ -319,44 +347,60 @@ static bool run_polled(struct ahci_port* port, u32 ms) {
 }
 
 // Leaves the answer in port->memory->id
-static bool read_id(struct ahci_port* port) {
+static bool read_id(struct ahci_port* port, bool atapi) {
     set_piece(port, 0, 0, port->memory_dma + __builtin_offsetof(struct ahci_memory, id), sizeof(port->memory->id));
-    set_command(port, 0, ATA_CMD_IDENTIFY, 0, 0, 0, 0, false, 1);
+    set_command(port, 0, atapi ? ATA_CMD_IDENTIFY_PACKET : ATA_CMD_IDENTIFY, 0, 0, 0, 0, false, 1);
 
     return run_polled(port, COMMAND_MS);
 }
 
-static bool identify(struct ahci_port* port) {
-    u32 signature = port_read(port, PORT_SIG);
+// Finds out what the port has after a reset
+static enum port_kind identify(struct ahci_port* port) {
+    bool atapi = port_read(port, PORT_SIG) == SIG_ATAPI;
 
-    if (signature == SIG_ATAPI || signature == SIG_MULTIPLIER) {
-        pr_info("ata%d: %s, not supported\n", port->info.port,
-                signature == SIG_ATAPI ? "ATAPI device" : "port multiplier");
-        return false;
+    if (port_read(port, PORT_SIG) == SIG_MULTIPLIER) {
+        pr_info("ata%d: port multiplier, not supported\n", port->info.port);
+        return PORT_EMPTY;
     }
 
     for (int i = 0; i < 3; i++) {
-        if (read_id(port)) {
+        if (read_id(port, atapi)) {
             memcpy(port->info.id, port->memory->id, sizeof(port->info.id));
-            return ata_is_disk(&port->info);
+
+            if (atapi) return atapi_packet_length(port->info.id) ? PORT_ATAPI : PORT_EMPTY;
+
+            return ata_is_disk(&port->info) ? PORT_DISK : PORT_EMPTY;
         }
 
         if (!reset_port(port)) break;
+
+        atapi = port_read(port, PORT_SIG) == SIG_ATAPI;
     }
 
     pr_err("ata%d: does not say what it is: status 0x%02x, error 0x%02x\n", port->info.port, port->status, port->error);
 
-    return false;
+    return PORT_EMPTY;
+}
+
+static bool alloc_tables(struct ahci_port* port, int count) {
+    for (int i = 0; i < count; i++) {
+        u64 dma;
+
+        if (port->tables[i]) continue;
+
+        port->tables[i] = dma_alloc_coherent(sizeof(struct ahci_table), port->ahci->mask, &dma);
+
+        if (!port->tables[i]) return false;
+
+        port->memory->headers[i].table = dma;
+    }
+
+    return true;
 }
 
 static void free_port(struct ahci_port* port) {
-    if (!port) return;
-
-    for (int i = 0; i < MAX_SLOTS; i++)
-        dma_free_coherent(port->tables[i], sizeof(struct ahci_table));
-
+    dma_free_coherent(port->tables[0], sizeof(struct ahci_table));
     dma_free_coherent(port->memory, sizeof(struct ahci_memory));
-    dma_free_coherent(port->bounce, BOUNCE_BYTES);
     kfree(port);
 }
 
@@ -367,24 +411,14 @@ static struct ahci_port* alloc_port(struct ahci* ahci, int index) {
     lock_init(&port->lock);
     INIT_LIST_HEAD(&port->waiting);
     init_waitqueue_head(&port->wait);
+    init_waitqueue_head(&port->done);
+    mutex_init(&port->disk_lock);
     port->ahci = ahci;
     port->regs = ahci->regs + HOST_PORTS + index * PORT_SIZE;
     port->memory = dma_alloc_coherent(sizeof(struct ahci_memory), ahci->mask, &port->memory_dma);
 
-    bool ok = port->memory;
-
-    for (int i = 0; ok && i < ahci->slots; i++) {
-        u64 dma;
-
-        port->tables[i] = dma_alloc_coherent(sizeof(struct ahci_table), ahci->mask, &dma);
-
-        if (port->tables[i])
-            port->memory->headers[i].table = dma;
-        else
-            ok = false;
-    }
-
-    if (ok) return port;
+    // The other slots are for disks
+    if (port->memory && alloc_tables(port, 1)) return port;
 
     free_port(port);
 
@@ -521,8 +555,16 @@ static void port_interrupt(struct ahci_port* port) {
     int count = 0;
     u64 flags = lock_acquire_irqsave(&port->lock);
 
-    // The thread looks at the events itself
-    if (!port->recovering) {
+    if (port->kind != PORT_DISK || !port_read(port, PORT_IE)) {
+        // Without a disk, only this is of interest. Everything else is for those who wait
+        // for a command.
+        if (port_read(port, PORT_IS) & port_read(port, PORT_IE) & IRQ_LINK) {
+            port_write(port, PORT_IE, 0);
+            __atomic_store_n(&port->link_changed, true, __ATOMIC_RELEASE);
+            wake_up_all(&port->wait);
+        }
+    } else if (!port->recovering) {
+        // The thread looks at the events itself
         u32 events = port_read(port, PORT_IS);
 
         port_write(port, PORT_IS, events);
@@ -579,8 +621,14 @@ static void ahci_interrupt(interrupt_frame_t* frame, void* ctx) {
 
 // Resets the disk. Somebody may have put another one there, which must not be written to.
 static bool restore_disk(struct ahci_port* port) {
-    if (!reset_port(port) && !reset_port(port)) return false;
-    if (!read_id(port) && !(reset_port(port) && read_id(port))) return false;
+    bool ready = false;
+
+    // Longer if the plug is loose
+    for (int i = 0; i < LINK_TRIES && !ready && (i < 2 || !port->connected); i++)
+        ready = reset_port(port);
+
+    if (!ready) return false;
+    if (!read_id(port, false) && !(reset_port(port) && read_id(port, false))) return false;
 
     // Serial number and model
     return !memcmp(port->memory->id + 10, port->info.id + 10, 20) &&
@@ -650,10 +698,8 @@ static void recover(struct ahci_port* port) {
         port->ncq = false;
     }
 
-    if (port->offline) {
-        pr_err("ata%d.00: does not answer any more, disabled\n", port->info.port);
+    if (port->offline)
         stop_port(port);
-    }
 
     INIT_LIST_HEAD(&waiting);
     flags = lock_acquire_irqsave(&port->lock);
@@ -685,16 +731,309 @@ static void recover(struct ahci_port* port) {
     }
 }
 
-static int recovery_thread(void* arg) {
+// CD drives ----------------------------------------------------------------------------------
+
+// Goes on after a command that the drive has refused. It keeps its state, unlike with a reset.
+static void restart_port(struct ahci_port* port) {
+    port_write(port, PORT_CMD, port_read(port, PORT_CMD) & ~CMD_START);
+
+    if (!wait_for(port->regs + PORT_CMD, CMD_RUNNING, 0, ENGINE_MS) ||
+        (port_read(port, PORT_TFD) & (ATA_STATUS_BSY | ATA_STATUS_DRQ))) {
+        reset_port(port);
+        return;
+    }
+
+    // Changes of the connection stay, for the thread
+    port_write(port, PORT_SERR, port_read(port, PORT_SERR) & ~SERR_LINK);
+    port_write(port, PORT_CMD, port_read(port, PORT_CMD) | CMD_START);
+}
+
+static int ahci_transfer(struct scsi_cmnd* cmd) {
+    struct ahci_port* port = cmd->device->host->priv;
+    const u16* id = port->info.id;
+    // DMA with odd lengths confuses some drives
+    bool dma = cmd->length && !(cmd->length & 15);
+    u32 features = dma ? ATAPI_FEATURE_DMA : 0, limit = 0;
+
+    if (port->kind != PORT_ATAPI || cmd->device->id) return -ENODEV;
+    if (cmd->length > PACKET_BYTES || cmd->cdb_len > atapi_packet_length(id)) return -EINVAL;
+    if (dma && cmd->direction == SCSI_READ && (id[62] & 0x8000))
+        features |= ATAPI_FEATURE_TO_HOST;
+    if (!dma)
+        limit = cmd->length && cmd->length < PACKET_LIMIT ? (cmd->length + 1) & ~1U : PACKET_LIMIT;
+    if (cmd->direction == SCSI_WRITE)
+        scsi_copy_data(cmd, port->packet, cmd->length);
+    if (cmd->length)
+        set_piece(port, 0, 0, port->packet_dma, (cmd->length + 1) & ~1U);
+
+    // Where disks have the address, there is the limit
+    set_command(port, 0, ATA_CMD_PACKET, 0, limit << 8, 0, features, cmd->direction == SCSI_WRITE, cmd->length ? 1 : 0);
+    port->memory->headers[0].options |= HEADER_ATAPI;
+    memset(port->tables[0]->atapi, 0, sizeof(port->tables[0]->atapi));
+    memcpy(port->tables[0]->atapi, cmd->cdb, cmd->cdb_len);
+
+    bool ok = run_polled(port, cmd->timeout);
+    u32 moved = port->memory->headers[0].transferred;
+
+    // Some controllers only count with DMA
+    if (ok && !moved)
+        moved = cmd->length;
+
+    cmd->transferred = moved < cmd->length ? moved : cmd->length;
+
+    if (cmd->direction == SCSI_READ)
+        scsi_copy_data(cmd, port->packet, cmd->transferred);
+
+    if (ok) return 0;
+
+    if (!(port->status & (ATA_STATUS_BSY | ATA_STATUS_DRQ)) && (port->status & ATA_STATUS_ERR)) {
+        cmd->status = SAM_CHECK_CONDITION;
+        restart_port(port);
+        return 0;
+    }
+
+    pr_err("ata%d.00: packet command 0x%02x failed: status 0x%02x, error 0x%02x\n", port->info.port, cmd->cdb[0],
+           port->status, port->error);
+
+    return reset_port(port) ? -EIO : -ENODEV;
+}
+
+// Changing devices ---------------------------------------------------------------------------
+
+static void set_irqs(struct ahci_port* port) {
+    // Without a device, the last reset has left these
+    if (!port->connected) {
+        port_write(port, PORT_SERR, ~0U);
+        port_write(port, PORT_IS, ~0U);
+    }
+
+    port_write(port, PORT_IE, port->kind == PORT_DISK ? IRQ_ERRORS | IRQ_LINK | IRQ_DONE : IRQ_LINK);
+
+    // It may have been plugged in before that
+    if (!port->connected && (port_read(port, PORT_SSTS) & LINK_MASK) == LINK_UP)
+        __atomic_store_n(&port->link_changed, true, __ATOMIC_RELEASE);
+}
+
+static bool start_disk(struct ahci_port* port) {
+    static const cstr speeds[] = { "", " 1.5 Gb/s", " 3 Gb/s", " 6 Gb/s" };
+    struct ahci* ahci = port->ahci;
+    const u16* id = port->info.id;
+    u32 speed = port_read(port, PORT_SSTS) >> 4 & 0xF;
+    char mode[40];
+    int depth = 1;
+
+    if (!(ahci->caps & CAP_64BIT) && (u64)pmm_get_end_of_memory() > LOW_MEMORY && !port->bounce) {
+        port->bounce = dma_alloc_coherent(BOUNCE_BYTES, ahci->mask, &port->bounce_dma);
+        if (!port->bounce) return false;
+    }
+
+    port->offline = port->ncq = false;
+    port->ncq_errors = 0;
+
+    // Word 76 is only valid if it is not all ones, and there is only one bounce buffer
+    if ((ahci->caps & CAP_NCQ) && port->info.lba48 && !port->bounce && id[76] != 0xFFFF && (id[76] & 0x100)) {
+        port->ncq = true;
+        depth = (id[75] & 0x1F) + 1;
+
+        if (depth > ahci->slots)
+            depth = ahci->slots;
+    }
+
+    if (!alloc_tables(port, depth)) return false;
+
+    snprintf(mode, sizeof(mode), "SATA%s, %d command%s", speed < 4 ? speeds[speed] : "", depth, depth > 1 ? "s" : "");
+    port->set.queue_depth = depth;
+    set_irqs(port);
+
+    return !ata_add_disk(&port->info, port->host, &port->set, port, mode, MAX_PIECES);
+}
+
+// Makes the device that was found usable
+static void start_device(struct ahci_port* port) {
+    bool ok = true;
+
+    if (port->kind == PORT_DISK) {
+        ok = start_disk(port);
+    } else if (port->kind == PORT_ATAPI) {
+        if (!port->packet)
+            port->packet = dma_alloc_coherent(PACKET_BYTES, port->ahci->mask, &port->packet_dma);
+
+        ok = port->packet;
+    }
+
+    if (!ok) {
+        pr_err("ata%d: the device cannot be used\n", port->info.port);
+        port_write(port, PORT_IE, 0);
+        port->kind = PORT_EMPTY;
+    }
+
+    if (port->kind != PORT_DISK)
+        set_irqs(port);
+}
+
+// Looks for a device where there was none
+static void attach(struct ahci_port* port) {
+    mutex_lock(&port->host->lock);
+    port_write(port, PORT_IE, 0);
+    port->kind = reset_port(port) ? identify(port) : PORT_EMPTY;
+    mutex_unlock(&port->host->lock);
+    start_device(port);
+
+    if (port->kind == PORT_ATAPI)
+        scsi_scan(port->host);
+}
+
+static void remove_disk(struct ahci_port* port) {
+    mutex_lock(&port->disk_lock);
+    ata_remove_disk(&port->info);
+    mutex_unlock(&port->disk_lock);
+}
+
+// No program can use the disk any more, but it is still there
+static void put_to_rest(struct ahci_port* port) {
+    if (port->kind != PORT_DISK || port->info.disk) return;
+
+    port_write(port, PORT_IE, 0);
+    port->kind = PORT_EMPTY;
+    set_command(port, 0, ATA_CMD_STANDBY_NOW, 0, 0, 0, 0, false, 0);
+
+    if (!run_polled(port, COMMAND_MS))
+        reset_port(port);
+
+    set_irqs(port);
+}
+
+static void remove_drive(struct ahci_port* port) {
+    for (;;) {
+        struct scsi_device* sdev = NULL;
+
+        mutex_lock(&port->host->devices_lock);
+
+        if (!list_empty(&port->host->devices)) {
+            sdev = list_entry(port->host->devices.next, struct scsi_device, node);
+            get_device(&sdev->dev);
+        }
+
+        mutex_unlock(&port->host->devices_lock);
+
+        if (!sdev) return;
+
+        pr_info("ata%d.00: the drive is gone\n", port->info.port);
+        scsi_remove_device(sdev);
+        put_device(&sdev->dev);
+    }
+}
+
+// There was a change on a port without a disk
+static void check_link(struct ahci_port* port) {
+    timer_sleep_ms(SETTLE_MS);
+
+    if (port->kind == PORT_ATAPI) {
+        mutex_lock(&port->host->lock);
+        port_write(port, PORT_IE, 0);
+
+        bool same = reset_port(port) && port_read(port, PORT_SIG) == SIG_ATAPI && read_id(port, true) &&
+                    !memcmp(port->memory->id + 10, port->info.id + 10, 20) &&
+                    !memcmp(port->memory->id + 27, port->info.id + 27, 40);
+
+        if (!same)
+            port->kind = PORT_EMPTY;
+
+        mutex_unlock(&port->host->lock);
+
+        if (same) {
+            set_irqs(port);
+            return;
+        }
+
+        remove_drive(port);
+    }
+
+    attach(port);
+}
+
+static bool has_work(struct ahci_port* port) {
+    return __atomic_load_n(&port->recovering, __ATOMIC_ACQUIRE) || __atomic_load_n(&port->link_changed, __ATOMIC_ACQUIRE) ||
+           __atomic_load_n(&port->rescan, __ATOMIC_ACQUIRE) || __atomic_load_n(&port->eject, __ATOMIC_ACQUIRE);
+}
+
+static int port_thread(void* arg) {
     struct ahci_port* port = arg;
 
     for (;;) {
-        if (!wait_event_interruptible(port->wait, __atomic_load_n(&port->recovering, __ATOMIC_ACQUIRE)))
+        if (wait_event_interruptible(port->wait, has_work(port))) continue;
+
+        if (__atomic_load_n(&port->recovering, __ATOMIC_ACQUIRE)) {
             recover(port);
+
+            // It is gone, or there is another one
+            if (port->offline) {
+                remove_disk(port);
+                attach(port);
+            }
+        }
+
+        if (__atomic_exchange_n(&port->link_changed, false, __ATOMIC_ACQ_REL) && port->kind != PORT_DISK)
+            check_link(port);
+
+        if (__atomic_load_n(&port->eject, __ATOMIC_ACQUIRE)) {
+            put_to_rest(port);
+            __atomic_store_n(&port->eject, false, __ATOMIC_RELEASE);
+        }
+
+        if (__atomic_load_n(&port->rescan, __ATOMIC_ACQUIRE)) {
+            if (port->kind == PORT_EMPTY)
+                attach(port);
+            else if (port->kind == PORT_ATAPI)
+                scsi_scan(port->host);
+
+            __atomic_store_n(&port->rescan, false, __ATOMIC_RELEASE);
+        }
+
+        wake_up_all(&port->done);
     }
 
     return 0;
 }
+
+static void ask_thread(struct ahci_port* port, bool* what) {
+    __atomic_store_n(what, true, __ATOMIC_RELEASE);
+    wake_up_all(&port->wait);
+    wait_event(port->done, !__atomic_load_n(what, __ATOMIC_ACQUIRE));
+}
+
+static void ahci_scan(struct scsi_host* host) {
+    struct ahci_port* port = host->priv;
+
+    ask_thread(port, &port->rescan);
+}
+
+static void ahci_remove(struct scsi_device* sdev) {
+    struct ahci_port* port = sdev->host->priv;
+
+    if (!sdev->emulated) {
+        scsi_remove_device(sdev);
+        return;
+    }
+
+    // Not in the thread, which may have to deal with errors meanwhile
+    mutex_lock(&port->disk_lock);
+
+    if (port->info.sdev == sdev) {
+        blkdev_issue_flush(port->info.disk->part0);
+        ata_remove_disk(&port->info);
+    }
+
+    mutex_unlock(&port->disk_lock);
+    ask_thread(port, &port->eject);
+}
+
+static const struct scsi_host_ops ahci_host_ops = {
+    .name = "ahci",
+    .transfer = ahci_transfer,
+    .scan = ahci_scan,
+    .remove = ahci_remove,
+};
 
 // Controllers --------------------------------------------------------------------------------
 
@@ -733,7 +1072,7 @@ static bool reset_controller(struct ahci* ahci) {
     return true;
 }
 
-static void find_disks(struct ahci* ahci) {
+static void find_devices(struct ahci* ahci) {
     u32 ports = host_read(ahci, HOST_PI);
 
     // All at once, because each can take a moment
@@ -752,68 +1091,28 @@ static void find_disks(struct ahci* ahci) {
         if (!port) continue;
 
         port->info.port = ata_new_port();
-
-        if (finish_reset(port) && identify(port)) continue;
-
-        ahci->ports[i] = NULL;
-
-        // Otherwise the controller may still write to its memory
-        if (stop_port(port))
-            free_port(port);
+        port->kind = finish_reset(port) ? identify(port) : PORT_EMPTY;
     }
 }
 
-static const struct scsi_host_ops ahci_host_ops = { .name = "ahci" };
-
-static void start_disk(struct ahci_port* port) {
-    static const cstr speeds[] = { "", " 1.5 Gb/s", " 3 Gb/s", " 6 Gb/s" };
-    struct ahci* ahci = port->ahci;
-    const u16* id = port->info.id;
-    u32 speed = port_read(port, PORT_SSTS) >> 4 & 0xF;
-    char mode[40];
-    int depth = 1;
-
-    if (!(ahci->caps & CAP_64BIT) && (u64)pmm_get_end_of_memory() > LOW_MEMORY) {
-        port->bounce = dma_alloc_coherent(BOUNCE_BYTES, ahci->mask, &port->bounce_dma);
-
-        if (!port->bounce) {
-            pr_err("ata%d: no memory for the disk\n", port->info.port);
-            return;
-        }
-    }
-
-    // Word 76 is only valid if it is not all ones, and there is only one bounce buffer
-    if ((ahci->caps & CAP_NCQ) && port->info.lba48 && !port->bounce && id[76] != 0xFFFF && (id[76] & 0x100)) {
-        port->ncq = true;
-        depth = (id[75] & 0x1F) + 1;
-
-        if (depth > ahci->slots)
-            depth = ahci->slots;
-    }
-
-    snprintf(mode, sizeof(mode), "SATA%s, %d command%s", speed < 4 ? speeds[speed] : "", depth, depth > 1 ? "s" : "");
+static void start_port(struct ahci_port* port) {
     port->set.ops = &ahci_mq_ops;
-    port->set.queue_depth = depth;
+    port->set.queue_depth = 1;
     port->set.timeout = ATA_REQUEST_TIMEOUT;
     port->set.driver_data = port;
     blk_mq_init_tag_set(&port->set);
+    port->host = ata_add_host(&port->ahci->pdev->dev, port->info.port, &ahci_host_ops, port);
 
-    if (kernel_thread(recovery_thread, port, "ata_eh", -1) < 0) {
-        pr_err("ata%d: no memory for the disk\n", port->info.port);
+    if (!port->host || kernel_thread(port_thread, port, "ata_eh", -1) < 0) {
+        pr_err("ata%d: no memory for the port\n", port->info.port);
         return;
     }
 
-    port->host = ata_add_host(&ahci->pdev->dev, port->info.port, &ahci_host_ops, port);
+    start_device(port);
 
-    if (!port->host) {
-        pr_err("ata%d: no memory for the disk\n", port->info.port);
-        return;
-    }
-
-    port_write(port, PORT_IS, ~0U);
-    port_write(port, PORT_IE, IRQ_ERRORS | IRQ_LINK | IRQ_DONE);
-    ata_add_disk(&port->info, port->host, &port->set, port, mode,
-                 MAX_PIECES);
+    // A drive can need a while to look at its disc
+    if (port->kind == PORT_ATAPI)
+        scsi_scan_host(port->host);
 }
 
 static int ahci_probe(struct pci_dev* pdev) {
@@ -847,7 +1146,7 @@ static int ahci_probe(struct pci_dev* pdev) {
 
     pr_info("ahci %s: AHCI %d.%d, %d commands%s, ports 0x%x\n", pdev->dev.name, version >> 16, version >> 8 & 0xFF,
             ahci->slots, ahci->caps & CAP_NCQ ? ", NCQ" : "", host_read(ahci, HOST_PI));
-    find_disks(ahci);
+    find_devices(ahci);
 
     if (pci_alloc_irq_vectors(pdev, 1, 1, PCI_IRQ_ALL_TYPES) < 1 ||
         !irq_register(pci_irq_vector(pdev, 0), ahci_interrupt, ahci, "ahci")) {
@@ -860,7 +1159,7 @@ static int ahci_probe(struct pci_dev* pdev) {
 
     for (int i = 0; i < MAX_PORTS; i++) {
         if (ahci->ports[i])
-            start_disk(ahci->ports[i]);
+            start_port(ahci->ports[i]);
     }
 
     return 0;

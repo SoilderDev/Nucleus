@@ -14,9 +14,6 @@
 struct scsi_device* scsi_alloc_device(struct scsi_host* host, u32 id, u32 lun);
 int scsi_publish_device(struct scsi_device* sdev);      // with devices_lock
 
-// scan.c
-void scsi_scan(struct scsi_host* host);
-
 // lib.c
 extern const struct blk_mq_ops scsi_mq_ops;
 int scsi_queue_thread(void* host);

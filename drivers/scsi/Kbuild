@@ -1,2 +1,2 @@
 obj-$(CONFIG_BLK_DEV_SD) += sd.o
-#obj-$(CONFIG_BLK_DEV_SR) += sr.o
+obj-$(CONFIG_BLK_DEV_SR) += sr.o

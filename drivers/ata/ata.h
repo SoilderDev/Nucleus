@@ -26,7 +26,15 @@
 #define ATA_CMD_WRITE_DMA          0xCA
 #define ATA_CMD_FLUSH              0xE7
 #define ATA_CMD_FLUSH_EXT          0xEA
+#define ATA_CMD_STANDBY_NOW        0xE0
 #define ATA_CMD_IDENTIFY           0xEC
+// For ATAPI devices, which get SCSI commands in packets
+#define ATA_CMD_DEVICE_RESET       0x08
+#define ATA_CMD_PACKET             0xA0
+#define ATA_CMD_IDENTIFY_PACKET    0xA1
+
+#define ATAPI_FEATURE_DMA     1
+#define ATAPI_FEATURE_TO_HOST 4         // for adapters that need to know the direction
 
 #define ATA_STATUS_ERR  0x01
 #define ATA_STATUS_DRQ  0x08        // wants to transfer data
@@ -69,6 +77,10 @@ cstr ata_op_name(enum req_op op);
 // have more pieces than max_segments, unless that is 0.
 int ata_add_disk(struct ata_disk* disk, struct scsi_host* host, struct blk_mq_tag_set* set, void* queuedata, cstr mode,
                  u32 max_segments);
+// The disk is gone, or shall be. Requests have to fail by themselves then.
+void ata_remove_disk(struct ata_disk* disk);
+// The length of packets, or 0 if the identification is not of an ATAPI device
+u32 atapi_packet_length(const u16* id);
 
 // ata_scsi.c: the SCSI host in /sys that a port appears as. `port` is the number in
 // "ata1". Without a controller it is in /sys/devices. Returns NULL on errors.

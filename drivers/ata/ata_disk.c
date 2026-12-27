@@ -31,6 +31,12 @@ bool ata_is_disk(struct ata_disk* disk) {
     return !(disk->id[0] & 0x8000) && (disk->id[49] & 0x0200);
 }
 
+u32 atapi_packet_length(const u16* id) {
+    if ((id[0] & 0xC000) != 0x8000) return 0;
+
+    return (id[0] & 3) == 1 ? 16 : 12;
+}
+
 bool ata_needs_ext(const struct ata_disk* disk, const struct request* rq) {
     return disk->lba48 && (rq->sector + rq->nr_sectors > ATA_LIMIT_28 || rq->nr_sectors > ATA_MAX_SECTORS_28);
 }
@@ -166,4 +172,17 @@ int ata_add_disk(struct ata_disk* ata, struct scsi_host* host, struct blk_mq_tag
     }
 
     return result;
+}
+
+void ata_remove_disk(struct ata_disk* ata) {
+    struct gendisk* disk = ata->disk;
+
+    if (!disk) return;
+
+    pr_info("ata%d.%02d: %s is gone\n", ata->port, ata->number, disk->disk_name);
+    del_gendisk(disk);
+    ata->disk = NULL;
+    put_disk(disk);
+    scsi_remove_device(ata->sdev);
+    ata->sdev = NULL;
 }

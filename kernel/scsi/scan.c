@@ -1,7 +1,7 @@
 #include <nucleus/time/timer.h>
 #include "internal.h"
 
-// Finding devices. Every host has one target here, with the number 0.
+// Finding devices
 
 #define INQUIRY_LENGTH  36          // what all devices can answer
 #define INQUIRY_TIMEOUT 10000
@@ -20,19 +20,19 @@ static void copy_text(char* out, const u8* text, int length) {
         out[--length] = '\0';
 }
 
-static struct scsi_device* find_device(struct scsi_host* host, u32 lun) {
+static struct scsi_device* find_device(struct scsi_host* host, u32 id, u32 lun) {
     struct scsi_device* sdev;
 
     list_for_each_entry(sdev, &host->devices, node) {
-        if (sdev->lun == lun) return sdev;
+        if (sdev->id == id && sdev->lun == lun) return sdev;
     }
 
     return NULL;
 }
 
-static void probe_lun(struct scsi_host* host, u32 lun) {
+static void probe_lun(struct scsi_host* host, u32 id, u32 lun) {
     static const u8 cdb[6] = { INQUIRY, 0, 0, 0, INQUIRY_LENGTH };
-    struct scsi_device* sdev = scsi_alloc_device(host, 0, lun);
+    struct scsi_device* sdev = scsi_alloc_device(host, id, lun);
     u8* data = kzalloc(INQUIRY_LENGTH);
     u32 length = 0;
 
@@ -59,9 +59,11 @@ static void probe_lun(struct scsi_host* host, u32 lun) {
 void scsi_scan(struct scsi_host* host) {
     mutex_lock(&host->devices_lock);
 
-    for (u32 lun = 0; lun <= host->max_lun && !__atomic_load_n(&host->gone, __ATOMIC_SEQ_CST); lun++) {
-        if (!find_device(host, lun))
-            probe_lun(host, lun);
+    for (u32 id = 0; id <= host->max_id; id++) {
+        for (u32 lun = 0; lun <= host->max_lun && !__atomic_load_n(&host->gone, __ATOMIC_SEQ_CST); lun++) {
+            if (!find_device(host, id, lun))
+                probe_lun(host, id, lun);
+        }
     }
 
     mutex_unlock(&host->devices_lock);
