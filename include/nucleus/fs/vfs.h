@@ -89,8 +89,31 @@ static inline u32 encode_dev(dev_t dev) {
 #define F_SETFD         2
 #define F_GETFL         3
 #define F_SETFL         4
+#define F_GETLK         5
+#define F_SETLK         6
+#define F_SETLKW        7
+#define F_OFD_GETLK     36
+#define F_OFD_SETLK     37
+#define F_OFD_SETLKW    38
 #define F_DUPFD_CLOEXEC 1030
 #define FD_CLOEXEC      1
+
+// Types of locks for fcntl()
+#define F_RDLCK 0
+#define F_WRLCK 1
+#define F_UNLCK 2
+
+struct flock {
+    short l_type, l_whence;
+    i64 l_start, l_len;             // 0: up to the end, however far that is
+    pid_t l_pid;
+};
+
+// Operations for flock()
+#define LOCK_SH 1
+#define LOCK_EX 2
+#define LOCK_NB 4
+#define LOCK_UN 8
 
 #define S_IFMT   0170000
 #define S_IFSOCK 0140000
@@ -310,6 +333,7 @@ struct inode {
     const struct inode_operations* i_op;
     const struct file_operations* i_fop;
     struct pipe* pipe;  // of a FIFO that has been opened
+    struct file_lock* locks;        // see locks.c
     void* private_data;
 };
 
@@ -500,6 +524,7 @@ int vfs_dup(int fd);
 int vfs_dup2(int old_fd, int new_fd);
 int vfs_dup3(int old_fd, int new_fd, bool cloexec);
 int vfs_fcntl(int fd, int cmd, u64 arg);
+int vfs_flock(struct file* file, int operation);     // LOCK_*
 
 int vfs_stat(cstr path, struct kstat* st);
 int vfs_lstat(cstr path, struct kstat* st);

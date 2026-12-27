@@ -97,6 +97,8 @@ void fput(struct file* file) {
     if (!list_empty(&file->epitems))
         eventpoll_release(file);
 
+    locks_remove_file(file);
+
     if (file->f_op && file->f_op->release)
         file->f_op->release(file->inode, file);
 
@@ -219,9 +221,10 @@ struct files_struct* dup_files(struct files_struct* old) {
     return files;
 }
 
-static int close_file(struct file* file) {
+static int close_file(struct files_struct* files, struct file* file) {
     int result = file->f_op && file->f_op->flush ? file->f_op->flush(file) : 0;
 
+    locks_remove_posix(file, files);
     fput(file);
 
     return result;
@@ -232,7 +235,7 @@ void put_files(struct files_struct* files) {
 
     for (int fd = 0; fd < VFS_MAX_FDS; fd++) {
         if (files->fd[fd])
-            close_file(files->fd[fd]);
+            close_file(files, files->fd[fd]);
     }
 
     kfree(files);
@@ -279,7 +282,7 @@ void files_close_on_exec(struct files_struct* files) {
         lock_release_irqrestore(&files->lock, flags);
 
         if (file)
-            close_file(file);
+            close_file(files, file);
     }
 }
 
@@ -552,7 +555,7 @@ int vfs_close(int fd) {
     files->cloexec[fd] = false;
     lock_release_irqrestore(&files->lock, flags);
 
-    return file ? close_file(file) : -EBADF;
+    return file ? close_file(files, file) : -EBADF;
 }
 
 static bool seekable_data(struct file* file) {
@@ -764,7 +767,7 @@ int vfs_dup3(int old_fd, int new_fd, bool cloexec) {
     lock_release_irqrestore(&files->lock, flags);
 
     if (old)
-        close_file(old);
+        close_file(files, old);
 
     return new_fd;
 }
@@ -817,6 +820,14 @@ int vfs_fcntl(int fd, int cmd, u64 arg) {
         }
 
         file->flags = (file->flags & ~SETFL_MASK) | (arg & SETFL_MASK);
+        break;
+    case F_GETLK:
+    case F_SETLK:
+    case F_SETLKW:
+    case F_OFD_GETLK:
+    case F_OFD_SETLK:
+    case F_OFD_SETLKW:
+        result = fcntl_lock(fd, file, cmd, (void*)arg);
         break;
     default:
         result = -EINVAL;

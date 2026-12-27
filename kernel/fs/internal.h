@@ -46,6 +46,12 @@ int mnt_want_write(const struct path* path);
 
 i64 current_time(void);
 
+// Locks on files. Closing a descriptor drops those of the process, and the last
+// reference to an open file those of the file.
+int fcntl_lock(int fd, struct file* file, int cmd, void* arg);
+void locks_remove_posix(struct file* file, struct files_struct* files);
+void locks_remove_file(struct file* file);
+
 int path_lookup(const struct path* base, cstr name, bool follow, struct path* out);
 int path_parent(const struct path* base, cstr name, struct path* parent, char* last);
 int path_create(const struct path* base, cstr name, mode_t mode, dev_t rdev, cstr target, struct path* out);

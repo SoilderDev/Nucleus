@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/auxv.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/random.h>
@@ -240,6 +241,137 @@ static void test_fds(void) {
     close(full);
     close(zero);
     close(a);
+}
+
+static int set_range(int fd, int cmd, int type, long start, long length) {
+    struct flock lock = { .l_type = type, .l_whence = SEEK_SET, .l_start = start, .l_len = length };
+
+    return fcntl(fd, cmd, &lock);
+}
+
+// What another process sees: the type, first byte and length of the first conflict
+static int other_sees(const char* name, long start, int type, long first, long length) {
+    return EXITED(CHILD({
+        int fd = open(name, O_RDWR);
+        struct flock lock = { .l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = start, .l_len = 1 };
+
+        CHECK(!fcntl(fd, F_GETLK, &lock));
+        if (lock.l_type != type) _exit(1);
+        if (type == F_UNLCK) _exit(0);
+        CHECK(lock.l_pid == getppid());
+        _exit(lock.l_start != first || lock.l_len != length);
+    }), 0);
+}
+
+static void test_locks(void) {
+    int a = open("locked", O_RDWR | O_CREAT, 0644), b = open("locked", O_RDWR), r = open("locked", O_RDONLY);
+    int p[2];
+
+    CHECK(write(a, "0123456789", 10) == 10);
+
+    // Ranges are cut and put together again
+    CHECK(!set_range(a, F_SETLK, F_WRLCK, 0, 100));
+    CHECK(!set_range(b, F_SETLK, F_WRLCK, 50, 100));
+    CHECK(other_sees("locked", 149, F_WRLCK, 0, 150) && other_sees("locked", 150, F_UNLCK, 0, 0));
+    CHECK(!set_range(a, F_SETLK, F_UNLCK, 20, 10));
+    CHECK(other_sees("locked", 19, F_WRLCK, 0, 20) && other_sees("locked", 20, F_UNLCK, 0, 0));
+    CHECK(other_sees("locked", 30, F_WRLCK, 30, 120));
+    CHECK(!set_range(a, F_SETLK, F_RDLCK, 40, 0) && other_sees("locked", 5000, F_RDLCK, 40, 0));
+
+    struct flock back = { .l_type = F_WRLCK, .l_whence = SEEK_END, .l_start = 0, .l_len = -3 };
+    CHECK(!set_range(a, F_SETLK, F_UNLCK, 0, 0) && !fcntl(a, F_SETLK, &back));
+    CHECK(other_sees("locked", 8, F_WRLCK, 7, 3));
+
+    CHECK(EXITED(CHILD({
+        CHECK(set_range(a, F_SETLK, F_WRLCK, 9, 1) == -1 && (errno == EAGAIN || errno == EACCES));
+        CHECK(!set_range(a, F_SETLK, F_WRLCK, 10, 1));
+        FAILS(set_range(a, F_SETLK, F_WRLCK, -1, 1), EINVAL);
+        FAILS(set_range(a, F_SETLK, 7, 0, 1), EINVAL);
+        FAILS(set_range(r, F_SETLK, F_WRLCK, 0, 1), EBADF);
+        FAILS(set_range(a, F_GETLK, F_UNLCK, 0, 1), EINVAL);
+        FAILS(fcntl(a, F_SETLK, 1L << 48), EFAULT);
+    }), 0));
+
+    // Closing any descriptor of the file drops them
+    close(b);
+    CHECK(other_sees("locked", 8, F_UNLCK, 0, 0));
+
+    // Waiting for a lock, until its process ends, and until a signal arrives
+    pipe(p);
+    pid_t pid = fork();
+    if (!pid) {
+        set_range(a, F_SETLK, F_WRLCK, 0, 0);
+        write(p[1], "x", 1);
+        usleep(50000);
+        _exit(0);
+    }
+
+    char c;
+    long start = now_ms();
+    CHECK(read(p[0], &c, 1) == 1 && !set_range(a, F_SETLKW, F_WRLCK, 0, 0) && now_ms() - start >= 40);
+    waitpid(pid, NULL, 0);
+    CHECK(EXITED(CHILD({
+        set_handler(SIGALRM, handler, 0);
+        ualarm(20000, 0);
+        FAILS(set_range(a, F_SETLKW, F_WRLCK, 0, 0), EINTR);
+    }), 0));
+
+    // Two that wait for each other
+    CHECK(!set_range(a, F_SETLK, F_UNLCK, 0, 0) && !set_range(a, F_SETLK, F_WRLCK, 0, 1));
+    pid = fork();
+    if (!pid) {
+        CHECK(!set_range(a, F_SETLK, F_WRLCK, 1, 1));
+        write(p[1], "x", 1);
+        _exit(set_range(a, F_SETLKW, F_WRLCK, 0, 1) != 0);
+    }
+
+    int st;
+    CHECK(read(p[0], &c, 1) == 1);
+    usleep(50000);
+    FAILS(set_range(a, F_SETLKW, F_WRLCK, 1, 1), EDEADLK);
+    CHECK(!set_range(a, F_SETLK, F_UNLCK, 0, 0) && waitpid(pid, &st, 0) == pid && EXITED(st, 0));
+
+    // Those of open files, which also exclude each other in one process
+    b = open("locked", O_RDWR);
+    CHECK(!set_range(a, F_OFD_SETLK, F_WRLCK, 0, 10));
+    FAILS(set_range(b, F_OFD_SETLK, F_RDLCK, 5, 1), EAGAIN);
+    FAILS(set_range(b, F_SETLK, F_RDLCK, 5, 1), EAGAIN);
+
+    struct flock see = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
+    CHECK(!fcntl(b, F_OFD_GETLK, &see) && see.l_pid == -1 && see.l_len == 10);
+    see.l_pid = 1;
+    FAILS(fcntl(b, F_OFD_GETLK, &see), EINVAL);
+
+    int copy = dup(a);
+    close(a);
+    FAILS(set_range(b, F_OFD_SETLK, F_RDLCK, 5, 1), EAGAIN);
+    close(copy);
+    CHECK(!set_range(b, F_OFD_SETLK, F_RDLCK, 5, 1));
+
+    // Whole files. They have nothing to do with the others.
+    a = open("locked", O_RDWR);
+    CHECK(!flock(a, LOCK_SH) && !flock(b, LOCK_SH | LOCK_NB));
+    FAILS(flock(b, LOCK_EX | LOCK_NB), EWOULDBLOCK);
+    CHECK(!flock(a, LOCK_UN) && !flock(r, LOCK_EX));
+    FAILS(flock(b, LOCK_SH | LOCK_NB), EWOULDBLOCK);
+    CHECK(EXITED(CHILD({ CHECK(!flock(r, LOCK_EX | LOCK_NB)); }), 0));
+    FAILS(flock(b, LOCK_SH | LOCK_NB), EWOULDBLOCK);
+    FAILS(flock(a, 0), EINVAL);
+    FAILS(flock(99, LOCK_SH), EBADF);
+    pid = fork();
+    if (!pid) {
+        close(r);
+        _exit(flock(b, LOCK_EX) != 0);
+    }
+    usleep(20000);
+    close(r);
+    CHECK(waitpid(pid, &st, 0) == pid && EXITED(st, 0));
+
+    close(p[0]);
+    close(p[1]);
+    close(a);
+    close(b);
+    unlink("locked");
 }
 
 static void test_pipes(void) {
@@ -1141,7 +1273,7 @@ static int exec_mode(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     static const struct test tests[] = {
-        { "files", test_files }, { "dirs", test_dirs }, { "fds", test_fds }, { "pipes", test_pipes },
+        { "files", test_files }, { "dirs", test_dirs }, { "fds", test_fds }, { "locks", test_locks }, { "pipes", test_pipes },
         { "poll", test_poll }, { "memory", test_memory }, { "faults", test_faults }, { "signals", test_signals },
         { "processes", test_processes }, { "threads", test_threads }, { "exec", test_exec },
         { "time", test_time }, { "system", test_system }, { "stress", test_stress },

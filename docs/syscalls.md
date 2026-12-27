@@ -11,7 +11,7 @@ System calls use the x86_64 Linux ABI: the same numbers, registers, structures, 
 | Area | Calls |
 |---|---|
 | Reading and writing | `read` `write` `pread64` `pwrite64` `readv` `writev` `preadv` `pwritev` `preadv2` `pwritev2` `lseek` `sendfile` |
-| Descriptors | `open` `openat` `creat` `close` `close_range` `dup` `dup2` `dup3` `pipe` `pipe2` `fcntl` `ioctl` |
+| Descriptors | `open` `openat` `creat` `close` `close_range` `dup` `dup2` `dup3` `pipe` `pipe2` `fcntl` `flock` `ioctl` |
 | Waiting | `poll` `ppoll` `select` `pselect6` `epoll_create` `epoll_create1` `epoll_ctl` `epoll_wait` `epoll_pwait` `epoll_pwait2` `eventfd` `eventfd2` `timerfd_create` `timerfd_settime` `timerfd_gettime` |
 | Files and directories | `access` `faccessat` `faccessat2` `mkdir` `mkdirat` `mknod` `mknodat` `unlink` `unlinkat` `rmdir` `symlink` `symlinkat` `link` `linkat` `rename` `renameat` `renameat2` `readlink` `readlinkat` `truncate` `ftruncate` `getdents` `getdents64` `chdir` `fchdir` `chroot` `getcwd` `umask` `mount` `umount2` `fsync` `fdatasync` `sync` `syncfs` |
 | File attributes | `stat` `lstat` `fstat` `newfstatat` `statx` `statfs` `fstatfs` `chmod` `fchmod` `fchmodat` `chown` `lchown` `fchown` `fchownat` `utime` `utimes` `futimesat` `utimensat` |
@@ -29,7 +29,6 @@ System calls use the x86_64 Linux ABI: the same numbers, registers, structures, 
 Any other number returns `-ENOSYS`, so programs can fall back. Notable gaps:
 
 - `signalfd`, `inotify`, POSIX timers and message queues, System V IPC, `memfd_create`, `mlock`, `io_uring`.
-- File locks: `flock` and the `F_SETLK` family of `fcntl`.
 - Sockets other than [UNIX and netlink](sockets.md).
 - Unsupported options of implemented calls fail with an error rather than being ignored, for example namespaces and pidfds in `clone`.
 - There is no vDSO.

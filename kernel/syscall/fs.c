@@ -147,6 +147,17 @@ SYSCALL_DEFINE3(fcntl, int, fd, int, cmd, u64, arg) {
     return vfs_fcntl(fd, cmd, arg);
 }
 
+SYSCALL_DEFINE2(flock, int, fd, int, operation) {
+    struct file* file = fget(fd);
+    if (!file) return -EBADF;
+
+    int result = file->flags & O_PATH ? -EBADF : vfs_flock(file, operation);
+
+    fput(file);
+
+    return result;
+}
+
 SYSCALL_DEFINE3(ioctl, int, fd, u32, cmd, void*, arg) {
     struct file* file = fget(fd);
     if (!file) return -EBADF;
