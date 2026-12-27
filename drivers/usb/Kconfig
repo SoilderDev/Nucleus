@@ -17,6 +17,15 @@ config USB_XHCI_HCD
 	  The controller of all current machines, for devices of any speed. In
 	  QEMU, it is -device qemu-xhci.
 
+config USB_EHCI_HCD
+	bool "EHCI (USB 2)"
+	default n
+	help
+	  Controllers for high speed, from the time before USB 3. Slower devices
+	  need a hub between them and the controller, which many boards have
+	  built in, or a second controller next to it (UHCI). In QEMU, it is
+	  -device usb-ehci. No isochronous transfers, so no sound or video.
+
 config USB_UHCI_HCD
 	bool "UHCI (USB 1.1, Intel and VIA)"
 	default y

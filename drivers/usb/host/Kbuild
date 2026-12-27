@@ -1,2 +1,4 @@
+# EHCI first: it takes over the ports that it has in common with UHCI
+obj-$(CONFIG_USB_EHCI_HCD) += ehci.o ehci_queue.o ehci_hub.o
 obj-$(CONFIG_USB_UHCI_HCD) += uhci_hcd.o
 obj-$(CONFIG_USB_XHCI_HCD) += xhci.o xhci_ring.o xhci_hub.o
