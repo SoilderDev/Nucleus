@@ -20,4 +20,13 @@ config MOUSE_PS2
 	  can act as such a mouse. It is also the mouse that QEMU has if no
 	  other one is added.
 
+config INPUT_MOUSEDEV
+	bool "Mice as /dev/input/mice"
+	default y
+	help
+	  Shows all mice and tablets as one PS/2 mouse, and each one as
+	  /dev/input/mouse0 and so on, whatever they are connected with. For
+	  programs that do not know /dev/input/event0 and so on, which always
+	  exist.
+
 endmenu

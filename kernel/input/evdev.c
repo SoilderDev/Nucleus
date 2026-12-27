@@ -148,11 +148,16 @@ static void evdev_disconnect(struct input_handle* handle) {
     evdev_put(evdev);
 }
 
+static const struct file_operations evdev_fops;
+
 static struct input_handler evdev_handler = {
     .name = "evdev",
     .connect = evdev_connect,
     .disconnect = evdev_disconnect,
     .event = evdev_event,
+    .fops = &evdev_fops,
+    .minor = EVDEV_MINOR_BASE,
+    .minors = EVDEV_MINORS,
 };
 
 // The caller holds evdev_mutex
@@ -444,9 +449,7 @@ static const struct file_operations evdev_fops = {
 };
 
 static int evdev_init(void) {
-    int result = register_chrdev(INPUT_MAJOR, "input", &evdev_fops, NULL);
-
-    return result < 0 ? result : input_register_handler(&evdev_handler);
+    return input_register_handler(&evdev_handler);
 }
 
 subsys_initcall(evdev_init);

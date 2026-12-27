@@ -535,6 +535,88 @@ static void test_input(void) {
     CHECK(slurp("/proc/bus/input/devices") && strstr(buf, "keyboard"));
 }
 
+static void inject(int fd, int type, int code, int value) {
+    struct input_event events[2] = { { .type = type, .code = code, .value = value }, { .type = EV_SYN } };
+
+    CHECK(write(fd, events, sizeof(events)) == sizeof(events));
+}
+
+static int is_packet(int fd, int size, int buttons, int dx, int dy, int fourth) {
+    signed char p[8];
+    int n = read(fd, p, sizeof(p));
+
+    return n == size && (p[0] & 0xCF) == (8 | buttons) && p[1] == dx && p[2] == dy &&
+           !!(p[0] & 0x10) == (dx < 0) && !!(p[0] & 0x20) == (dy < 0) && (size == 3 || p[3] == fourth);
+}
+
+// The first mouse, and /dev/input/mice as seen by programs for PS/2 mice
+static void test_mouse(void) {
+    if (missing("/dev/input/mouse0")) return;
+
+    unsigned char bits[KEY_MAX / 8 + 1], answer[8];
+    char path[40];
+    int fd = -1;
+
+    for (int i = 0; i < 32 && fd < 0; i++) {
+        snprintf(path, sizeof(path), "/dev/input/event%d", i);
+        fd = open(path, O_RDWR | O_NONBLOCK);
+        memset(bits, 0, sizeof(bits));
+        if (fd >= 0 && (ioctl(fd, EVIOCGBIT(EV_REL, sizeof(bits)), bits) < 0 || (bits[0] & 3) != 3)) {
+            close(fd);
+            fd = -1;
+        }
+    }
+
+    int mice = open("/dev/input/mice", O_RDWR | O_NONBLOCK), one = open("/dev/input/mouse0", O_RDONLY | O_NONBLOCK);
+    struct pollfd p = { mice, POLLIN };
+    struct stat st;
+
+    CHECK(fd >= 0 && mice >= 0 && one >= 0);
+    CHECK(!fstat(mice, &st) && st.st_rdev == makedev(13, 63) && !fstat(one, &st) && st.st_rdev == makedev(13, 32));
+    FAILS(open("/dev/input/mouse30", O_RDONLY), ENOENT);
+    CHECK(poll(&p, 1, 0) == 0);
+    FAILS(read(mice, answer, 3), EAGAIN);
+
+    inject(fd, EV_REL, REL_X, 5);
+    inject(fd, EV_REL, REL_Y, 300);
+    CHECK(poll(&p, 1, 0) == 1 && p.revents == POLLIN);
+    CHECK(is_packet(mice, 3, 0, 5, -127, 0) && is_packet(mice, 3, 0, 0, -127, 0) && is_packet(mice, 3, 0, 0, -46, 0));
+    FAILS(read(mice, answer, 3), EAGAIN);
+    CHECK(is_packet(one, 3, 0, 5, -127, 0));
+
+    // Every change of a button is a packet of its own
+    inject(fd, EV_KEY, BTN_LEFT, 1);
+    inject(fd, EV_KEY, BTN_LEFT, 0);
+    inject(fd, EV_KEY, BTN_RIGHT, 1);
+    inject(fd, EV_REL, REL_X, -1);
+    inject(fd, EV_KEY, BTN_RIGHT, 0);
+    CHECK(is_packet(mice, 3, 1, 0, 0, 0) && is_packet(mice, 3, 0, 0, 0, 0) && is_packet(mice, 3, 2, -1, 0, 0));
+    CHECK(is_packet(mice, 3, 0, 0, 0, 0));
+
+    CHECK(write(mice, "\xF2", 1) == 1 && read(mice, answer, 8) == 2 && answer[0] == 0xFA && answer[1] == 0);
+    CHECK(write(mice, "\xF3\xC8\xF3\x64\xF3\x50", 6) == 6 && read(mice, answer, 8) == 1 && answer[0] == 0xFA);
+    CHECK(write(mice, "\xF2", 1) == 1 && read(mice, answer, 1) == 1 && read(mice, answer, 8) == 1 && answer[0] == 3);
+    inject(fd, EV_REL, REL_X, 1);
+    CHECK(is_packet(mice, 4, 0, 1, 0, 0));
+    CHECK(write(mice, "\xFF", 1) == 1 && read(mice, answer, 8) == 3 && answer[1] == 0xAA && !answer[2]);
+    inject(fd, EV_REL, REL_X, 1);
+    CHECK(is_packet(mice, 3, 0, 1, 0, 0));
+
+    // A program that is waiting
+    pid_t pid = fork();
+    if (!pid) {
+        usleep(30000);
+        inject(fd, EV_REL, REL_Y, -2);
+        _exit(0);
+    }
+    CHECK(!fcntl(mice, F_SETFL, 0) && is_packet(mice, 3, 0, 0, 2, 0));
+    waitpid(pid, NULL, 0);
+    close(fd);
+    close(mice);
+    close(one);
+    CHECK(slurp("/proc/bus/input/devices") && strstr(buf, "mouse0"));
+}
+
 static void test_fb(void) {
     if (missing("/dev/fb0")) return;
 
@@ -572,7 +654,7 @@ static void test_fb(void) {
 int main(int argc, char** argv) {
     static const struct test tests[] = {
         { "pty", test_pty }, { "jobs", test_jobs }, { "flow", test_flow }, { "mmap", test_mmap }, { "proc", test_proc }, { "race", test_race },
-        { "vt", test_vt }, { "input", test_input }, { "fb", test_fb },
+        { "vt", test_vt }, { "input", test_input }, { "mouse", test_mouse }, { "fb", test_fb },
     };
     struct utsname names;
 

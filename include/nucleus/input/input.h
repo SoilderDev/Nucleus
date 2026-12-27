@@ -64,6 +64,9 @@ struct input_handler {
     void (*disconnect)(struct input_handle* handle);
     // Called with event_lock held, possibly in an interrupt
     void (*event)(struct input_handle* handle, u32 type, u32 code, int value);
+    // Files in /dev/input, if it has some: they share a major number
+    const struct file_operations* fops;
+    u32 minor, minors;
     struct list_head node;
 };
 

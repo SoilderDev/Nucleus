@@ -1,5 +1,6 @@
 #include <nucleus/kernel.h>
 #include <nucleus/errno.h>
+#include <nucleus/init.h>
 #include <nucleus/stdio.h>
 #include <nucleus/string.h>
 #include <nucleus/fs/seq_file.h>
@@ -294,6 +295,16 @@ static usize input_uevent(struct device* dev, char* buf, usize size) {
         pos = uevent_add(buf, pos, size, "KEY=%s", bits);
     }
 
+    if (test_bit(EV_REL, input->evbit)) {
+        format_bits(bits, sizeof(bits), input->relbit, REL_CNT);
+        pos = uevent_add(buf, pos, size, "REL=%s", bits);
+    }
+
+    if (test_bit(EV_ABS, input->evbit)) {
+        format_bits(bits, sizeof(bits), input->absbit, ABS_CNT);
+        pos = uevent_add(buf, pos, size, "ABS=%s", bits);
+    }
+
     if (test_bit(EV_LED, input->evbit)) {
         format_bits(bits, sizeof(bits), input->ledbit, LED_CNT);
         pos = uevent_add(buf, pos, size, "LED=%s", bits);
@@ -430,3 +441,35 @@ void input_seq_show(struct seq_file* m) {
 
     mutex_unlock(&input_mutex);
 }
+
+// Gives a file in /dev/input to the handler that it belongs to
+static int input_open(struct inode* inode, struct file* file) {
+    u32 minor = MINOR(inode->rdev);
+    const struct file_operations* fops = NULL;
+    struct input_handler* handler;
+
+    mutex_lock(&input_mutex);
+
+    list_for_each_entry(handler, &handlers, node) {
+        if (handler->fops && minor >= handler->minor && minor - handler->minor < handler->minors)
+            fops = handler->fops;
+    }
+
+    mutex_unlock(&input_mutex);
+
+    if (!fops) return -ENODEV;
+
+    file->f_op = fops;
+
+    return fops->open(inode, file);
+}
+
+static const struct file_operations input_fops = { .open = input_open };
+
+static int input_init(void) {
+    int result = register_chrdev(INPUT_MAJOR, "input", &input_fops, NULL);
+
+    return result < 0 ? result : 0;
+}
+
+subsys_initcall(input_init);

@@ -1,0 +1,2 @@
+obj-y += input.o evdev.o
+obj-$(CONFIG_INPUT_MOUSEDEV) += mousedev.o
