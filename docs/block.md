@@ -136,6 +136,7 @@ device_initcall(ramdisk_init);
 - If the disk belongs to a device, use `device_add_disk(parent, disk)` instead of `add_disk`, so that `/sys` shows where it is attached.
 - If the device wants a list of memory pages, set `limits.virt_boundary_mask`. Only the first and last piece of a request can then be a part of a page.
 - For media that can be changed, set `GENHD_FL_REMOVABLE`, look for a new one in `open`, and set `media_changed`.
+- If the hardware has to be stopped before the power goes off, set `shutdown` in the driver; see [Devices](devices.md#shutting-down).
 - To remove a disk, call `del_gendisk`, then `put_disk`. Programs that still have it open get errors.
 
 ## The page cache
@@ -180,7 +181,7 @@ There is one queue for transfers with up to 127 requests, and one for commands t
 | `state` | `live`, `resetting` or `dead` |
 | `reset_controller`, `rescan_controller` | Write 1 to reset it, or to look for namespaces |
 
-Before the power goes off or the system restarts, the controller is told to save its tables. Other drivers can do the same with `shutdown` in `struct pci_driver`.
+When the system goes down, the driver deletes the queues, tells the controller to save its tables and waits until it has done so.
 
 ## Limitations
 

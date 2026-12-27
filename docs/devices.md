@@ -141,6 +141,25 @@ driver_register(&uart_driver);
 
 `device_register` creates a directory in [`/sys`](sysfs.md), and a `/dev` node if `devt` is set, called `devnode` or else `name`, with permissions from the device, its class, or 0600. Devices are reference-counted: `release` is called when the last reference is dropped, and must free the structure if it was allocated.
 
+## Shutting down
+
+`reboot(2)` calls `device_shutdown` before the system restarts, halts or loses its power:
+
+1. New writes to disks are held back and those that are running end, for at most 30 seconds.
+2. The write caches of all disks are emptied.
+3. The function `shutdown` of each driver is called, for the newest devices first.
+
+| Driver | What it does |
+|---|---|
+| NVMe | Deletes the queues, and waits until the SSD has saved its tables |
+| AHCI, IDE | Stops all commands. Before the power goes off, disks go into standby, which parks their heads. |
+| SCSI disks (USB) | Before the power goes off, stops the motor, unless the medium is removable |
+| xHCI, EHCI, UHCI | Stop the controller, so that it does not touch memory any more |
+
+Write a `shutdown` function if your device moves data on its own or can lose some. It may sleep, but must end after a while even if the device does not answer. Do not free anything, as other code still runs. `system_state` says what comes next.
+
+Changes that are only in the page cache are not written, as in Linux: programs call `sync` or `umount` first, which init does.
+
 ## PCI drivers
 
 `kernel/dev/pci.c`, `<nucleus/dev/pci.h>`

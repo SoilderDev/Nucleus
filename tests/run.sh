@@ -131,6 +131,12 @@ timeout "${TIMEOUT:-120}" qemu-system-x86_64 -machine q35 -m 512M -smp 4 -displa
 grep -v '^\[' "$OUT/log" || true
 grep -q '^TESTS PASSED' "$OUT/log"
 
+# The devices have to be stopped before the power goes off
+for message in 'ata.*stopping the disk' 'sd.: stopping' 'nvme0: shut down' 'xhci_hcd .*: stopped' \
+    'ehci_hcd .*: stopped' 'uhci_hcd .*: stopped'; do
+    grep -q "$message" "$OUT/log" || { echo "not stopped: $message"; exit 1; }
+done
+
 # What Nucleus left behind has to be right for others as well
 if [ "$FS_DISK" ]; then
     echo "== Checking the file systems"

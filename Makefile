@@ -6,7 +6,7 @@ ARCH ?= x86_64
 
 MAJOR = 1
 MINOR = 1
-PATCH = 0
+PATCH = 1
 EXTRA =
 NAME  = Kris
 
