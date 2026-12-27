@@ -3,6 +3,15 @@ menu "ATA disks"
 config ATA
 	bool
 
+config SATA_AHCI
+	bool "AHCI controllers (SATA)"
+	default y
+	select ATA
+	help
+	  SATA disks in all machines since about 2006. They appear as /dev/sda
+	  and so on. No CD-ROM drives, port multipliers or changing of disks
+	  while the system runs.
+
 config ATA_IDE
 	bool "IDE controllers"
 	default y
@@ -10,7 +19,7 @@ config ATA_IDE
 	help
 	  Disks on an IDE controller in compatibility mode, with bus master
 	  DMA if there is a PCI controller. They appear as /dev/sda and so on.
-	  SATA disks work if the firmware can switch their controller to IDE
-	  mode. AHCI mode is not supported.
+	  SATA disks also work with it if the firmware switches their controller
+	  to IDE mode.
 
 endmenu

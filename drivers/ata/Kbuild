@@ -1,2 +1,4 @@
 obj-$(CONFIG_ATA) += ata_disk.o ata_scsi.o
+# In this order, SATA disks get the first names
+obj-$(CONFIG_SATA_AHCI) += ahci.o
 obj-$(CONFIG_ATA_IDE) += ata_ide.o
