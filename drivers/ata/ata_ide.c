@@ -936,7 +936,7 @@ static void probe_port(struct device* controller, u16 command, u16 control, u16 
     add_disks(port);
 
     if (port->packet)
-        scsi_scan_host(port->host);
+        scsi_scan(port->host);
 }
 
 static bool ports_taken = false;    // only one controller can have the traditional ones

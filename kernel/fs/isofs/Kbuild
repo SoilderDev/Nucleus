@@ -1,0 +1,1 @@
+obj-$(CONFIG_ISO9660_FS) += super.o inode.o dir.o rock.o

@@ -48,4 +48,12 @@ config FAT_DEFAULT_UTF8
 	  Without it, names are in ISO 8859-1 unless the mount option "utf8"
 	  is given.
 
+config ISO9660_FS
+	bool "ISO 9660 file system (CDs)"
+	default y
+	help
+	  The file system of CDs and many DVDs, with the long names of Rock
+	  Ridge (Linux) and Joliet (Windows). Read-only. It also works on USB
+	  sticks that an image of a CD was copied to.
+
 endmenu

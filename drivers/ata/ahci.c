@@ -1110,9 +1110,8 @@ static void start_port(struct ahci_port* port) {
 
     start_device(port);
 
-    // A drive can need a while to look at its disc
     if (port->kind == PORT_ATAPI)
-        scsi_scan_host(port->host);
+        scsi_scan(port->host);
 }
 
 static int ahci_probe(struct pci_dev* pdev) {

@@ -264,6 +264,8 @@ int device_add_disk(struct device* parent, struct gendisk* disk) {
 
     disk->added = true;
 
+    if (disk->flags & GENHD_FL_NO_PART) return 0;
+
     // Partitions are looked for when the disk is opened, and programs see them
     // as soon as the disk
     struct block_device* bdev;
