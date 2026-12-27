@@ -1,0 +1,10 @@
+menu "Input devices"
+
+config KEYBOARD_PS2
+	bool "PS/2 keyboard"
+	default y
+	help
+	  Keyboards on an i8042 controller. This includes most laptops, the
+	  legacy emulation of USB keyboards by the firmware, and QEMU.
+
+endmenu

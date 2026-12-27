@@ -1,0 +1,1 @@
+obj-$(CONFIG_USB) += core.o urb.o message.o config.o hcd.o hub.o sysfs.o

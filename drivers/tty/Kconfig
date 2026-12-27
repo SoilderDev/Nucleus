@@ -1,0 +1,10 @@
+menu "Serial ports"
+
+config SERIAL_8250
+	bool "8250/16550 serial ports"
+	default y
+	help
+	  /dev/ttyS0 to /dev/ttyS3. Add console=ttyS0 to the kernel command
+	  line to use the first one as the system console.
+
+endmenu

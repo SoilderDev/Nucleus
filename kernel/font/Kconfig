@@ -1,0 +1,21 @@
+menu "Fonts"
+
+config FONT_BDF
+	bool "BDF bitmap fonts"
+	default y
+	help
+	  Text files with bitmaps, such as iso/kfont.bdf.
+
+config FONT_PSF
+	bool "PC Screen Font files"
+	default y
+	help
+	  The format of Linux console fonts, versions 1 and 2 (.psf, .psfu).
+
+config FONT_TTF
+	bool "TrueType fonts"
+	default y
+	help
+	  Outline fonts (.ttf) that can be drawn in any size.
+
+endmenu

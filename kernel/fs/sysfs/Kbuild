@@ -1,0 +1,1 @@
+obj-$(CONFIG_SYSFS) += node.o mount.o

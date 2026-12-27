@@ -1,0 +1,121 @@
+#!/bin/sh
+# Builds the tests for every kind of executable, runs them on this Linux, and
+# then the same files on Nucleus.
+#
+#   tests/run.sh [QEMU options]
+#
+# Needs the C compiler of the host with static libraries, cpio and QEMU. The file
+# systems are only tested if sfdisk and the mkfs and fsck programs for ext2 and FAT
+# are there.
+
+set -e
+
+cd "$(dirname "$0")/.."
+
+OUT=$PWD/build/tests
+ROOT=$OUT/root
+CFLAGS="-O1 -w -pthread"
+KINDS="static static-pie dynamic dynamic-nopie io debug dev block fs sysfs usb"
+
+rm -rf "$OUT"
+mkdir -p "$ROOT/tests"
+
+cc $CFLAGS -static -no-pie -o "$ROOT/init" tests/init.c &
+cc $CFLAGS -static -no-pie -o "$ROOT/tests/static" tests/syscalls.c &
+cc $CFLAGS -static-pie -fPIE -o "$ROOT/tests/static-pie" tests/syscalls.c &
+cc $CFLAGS -pie -fPIE -o "$ROOT/tests/dynamic" tests/syscalls.c &
+cc $CFLAGS -no-pie -fno-pie -o "$ROOT/tests/dynamic-nopie" tests/syscalls.c &
+for name in io debug dev block fs sysfs usb; do
+    cc $CFLAGS -static -no-pie -o "$ROOT/tests/$name" "tests/$name.c" &
+done
+wait
+
+# The dynamic linker and libraries, at the paths the programs expect
+ldd "$ROOT/tests/dynamic" "$ROOT/tests/dynamic-nopie" | grep -o '/[^ ]*' | grep -v ':$' | sort -u |
+while read -r lib; do
+    mkdir -p "$ROOT$(dirname "$lib")"
+    cp -L "$lib" "$ROOT$lib"
+done
+
+# Loaded by pthread_exit() and pthread_cancel()
+cp -L "$(cc -print-file-name=libgcc_s.so.1)" "$ROOT$(dirname "$(ldd "$ROOT/tests/dynamic" | grep -o '/[^ ]*libc.so.6')")/"
+
+echo "== $(uname -s)"
+for kind in $KINDS; do
+    { "$ROOT/tests/$kind" </dev/null && touch "$OUT/$kind.passed"; } &
+done
+wait
+for kind in $KINDS; do
+    test -e "$OUT/$kind.passed"
+done
+
+make -j"$(nproc)" iso INITRAMFS="$ROOT" CMDLINE="console=ttyS0 $CMDLINE" >"$OUT/make.log" 2>&1 || { tail -20 "$OUT/make.log"; exit 1; }
+
+echo "== Nucleus"
+rm -f "$OUT/log" "$OUT/disk"
+
+# The marker tells tests/block.c that it may overwrite this disk
+printf 'NUCLEUS TEST DISK\0' >"$OUT/disk"
+truncate -s 64M "$OUT/disk"
+
+# A second disk with a partition for each kind of file system, for tests/fs.c. Each
+# line: size in MiB, and how to format it.
+PARTITIONS="24 mkfs.ext2 -q -b 1024
+40 mkfs.ext2 -q -b 4096 -I 256
+4 mkfs.fat -F 12 -i 12345678
+24 mkfs.fat -F 16 -i 12345678
+40 mkfs.fat -F 32 -s 1 -i 12345678
+12 mkfs.fat -F 16 -i 12345678"
+FS_DISK=
+PATH=$PATH:/usr/sbin:/sbin
+
+have_tools() {
+    for tool in sfdisk mkfs.ext2 e2fsck mkfs.fat fsck.fat; do
+        command -v "$tool" >/dev/null || return 1
+    done
+}
+
+if have_tools; then
+    FS_DISK=$OUT/fs-disk
+    rm -f "$FS_DISK" "$FS_DISK".*
+    truncate -s 160M "$FS_DISK"
+    { echo "label: gpt"; echo "$PARTITIONS" | sed 's/ .*/M/; s/^/size=/'; } | sfdisk -q "$FS_DISK"
+    printf 'NUCLEUS FS TESTS' | dd of="$FS_DISK" conv=notrunc status=none
+
+    start=1 number=1
+    echo "$PARTITIONS" | while read -r size format; do
+        truncate -s "${size}M" "$FS_DISK.$number"
+        $format "$FS_DISK.$number" >/dev/null
+        dd if="$FS_DISK.$number" of="$FS_DISK" bs=1M seek="$start" conv=notrunc,sparse status=none
+        start=$((start + size)) number=$((number + 1))
+    done
+    set -- -drive "if=none,id=fs,format=raw,file=$FS_DISK" -device ide-hd,drive=fs,bus=pata.0,unit=1 "$@"
+fi
+
+timeout "${TIMEOUT:-120}" qemu-system-x86_64 -machine q35 -m 512M -smp 4 -display none -no-reboot \
+    -serial "file:$OUT/log" -cdrom build/kernel.iso \
+    -device piix3-ide,id=pata -drive "if=none,id=disk,format=raw,file=$OUT/disk" \
+    -device ide-hd,drive=disk,bus=pata.0 \
+    -device piix3-usb-uhci,id=usb -device usb-hub,bus=usb.0,port=1 -device usb-kbd,bus=usb.0,port=1.1 \
+    -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1 -device usb-kbd,bus=xhci.0,port=1.1 \
+    -drive if=none,id=stick,format=raw,file=null-co://,file.read-zeroes=on -device usb-storage,bus=xhci.0,drive=stick "$@" </dev/null || true
+grep -v '^\[' "$OUT/log" || true
+grep -q '^TESTS PASSED' "$OUT/log"
+
+# What Nucleus left behind has to be right for others as well
+if [ "$FS_DISK" ]; then
+    echo "== Checking the file systems"
+    start=1 number=1
+    echo "$PARTITIONS" | while read -r size format; do
+        dd if="$FS_DISK" of="$FS_DISK.$number" bs=1M skip="$start" count="$size" status=none
+
+        case $format in
+        *ext2*) check="e2fsck -fn" ;;
+        *) check="fsck.fat -n" ;;
+        esac
+
+        $check "$FS_DISK.$number" >"$OUT/fsck.log" 2>&1 || { cat "$OUT/fsck.log"; exit 1; }
+        start=$((start + size)) number=$((number + 1))
+    done
+    echo "all clean"
+fi

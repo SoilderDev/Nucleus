@@ -1,0 +1,10 @@
+#!/bin/sh
+	
+qemu-system-x86_64 \
+  -machine q35 \
+  -cpu qemu64,+x2apic \
+  -m 4G \
+  -smp 4 \
+  -debugcon stdio \
+  -cdrom build/kernel.iso \
+  -boot d

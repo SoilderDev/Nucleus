@@ -1,0 +1,1 @@
+obj-$(CONFIG_PROC_FS) += root.o base.o fd.o misc.o sysctl.o

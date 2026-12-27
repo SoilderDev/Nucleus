@@ -1,0 +1,5 @@
+#!/bin/sh
+/bin/busybox mkdir -p /usr/bin /usr/sbin /proc /sys /tmp /root /dev/pts /mnt/fat /mnt/ext2
+/bin/busybox --install -s
+mount -a
+hostname nucleus

@@ -1,0 +1,9 @@
+#!/bin/sh
+/bin/busybox mkdir -p /usr/bin /usr/sbin /proc /sys /tmp /root /dev/pts /mnt
+/bin/busybox --install -s
+mount -a
+hostname nucleus
+
+# From here on only warnings and errors on the screen. dmesg still shows everything.
+dmesg -n 5
+clear > /dev/tty1

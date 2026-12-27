@@ -1,0 +1,17 @@
+menu "Terminals"
+
+config VT
+	bool "Virtual terminals"
+	default y
+	help
+	  Text consoles on the framebuffer with keyboard input: /dev/tty1 and
+	  up. Without this, the system can only be used over a serial line.
+
+config UNIX98_PTYS
+	bool "Pseudo terminals"
+	default y
+	help
+	  /dev/ptmx and the devpts file system, for terminal emulators, ssh and
+	  similar programs.
+
+endmenu

@@ -1,0 +1,4 @@
+obj-y += font.o
+obj-$(CONFIG_FONT_BDF) += bdf.o
+obj-$(CONFIG_FONT_PSF) += psf.o
+obj-$(CONFIG_FONT_TTF) += ttf.o

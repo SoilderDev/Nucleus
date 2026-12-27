@@ -1,0 +1,16 @@
+menu "Partition tables"
+
+config MSDOS_PARTITION
+	bool "MBR (MS-DOS) partition tables"
+	default y
+	help
+	  The classic table with four primary partitions, and logical ones in
+	  an extended partition.
+
+config EFI_PARTITION
+	bool "GUID partition tables (GPT)"
+	default y
+	help
+	  The format used with UEFI, and on disks of more than 2 TiB.
+
+endmenu

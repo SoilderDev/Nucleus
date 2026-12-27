@@ -1,0 +1,12 @@
+menu "ATA disks"
+
+config ATA_IDE
+	bool "IDE controllers"
+	default y
+	help
+	  Disks on an IDE controller in compatibility mode, with bus master
+	  DMA if there is a PCI controller. They appear as /dev/sda and so on.
+	  SATA disks work if the firmware can switch their controller to IDE
+	  mode. AHCI mode is not supported.
+
+endmenu

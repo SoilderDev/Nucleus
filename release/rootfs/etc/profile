@@ -1,0 +1,6 @@
+export HOME=/root PS1='nucleus:\w# '
+cd
+
+echo "Welcome to Nucleus. Things to try: less /README.txt"
+echo "Alt+F1 to Alt+F4 switch between shells, poweroff shuts down."
+echo

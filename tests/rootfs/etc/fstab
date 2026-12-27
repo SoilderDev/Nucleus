@@ -1,0 +1,5 @@
+proc      /proc     proc   defaults       0 0
+sysfs     /sys      sysfs  defaults       0 0
+devpts    /dev/pts  devpts mode=620,ptmxmode=666 0 0
+/dev/sda1 /mnt/fat  vfat   defaults       0 0
+/dev/sda2 /mnt/ext2 ext2   defaults       0 0

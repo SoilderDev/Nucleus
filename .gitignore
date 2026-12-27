@@ -1,0 +1,9 @@
+toolchain/
+out/
+build/
+config.h
+.config
+.config.old
+generated/
+config/
+*.o

@@ -1,0 +1,23 @@
+menu "Graphics"
+
+config FB_LIMINE
+	bool "Framebuffer of the bootloader"
+	default y
+	help
+	  Uses the video mode that Limine has set. Works everywhere, but the
+	  mode cannot be changed.
+
+config FB_BOCHS
+	bool "Bochs and QEMU standard VGA"
+	default y
+	help
+	  The display adapter of "qemu -vga std" and Bochs. Replaces the
+	  framebuffer of the bootloader and can change the resolution.
+
+config FB_VIRTUAL
+	bool "Virtual framebuffer"
+	default n
+	help
+	  A framebuffer in memory that nobody sees, for tests.
+
+endmenu

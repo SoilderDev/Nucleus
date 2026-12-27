@@ -1,0 +1,19 @@
+menu "Networking"
+
+config UNIX
+	bool "UNIX domain sockets"
+	default y
+	help
+	  Sockets for communication between processes of this machine, with
+	  names in the file system or in an abstract name space. They can also
+	  carry open files and credentials.
+
+config NETLINK
+	bool "Netlink sockets"
+	default y
+	help
+	  Messages between the kernel and programs. Includes the protocols for
+	  network configuration (NETLINK_ROUTE), device events
+	  (NETLINK_KOBJECT_UEVENT) and generic netlink.
+
+endmenu

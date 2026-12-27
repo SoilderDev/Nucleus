@@ -1,0 +1,40 @@
+menuconfig USB
+	bool "USB"
+	default y
+	help
+	  The framework for USB: it finds devices, sets them up and gives them
+	  to their drivers. Hubs are included. It needs a driver for the
+	  controller, and one for each kind of device.
+
+if USB
+
+comment "Controllers"
+
+config USB_XHCI_HCD
+	bool "xHCI (USB 3)"
+	default y
+	help
+	  The controller of all current machines, for devices of any speed. In
+	  QEMU, it is -device qemu-xhci.
+
+config USB_UHCI_HCD
+	bool "UHCI (USB 1.1, Intel and VIA)"
+	default y
+	help
+	  Controllers of older boards by Intel and VIA, which are also next to
+	  their controllers for USB 2, and in QEMU with -usb or
+	  -device piix3-usb-uhci. No isochronous transfers, so no sound or
+	  video.
+
+comment "Devices"
+
+config USB_KBD
+	bool "Keyboards"
+	default y
+	help
+	  USB keyboards, with the simple protocol for the firmware. Up to six
+	  keys at a time, and no additional keys for media. If the firmware
+	  emulates a PS/2 keyboard, that ends as soon as a driver for the
+	  controller starts, so take this one, too.
+
+endif

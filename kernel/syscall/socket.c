@@ -1,0 +1,599 @@
+#include <nucleus/mem/vmalloc.h>
+#include <nucleus/net/socket.h>
+#include "internal.h"
+
+#define OPTION_MAX   1024
+#define CONTROL_MAX  20480
+#define MESSAGE_SIZE 262144     // moved at once; larger than any datagram
+
+struct msghdr {
+    struct sockaddr* msg_name;
+    i32 msg_namelen;
+    struct iovec* msg_iov;
+    usize msg_iovlen;
+    void* msg_control;
+    usize msg_controllen;
+    u32 msg_flags;
+};
+
+// Large enough for the address of any family
+union address {
+    struct sockaddr addr;
+    u8 bytes[SOCKADDR_MAX];
+};
+
+static int get_address(union address* out, const struct sockaddr* user, int len) {
+    if (len < 0 || len > SOCKADDR_MAX) return -EINVAL;
+
+    return copy_from_user(out, user, len) ? -EFAULT : 0;
+}
+
+// Copies as much as fits, but reports the full length
+static int put_address(const union address* address, socklen_t len, struct sockaddr* user, int* user_len) {
+    int room;
+
+    if (get_user(room, user_len)) return -EFAULT;
+    if (room < 0) return -EINVAL;
+
+    if ((socklen_t)room > len)
+        room = len;
+
+    if (copy_to_user(user, address, room)) return -EFAULT;
+
+    return put_user((int)len, user_len);
+}
+
+SYSCALL_DEFINE3(socket, int, family, int, type, int, protocol) {
+    return vfs_socket(family, type, protocol);
+}
+
+SYSCALL_DEFINE4(socketpair, int, family, int, type, int, protocol, int*, user) {
+    int fds[2];
+    int result = vfs_socketpair(family, type, protocol, fds);
+
+    if (result < 0) return result;
+
+    if (copy_to_user(user, fds, sizeof(fds))) {
+        vfs_close(fds[0]);
+        vfs_close(fds[1]);
+        return -EFAULT;
+    }
+
+    return 0;
+}
+
+SYSCALL_DEFINE3(bind, int, fd, const struct sockaddr*, user, int, len) {
+    union address address;
+    int error = get_address(&address, user, len);
+
+    return error ? error : vfs_bind(fd, &address.addr, len);
+}
+
+SYSCALL_DEFINE3(connect, int, fd, const struct sockaddr*, user, int, len) {
+    union address address;
+    int error = get_address(&address, user, len);
+
+    return error ? error : vfs_connect(fd, &address.addr, len);
+}
+
+SYSCALL_DEFINE2(listen, int, fd, int, backlog) {
+    return vfs_listen(fd, backlog);
+}
+
+static i64 do_accept(int fd, struct sockaddr* user, int* user_len, int flags) {
+    union address address;
+    socklen_t len = sizeof(address);
+
+    int result = vfs_accept4(fd, user ? &address.addr : NULL, user ? &len : NULL, flags);
+
+    if (result >= 0 && user) {
+        int error = put_address(&address, len, user, user_len);
+
+        if (error) {
+            vfs_close(result);
+            return error;
+        }
+    }
+
+    return result;
+}
+
+SYSCALL_DEFINE3(accept, int, fd, struct sockaddr*, addr, int*, len) {
+    return do_accept(fd, addr, len, 0);
+}
+
+SYSCALL_DEFINE4(accept4, int, fd, struct sockaddr*, addr, int*, len, int, flags) {
+    return do_accept(fd, addr, len, flags);
+}
+
+SYSCALL_DEFINE2(shutdown, int, fd, int, how) {
+    return vfs_shutdown(fd, how);
+}
+
+SYSCALL_DEFINE3(getsockname, int, fd, struct sockaddr*, user, int*, user_len) {
+    union address address;
+    socklen_t len = sizeof(address);
+    int result = vfs_getsockname(fd, &address.addr, &len);
+
+    return result < 0 ? result : put_address(&address, len, user, user_len);
+}
+
+SYSCALL_DEFINE3(getpeername, int, fd, struct sockaddr*, user, int*, user_len) {
+    union address address;
+    socklen_t len = sizeof(address);
+    int result = vfs_getpeername(fd, &address.addr, &len);
+
+    return result < 0 ? result : put_address(&address, len, user, user_len);
+}
+
+SYSCALL_DEFINE5(setsockopt, int, fd, int, level, int, name, const void*, user, int, len) {
+    if (len < 0 || len > OPTION_MAX) return -EINVAL;
+
+    u8 value[OPTION_MAX];
+
+    if (copy_from_user(value, user, len)) return -EFAULT;
+
+    return vfs_setsockopt(fd, level, name, value, len);
+}
+
+SYSCALL_DEFINE5(getsockopt, int, fd, int, level, int, name, void*, user, int*, user_len) {
+    u8 value[OPTION_MAX];
+    int room;
+
+    if (get_user(room, user_len)) return -EFAULT;
+    if (room < 0) return -EINVAL;
+
+    socklen_t len = room < OPTION_MAX ? room : OPTION_MAX;
+    int result = vfs_getsockopt(fd, level, name, value, &len);
+
+    if (result < 0) return result;
+    if (len > (socklen_t)room)
+        len = room;
+
+    if (copy_to_user(user, value, len)) return -EFAULT;
+
+    return put_user((int)len, user_len);
+}
+
+static usize buffer_size(usize left) {
+    return left < MESSAGE_SIZE ? left : MESSAGE_SIZE;
+}
+
+// Sends one message. Only streams accept what does not fit in the buffer.
+static i64 send_iter(int fd, struct iov_iter* iter, int flags, struct sockaddr* addr, socklen_t len,
+                     struct scm_cookie* scm) {
+    usize size = buffer_size(iter->left);
+    u8* buf = kvmalloc(size ? size : 1);
+    if (!buf) return -ENOBUFS;
+
+    i64 done = 0;
+
+    do {
+        usize chunk = buffer_size(iter->left);
+        struct socket_msg msg = { .name = addr, .name_len = len, .data = buf, .len = chunk, .flags = flags };
+
+        if (scm)
+            msg.scm = *scm;
+        else
+            msg.scm.creds = current_ucred();
+
+        i64 result = copy_from_iter(buf, chunk, iter) == chunk ? vfs_sendmsg(fd, &msg) : -EFAULT;
+
+        if (scm)
+            *scm = msg.scm;
+
+        if (result < 0) {
+            if (!done)
+                done = result;
+            break;
+        }
+
+        done += result;
+        flags |= MSG_NOSIGNAL;
+
+        if ((usize)result < chunk) break;
+    } while (iter->left);
+
+    kvfree(buf);
+
+    return done;
+}
+
+static i64 recv_iter(int fd, struct iov_iter* iter, struct socket_msg* msg) {
+    usize size = buffer_size(iter->left);
+    u8* buf = kvmalloc(size ? size : 1);
+    if (!buf) return -ENOMEM;
+
+    msg->data = buf;
+    msg->len = size;
+
+    i64 result = vfs_recvmsg(fd, msg);
+
+    if (result > 0) {
+        usize count = (usize)result < size ? (usize)result : size;
+
+        if (copy_to_iter(buf, count, iter) < count)
+            result = -EFAULT;
+    }
+
+    kvfree(buf);
+
+    return result;
+}
+
+static int single(struct iovec* iov, struct iov_iter* iter, const void* buf, usize count) {
+    if (!access_ok(buf, count)) return -EFAULT;
+
+    iov->iov_base = (void*)buf;
+    iov->iov_len = count < MAX_RW_COUNT ? count : MAX_RW_COUNT;
+    *iter = (struct iov_iter) { iov, 1, 0, iov->iov_len };
+
+    return 0;
+}
+
+SYSCALL_DEFINE6(sendto, int, fd, const void*, buf, usize, count, int, flags, const struct sockaddr*, user, int, len) {
+    union address address;
+    struct iovec iov;
+    struct iov_iter iter;
+    int error = single(&iov, &iter, buf, count);
+
+    if (!error && user)
+        error = get_address(&address, user, len);
+
+    return error ? error : send_iter(fd, &iter, flags, user ? &address.addr : NULL, user ? len : 0, NULL);
+}
+
+SYSCALL_DEFINE6(recvfrom, int, fd, void*, buf, usize, count, int, flags, struct sockaddr*, user, int*, user_len) {
+    union address address;
+    struct socket_msg msg = { .name = user ? &address.addr : NULL, .flags = flags };
+    struct iovec iov;
+    struct iov_iter iter;
+    int error = single(&iov, &iter, buf, count);
+
+    if (error) return error;
+
+    i64 result = recv_iter(fd, &iter, &msg);
+
+    scm_destroy(&msg.scm);
+
+    if (result >= 0 && user) {
+        error = put_address(&address, msg.name_len, user, user_len);
+        if (error) return error;
+    }
+
+    return result;
+}
+
+// Control messages
+
+struct cmsghdr {
+    usize cmsg_len;
+    int cmsg_level;
+    int cmsg_type;
+};
+
+#define CMSG_ALIGN(size) (((size) + 7) & ~7ULL)
+
+static int add_files(struct scm_cookie* scm, const int* fds, usize count) {
+    if (!count) return 0;
+    if (count > SCM_MAX_FD || scm->nr_files + count > SCM_MAX_FD) return -EINVAL;
+
+    if (!scm->files) {
+        scm->files = kmalloc(SCM_MAX_FD * sizeof(*scm->files));
+        if (!scm->files) return -ENOMEM;
+    }
+
+    for (usize i = 0; i < count; i++) {
+        struct file* file = fget(fds[i]);
+
+        if (!file || (file->flags & O_PATH)) {
+            fput(file);
+            return -EBADF;
+        }
+
+        scm->files[scm->nr_files++] = file;
+    }
+
+    return 0;
+}
+
+// Only a privileged process may pretend to be somebody else
+static int check_creds(const struct ucred* creds) {
+    const struct cred* cred = &current->cred;
+    struct task_struct* task;
+
+    if (capable()) {
+        task = creds->pid == current->tgid ? NULL : find_get_task(creds->pid);
+
+        if (!task && creds->pid != current->tgid) return -ESRCH;
+        if (task)
+            put_task_struct(task);
+
+        return 0;
+    }
+
+    bool uid_ok = creds->uid == cred->uid || creds->uid == cred->euid || creds->uid == cred->suid;
+    bool gid_ok = creds->gid == cred->gid || creds->gid == cred->egid || creds->gid == cred->sgid;
+
+    return creds->pid == current->tgid && uid_ok && gid_ok ? 0 : -EPERM;
+}
+
+static int parse_control(const u8* control, usize size, struct scm_cookie* scm) {
+    usize pos = 0;
+
+    while (size - pos >= sizeof(struct cmsghdr)) {
+        const struct cmsghdr* header = (const struct cmsghdr*)(control + pos);
+        const void* data = header + 1;
+        usize length = header->cmsg_len;
+        int error = 0;
+
+        if (length < sizeof(*header) || length > size - pos) return -EINVAL;
+
+        usize payload = length - sizeof(*header);
+
+        if (header->cmsg_level == SOL_SOCKET) {
+            switch (header->cmsg_type) {
+            case SCM_RIGHTS:
+                error = add_files(scm, data, payload / sizeof(int));
+                break;
+            case SCM_CREDENTIALS:
+                if (payload != sizeof(struct ucred)) return -EINVAL;
+
+                memcpy(&scm->creds, data, sizeof(scm->creds));
+                error = check_creds(&scm->creds);
+                break;
+            default:
+                return -EINVAL;
+            }
+        }
+
+        if (error) return error;
+        if (CMSG_ALIGN(length) >= size - pos) break;
+
+        pos += CMSG_ALIGN(length);
+    }
+
+    return 0;
+}
+
+static i64 do_sendmsg(int fd, const struct msghdr* user, int flags) {
+    struct msghdr msg;
+    union address address;
+    struct iovec* iov;
+    struct iov_iter iter;
+    struct scm_cookie scm = { .creds = current_ucred(), .group = -1 };
+
+    if (copy_from_user(&msg, user, sizeof(msg))) return -EFAULT;
+    if (msg.msg_iovlen > IOV_MAX) return -EMSGSIZE;
+    if (msg.msg_controllen > CONTROL_MAX) return -ENOBUFS;
+    if (msg.msg_namelen < 0) return -EINVAL;
+
+    if (!msg.msg_name)
+        msg.msg_namelen = 0;
+    if (msg.msg_namelen > SOCKADDR_MAX)
+        msg.msg_namelen = SOCKADDR_MAX;
+
+    bool named = msg.msg_name && msg.msg_namelen;
+    int error = named ? get_address(&address, msg.msg_name, msg.msg_namelen) : 0;
+
+    if (!error)
+        error = import_iovec(msg.msg_iov, msg.msg_iovlen, &iov, &iter);
+
+    if (error) return error;
+
+    if (msg.msg_control && msg.msg_controllen) {
+        u8* control = kmalloc(msg.msg_controllen);
+
+        if (!control)
+            error = -ENOBUFS;
+        else if (copy_from_user(control, msg.msg_control, msg.msg_controllen))
+            error = -EFAULT;
+        else
+            error = parse_control(control, msg.msg_controllen, &scm);
+
+        kfree(control);
+    }
+
+    i64 result = error ? error : send_iter(fd, &iter, flags, named ? &address.addr : NULL, msg.msg_namelen, &scm);
+
+    scm_destroy(&scm);
+    kfree(iov);
+
+    return result;
+}
+
+SYSCALL_DEFINE3(sendmsg, int, fd, const struct msghdr*, user, int, flags) {
+    return do_sendmsg(fd, user, flags);
+}
+
+// Room for control messages in user memory
+struct control_buffer {
+    u8* pos;
+    usize left;
+    bool truncated;
+};
+
+static int put_control(struct control_buffer* out, int level, int type, const void* data, usize size) {
+    struct cmsghdr header = { sizeof(header) + size, level, type };
+
+    if (out->left < sizeof(header)) {
+        out->truncated = true;
+        return 0;
+    }
+
+    if (header.cmsg_len > out->left) {
+        out->truncated = true;
+        header.cmsg_len = out->left;
+    }
+
+    if (copy_to_user(out->pos, &header, sizeof(header)) ||
+        copy_to_user(out->pos + sizeof(header), data, header.cmsg_len - sizeof(header))) return -EFAULT;
+
+    usize used = CMSG_ALIGN(header.cmsg_len) < out->left ? CMSG_ALIGN(header.cmsg_len) : out->left;
+
+    out->pos += used;
+    out->left -= used;
+
+    return 0;
+}
+
+// Gives the received files descriptors, as many as there is room for
+static int put_files_control(struct control_buffer* out, struct scm_cookie* scm, bool cloexec) {
+    usize room = out->left > sizeof(struct cmsghdr) ? (out->left - sizeof(struct cmsghdr)) / sizeof(int) : 0;
+    int count = room < (usize)scm->nr_files ? (int)room : scm->nr_files;
+    int* user = (int*)(out->pos + sizeof(struct cmsghdr));
+    int done = 0;
+
+    for (; done < count; done++) {
+        int fd = fd_install(get_file(scm->files[done]), 0, cloexec);
+
+        if (fd < 0) {
+            fput(scm->files[done]);
+            break;
+        }
+
+        if (put_user(fd, &user[done])) {
+            vfs_close(fd);
+            break;
+        }
+    }
+
+    if (done < scm->nr_files)
+        out->truncated = true;
+
+    if (!done) return 0;
+
+    struct cmsghdr header = { sizeof(header) + done * sizeof(int), SOL_SOCKET, SCM_RIGHTS };
+
+    if (copy_to_user(out->pos, &header, sizeof(header))) return -EFAULT;
+
+    usize used = CMSG_ALIGN(header.cmsg_len) < out->left ? CMSG_ALIGN(header.cmsg_len) : out->left;
+
+    out->pos += used;
+    out->left -= used;
+
+    return 0;
+}
+
+static i64 do_recvmsg(int fd, struct msghdr* user, int flags) {
+    struct msghdr msg;
+    union address address;
+    struct iovec* iov;
+    struct iov_iter iter;
+    int passcred = 0;
+    socklen_t option_len = sizeof(passcred);
+
+    if (copy_from_user(&msg, user, sizeof(msg))) return -EFAULT;
+    if (msg.msg_iovlen > IOV_MAX) return -EMSGSIZE;
+
+    int error = import_iovec(msg.msg_iov, msg.msg_iovlen, &iov, &iter);
+    if (error) return error;
+
+    struct socket_msg in = { .name = msg.msg_name ? &address.addr : NULL, .flags = flags & ~MSG_CMSG_CLOEXEC };
+    i64 result = recv_iter(fd, &iter, &in);
+
+    kfree(iov);
+
+    if (result < 0) {
+        scm_destroy(&in.scm);
+        return result;
+    }
+
+    struct control_buffer control = { msg.msg_control, msg.msg_control ? msg.msg_controllen : 0, false };
+
+    vfs_getsockopt(fd, SOL_SOCKET, SO_PASSCRED, &passcred, &option_len);
+
+    if (passcred && in.scm.has_creds)
+        error = put_control(&control, SOL_SOCKET, SCM_CREDENTIALS, &in.scm.creds, sizeof(in.scm.creds));
+
+    if (!error && in.scm.group >= 0)
+        error = put_control(&control, SOL_NETLINK, 3 /* NETLINK_PKTINFO */, &in.scm.group, sizeof(in.scm.group));
+
+    if (!error && in.scm.nr_files)
+        error = put_files_control(&control, &in.scm, flags & MSG_CMSG_CLOEXEC);
+
+    scm_destroy(&in.scm);
+
+    if (!error && msg.msg_name)
+        error = put_address(&address, in.name_len, msg.msg_name, &user->msg_namelen);
+
+    if (error) return error;
+
+    u32 out_flags = in.out_flags | (control.truncated ? MSG_CTRUNC : 0) | (flags & MSG_CMSG_CLOEXEC);
+    usize used = control.pos - (u8*)msg.msg_control;
+
+    if (put_user(out_flags, &user->msg_flags) || put_user(msg.msg_control ? used : 0UL, &user->msg_controllen))
+        return -EFAULT;
+
+    return result;
+}
+
+SYSCALL_DEFINE3(recvmsg, int, fd, struct msghdr*, user, int, flags) {
+    return do_recvmsg(fd, user, flags);
+}
+
+struct mmsghdr {
+    struct msghdr msg_hdr;
+    u32 msg_len;
+};
+
+SYSCALL_DEFINE4(sendmmsg, int, fd, struct mmsghdr*, user, u32, count, int, flags) {
+    u32 done = 0;
+    i64 result = 0;
+
+    if (count > IOV_MAX)
+        count = IOV_MAX;
+
+    while (done < count) {
+        result = do_sendmsg(fd, &user[done].msg_hdr, flags);
+        if (result < 0) break;
+
+        if (put_user((u32)result, &user[done].msg_len)) {
+            result = -EFAULT;
+            break;
+        }
+
+        done++;
+    }
+
+    return done ? done : result;
+}
+
+SYSCALL_DEFINE5(recvmmsg, int, fd, struct mmsghdr*, user, u32, count, int, flags, struct timespec*, timeout) {
+    u32 done = 0;
+    i64 result = 0;
+    u64 ns = 0;
+    u64 start = ktime_get_ns();
+
+    if (timeout) {
+        int error = get_timespec_ns(timeout, &ns);
+        if (error) return error;
+    }
+
+    if (count > IOV_MAX)
+        count = IOV_MAX;
+
+    // The time is only checked between messages, which Linux is known for
+    while (done < count && (!timeout || !done || ktime_get_ns() - start < ns)) {
+        result = do_recvmsg(fd, &user[done].msg_hdr, flags & ~MSG_WAITFORONE);
+        if (result < 0) break;
+
+        if (put_user((u32)result, &user[done].msg_len)) {
+            result = -EFAULT;
+            break;
+        }
+
+        done++;
+
+        if (flags & MSG_WAITFORONE)
+            flags |= MSG_DONTWAIT;
+    }
+
+    if (timeout && done) {
+        u64 passed = ktime_get_ns() - start;
+
+        put_timespec_ns(timeout, passed < ns ? ns - passed : 0);
+    }
+
+    return done ? done : result;
+}

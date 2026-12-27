@@ -1,0 +1,3 @@
+obj-$(CONFIG_FB_LIMINE) += limine_fb.o
+obj-$(CONFIG_FB_BOCHS) += bochs_fb.o
+obj-$(CONFIG_FB_VIRTUAL) += virtual_fb.o

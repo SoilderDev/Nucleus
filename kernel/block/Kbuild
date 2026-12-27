@@ -1,0 +1,3 @@
+obj-y += bio.o blk_mq.o bdev.o genhd.o ioctl.o partition.o sysfs.o
+obj-$(CONFIG_MSDOS_PARTITION) += msdos.o
+obj-$(CONFIG_EFI_PARTITION) += efi.o

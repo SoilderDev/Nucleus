@@ -1,0 +1,146 @@
+# Block devices
+
+`kernel/block/`, `kernel/mem/filemap.c`, `drivers/ata/`, `<nucleus/block/blkdev.h>`
+
+The structure and names follow Linux:
+
+```text
+/dev/sda1 → page cache → bio → request queue → driver
+                             ↘ fops->submit_bio, for devices without a queue
+```
+
+| File | Contents |
+|---|---|
+| `bdev.c`, `ioctl.c` | Opening, `/dev` files, ioctls |
+| `genhd.c` | Disks, device numbers, `/proc/partitions`, `/proc/diskstats` |
+| `partition.c`, `msdos.c`, `efi.c` | Finding, adding and removing partitions |
+| `bio.c` | Transfers, statistics |
+| `blk_mq.c` | Request queues: merging, order, timeouts |
+| `sysfs.c` | Attributes in `/sys/block` |
+| `kernel/mem/filemap.c` | The page cache |
+| `drivers/ata/ata_ide.c`, `ata_scsi.c` | ATA disks, and how they appear in `/sys` |
+
+## Trying it
+
+Create a disk and attach it to an IDE controller. QEMU's `q35` machine connects disks to an AHCI controller otherwise, for which there is no driver:
+
+```sh
+truncate -s 1G disk.img
+printf 'label: gpt\nsize=100M\n,\n' | sfdisk disk.img
+
+qemu-system-x86_64 -machine q35 -m 4G -smp 4 -cdrom build/kernel.iso -boot d \
+    -device piix3-ide,id=pata -drive if=none,id=disk,format=raw,file=disk.img \
+    -device ide-hd,drive=disk,bus=pata.0
+```
+
+Keep `-boot d`: the firmware prefers a disk with a partition table to the CD. With `-machine pc`, `-hda disk.img` is enough.
+
+[Disk filesystems](filesystems.md) shows how to format and mount the partitions.
+
+## Partitions
+
+The table is read when a disk is added and on `BLKRRPART`. GPT (`EFI_PARTITION`) is tried before MBR (`MSDOS_PARTITION`), including logical partitions. A damaged GPT is replaced by its backup copy. `BLKPG` changes single partitions, as `partx` and `sfdisk` do.
+
+Partitions of `sda` have the numbers 8:1 to 8:15, and those after that a number under major 259. If the name of a disk ends in a digit, they are called `ram0p1`.
+
+To add a format, write a function that calls `put_partition` for each entry and returns 1 if it found its table, then list it in `partition.c`.
+
+## Using a disk in the kernel
+
+```c
+struct block_device* bdev;
+int error = blkdev_get_by_path("/dev/sda1", FMODE_READ | FMODE_WRITE, holder, &bdev);
+if (error) return error;
+
+ssize_t n = bdev_read(bdev, 1024, buf, sizeof(buf));
+
+blkdev_put(bdev, holder);
+```
+
+`holder` is any address that identifies you, such as a superblock. Others then cannot open the device with a holder or `O_EXCL`. Pass `NULL` to share it.
+
+`bdev_read` and `bdev_write` use the page cache. `sync_blockdev` writes changes back, and `blkdev_issue_flush` makes the disk empty its own cache. For direct transfers, build a `bio` and call `submit_bio` or `submit_bio_wait`.
+
+## Writing a driver
+
+A driver for hardware uses a request queue. It provides two functions:
+
+- `queue_rq` starts a request and returns. When it is done, usually in an interrupt, call `blk_mq_end_request`.
+- `timeout` is called in an interrupt if that takes too long. Take note, recover in a thread, and still end the request.
+
+A `blk_mq_tag_set` limits how many requests run at a time. Disks that share a cable share one set. `ata_ide.c` is a complete example.
+
+A device made of software needs no queue:
+
+```c
+#include <nucleus/block/blkdev.h>
+#include <nucleus/init.h>
+#include <nucleus/string.h>
+#include <nucleus/mem/vmalloc.h>
+
+#define RAMDISK_SIZE (4 << 20)
+
+extern u64 hhdm_offset;
+static u8* memory;
+
+static void ramdisk_submit(struct bio* bio) {
+    u8* at = memory + (bio->disk_sector << SECTOR_SHIFT);
+
+    for (u32 i = 0; i < bio->vcnt; i++) {
+        void* data = (void*)(bio->vecs[i].phys + hhdm_offset);
+
+        if (bio->op == REQ_OP_READ)
+            memcpy(data, at, bio->vecs[i].len);
+        else if (bio->op == REQ_OP_WRITE)
+            memcpy(at, data, bio->vecs[i].len);
+
+        at += bio->vecs[i].len;
+    }
+
+    bio_endio(bio, 0);
+}
+
+static const struct block_device_operations ramdisk_ops = { .submit_bio = ramdisk_submit };
+
+static int ramdisk_init(void) {
+    struct gendisk* disk = alloc_disk();
+
+    memory = vzalloc(RAMDISK_SIZE);
+    if (!disk || !memory) return -ENOMEM;
+
+    strncpy(disk->disk_name, "ram0", DISK_NAME_LEN - 1);
+    disk->fops = &ramdisk_ops;
+    set_capacity(disk, RAMDISK_SIZE / SECTOR_SIZE);
+
+    return add_disk(disk);
+}
+
+device_initcall(ramdisk_init);
+```
+
+- Sectors are always 512 bytes. Hardware with larger blocks sets `limits.logical_block_size`; transfers are then aligned to it.
+- Use `bio->disk_sector`, which already includes the start of the partition.
+- Set `write_cache` if the device can lose data that it has confirmed, and handle `REQ_OP_FLUSH`.
+- If the disk belongs to a device, use `device_add_disk(parent, disk)` instead of `add_disk`, so that `/sys` shows where it is attached.
+- To remove a disk, call `del_gendisk`, then `put_disk`. Programs that still have it open get errors.
+
+## The page cache
+
+`<nucleus/mem/pagemap.h>`
+
+A `page_mapping` holds the cached pages of one file. Block devices have one each, and so do files on disks. [Disk filesystems](vfs.md#on-a-disk) use it through the `generic_` functions.
+
+- Changed pages are written after 30 seconds, when 10% of memory is changed, on `fsync` and `sync`, and when the device is closed for the last time.
+- Clean pages are given up when memory runs out. `free` counts them as `buff/cache`.
+- As in Linux, a disk and its partitions have separate caches. Do not use both at the same time.
+
+## The ATA driver
+
+`ata_ide.c` (`ATA_IDE`) supports two channels with two disks each, at the traditional ports and interrupts 14 and 15. It uses bus master DMA if the firmware has set it up, and falls back to PIO after repeated errors. After an error or a timeout, a thread resets the channel and tries again.
+
+## Limitations
+
+- No AHCI, NVMe, USB storage or CD-ROM drives.
+- No discard (TRIM) and no I/O priorities; the readahead size is fixed.
+- IDE controllers in native PCI mode are used only if they can be switched to compatibility mode.
+- PIO writes are very slow under KVM, about 0.3 MB/s. DMA is not affected.

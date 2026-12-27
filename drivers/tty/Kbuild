@@ -1,0 +1,1 @@
+obj-$(CONFIG_SERIAL_8250) += serial8250.o

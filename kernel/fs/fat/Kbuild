@@ -1,0 +1,3 @@
+obj-$(CONFIG_FAT_FS) += super.o inode.o fatent.o dir.o nls.o
+obj-$(CONFIG_MSDOS_FS) += msdos.o
+obj-$(CONFIG_VFAT_FS) += vfat.o

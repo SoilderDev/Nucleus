@@ -1,0 +1,51 @@
+menu "File systems"
+
+config PROC_FS
+	bool "/proc file system"
+	default y
+	help
+	  Shows processes and kernel state as files. Many programs need it,
+	  for example ps, and bash for process substitution.
+
+config SYSFS
+	bool "/sys file system"
+	default y
+	help
+	  Shows devices, drivers and their attributes as files. lsblk, lspci,
+	  lscpu and udev need it.
+
+config EXT2_FS
+	bool "ext2 file system"
+	default y
+	help
+	  The classic file system of Linux. ext3 works too if it was
+	  unmounted cleanly, but ext4 does not.
+
+config FAT_FS
+	bool
+
+config MSDOS_FS
+	bool "FAT file system with short names (msdos)"
+	default n
+	select FAT_FS
+	help
+	  FAT12, FAT16 and FAT32 with names of 8 and 3 characters, as in DOS.
+	  You most likely want VFAT_FS.
+
+config VFAT_FS
+	bool "FAT file system with long names (vfat)"
+	default y
+	select FAT_FS
+	help
+	  FAT12, FAT16 and FAT32 with the long names of Windows, as found on
+	  memory cards, USB sticks and EFI system partitions.
+
+config FAT_DEFAULT_UTF8
+	bool "Use UTF-8 for names on FAT by default"
+	default y
+	depends on VFAT_FS
+	help
+	  Without it, names are in ISO 8859-1 unless the mount option "utf8"
+	  is given.
+
+endmenu

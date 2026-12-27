@@ -1,0 +1,98 @@
+#include <nucleus/kernel.h>
+#include <nucleus/errno.h>
+#include <nucleus/init.h>
+#include <nucleus/boot/initramfs.h>
+#include <nucleus/boot/limine_req.h>
+#include <nucleus/fs/vfs.h>
+#include <nucleus/dev/device.h>
+#include <nucleus/proc/sched.h>
+#include <nucleus/stdio.h>
+#include <generated/autoconf.h>
+
+#define INITRAMFS_NAME "initramfs.cpio"
+
+extern const struct initcall __initcalls_start[];
+extern const struct initcall __initcalls_end[];
+
+void do_initcalls(void)
+{
+    for (const struct initcall* call = __initcalls_start; call < __initcalls_end; call++) {
+        int result = call->fn();
+
+        // Hardware that is not there is no error
+        if (result < 0 && result != -ENODEV)
+        { pr_err("boot/init: %s failed: %d\n", call->name, result); }
+    }
+}
+
+static int try_init(cstr path)
+{
+    int result = run_init_process(path);
+
+    if (result != 0 && result != -ENOENT)
+    { pr_err("boot/init: cannot run %s: %d\n", path, result); }
+
+    return result;
+}
+
+static void unpack_files(void)
+{
+    u64 size;
+    void* initramfs = limine_get_module(INITRAMFS_NAME, &size);
+
+    if (initramfs) {
+        int files = unpack_initramfs(initramfs, size);
+        pr_notice("boot/init: unpacked %d files from the initramfs\n", files);
+    }
+}
+
+// Becomes process 1. Returning 0 enters the program that was loaded.
+static int kernel_init(void* arg)
+{
+    (void)arg;
+
+    static const cstr paths[] = { "/init", "/sbin/init", "/etc/init", "/bin/init", "/bin/sh" };
+    static char path[256];
+
+    // Here and not in kmain(), so that drivers can sleep and start threads
+    do_initcalls();
+    unpack_files();
+
+    if (vfs_open("/dev/console", O_RDWR, 0) != 0 || vfs_dup(0) != 1 || vfs_dup(0) != 2)
+    { pr_err("boot/init: unable to open /dev/console\n"); }
+
+    if (cmdline_get("init", path, sizeof(path)) > 0) {
+        if (try_init(path) == 0)
+        { return 0; }
+
+        pr_err("boot/init: requested init %s failed\n", path);
+    }
+
+    for (usize i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+        if (try_init(paths[i]) == 0)
+        { return 0; }
+    }
+
+    #ifndef CONFIG_NOINIT_WARN
+    pr_emerg("boot/init: no init program found, see docs/processes.md\n");
+    #endif
+
+    pr_warn("boot/init: no init program found, see docs/processes.md\n");
+
+    for (;;) {
+        set_current_state(TASK_UNINTERRUPTIBLE);
+        schedule();
+    }
+}
+
+void kmain()
+{
+    if (vfs_init() != 0)
+    { pr_emerg("boot/kmain: failed to initialize vfs\n"); }
+
+    if (device_init() != 0)
+    { pr_emerg("boot/kmain: failed to initialize device subsystem\n"); }
+
+    if (kernel_thread(kernel_init, NULL, "init", -1) != 1)
+    { pr_emerg("boot/kmain: failed to start init\n"); }
+}

@@ -1,0 +1,30 @@
+mainmenu "Nucleus v$(VER_STRING)($(VER_NAME)) configuration"
+
+config SYSCALL_TRACE
+	bool "Trace system calls"
+	default n
+	help
+	  Writes every system call with its arguments and result to the debug
+	  output, like strace. This is slow.
+
+config NOINIT_WARN
+	bool "Warn when no init found"
+	default n
+	help
+	  Prints a warn instead of panicing when no init is found.
+
+source "kernel/fs/Kconfig"
+source "kernel/block/Kconfig"
+source "kernel/net/Kconfig"
+source "kernel/font/Kconfig"
+source "kernel/tty/Kconfig"
+
+menu "Drivers"
+
+source "drivers/ata/Kconfig"
+source "drivers/input/Kconfig"
+source "drivers/usb/Kconfig"
+source "drivers/video/Kconfig"
+source "drivers/tty/Kconfig"
+
+endmenu
