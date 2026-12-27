@@ -367,6 +367,7 @@ static void test_proc(void) {
     uname(&names);
     CHECK(slurp("/proc/sys/kernel/osrelease") && !strncmp(buf, names.release, strlen(names.release)));
     CHECK(slurp("/proc/sys/kernel/pid_max") && atoi(buf) >= 32768);
+    CHECK(slurp("/proc/sys/dev/tty/legacy_tiocsti") && (!strcmp(buf, "0\n") || !strcmp(buf, "1\n")));
     CHECK(mkdir("/proc/x", 0700) == -1 && open("/proc/x", O_CREAT | O_RDWR, 0600) == -1);
 
     // The name, and what the tests change

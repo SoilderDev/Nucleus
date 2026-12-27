@@ -34,4 +34,4 @@ The function may be called again with a larger buffer, so it must not change any
 
 - `smaps`, `pagemap`, `io`, `sched`, `cgroup`, `ns` and `attr` are missing, and so are `VmPeak` and `VmHWM` in `status`.
 - `wchan` is always 0.
-- Only the host name, domain name and a process's own `comm` and `oom_score_adj` can be written.
+- Only the host name, domain name, `dev/tty/legacy_tiocsti` and a process's own `comm` and `oom_score_adj` can be written.

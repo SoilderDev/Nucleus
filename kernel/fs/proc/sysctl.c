@@ -1,6 +1,7 @@
 #include <nucleus/net/socket.h>
 #include <nucleus/random.h>
 #include <nucleus/syscall.h>
+#include <nucleus/tty/tty.h>
 #include "internal.h"
 
 // /proc/sys. Most values are fixed: they tell programs what the limits are.
@@ -95,6 +96,22 @@ static void show_boot_id(struct seq_file* m) {
     show_uuid(m, id);
 }
 
+static void show_legacy_tiocsti(struct seq_file* m) {
+    seq_printf(m, "%d\n", tty_legacy_tiocsti);
+}
+
+static int write_legacy_tiocsti(struct task_struct* task, char* text, usize size) {
+    (void)task;
+    (void)size;
+
+    if (!capable()) return -EPERM;
+    if ((text[0] != '0' && text[0] != '1') || (text[1] && text[1] != '\n')) return -EINVAL;
+
+    tty_legacy_tiocsti = text[0] == '1';
+
+    return 0;
+}
+
 static const struct proc_entry random_table[] = {
     PROC_FILE("boot_id", show_boot_id),
     PROC_TEXT("entropy_avail", "256\n"),
@@ -157,7 +174,18 @@ static const struct proc_entry net_table[] = {
     { 0 },
 };
 
+static const struct proc_entry tty_table[] = {
+    { .name = "legacy_tiocsti", .mode = S_IFREG | 0644, .show = show_legacy_tiocsti, .write = write_legacy_tiocsti },
+    { 0 },
+};
+
+static const struct proc_entry dev_table[] = {
+    PROC_DIR("tty", tty_table),
+    { 0 },
+};
+
 const struct proc_entry proc_sys_table[] = {
+    PROC_DIR("dev", dev_table),
     PROC_DIR("fs", fs_table),
     PROC_DIR("kernel", kernel_table),
     PROC_DIR("net", net_table),

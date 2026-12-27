@@ -181,11 +181,15 @@ static int modem_control(struct tty_struct* tty, u32 cmd, u32* arg) {
                          cmd == TIOCMBIC ? value & all : cmd == TIOCMSET ? ~value & all : 0);
 }
 
+bool tty_legacy_tiocsti = false;
+
 static int simulate_input(struct tty_struct* tty, u8* arg) {
     u8 c;
 
-    // It would let a process type into a terminal it shares with a mightier one
-    if (!capable()) return current->signal->tty == tty ? -EIO : -EPERM;
+    // Otherwise a program started with su could type commands into the terminal of the
+    // user who started it
+    if (!tty_legacy_tiocsti && !capable()) return -EIO;
+    if (current->signal->tty != tty && !capable()) return -EPERM;
     if (get_user(c, arg)) return -EFAULT;
 
     tty_receive(tty, &c, 1);

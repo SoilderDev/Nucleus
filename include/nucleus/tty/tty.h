@@ -125,6 +125,9 @@ int tty_register_driver(struct tty_driver* driver);
 int tty_register_device(struct tty_driver* driver, u32 index);
 void tty_drivers_show(struct seq_file* m);
 
+// Whether everybody may use TIOCSTI, see /proc/sys/dev/tty/legacy_tiocsti
+extern bool tty_legacy_tiocsti;
+
 // A new terminal with one reference
 struct tty_struct* tty_alloc(struct tty_driver* driver, u32 index);
 struct tty_struct* tty_get(struct tty_struct* tty);
