@@ -7,40 +7,40 @@
 | Framework | Drivers |
 |---|---|
 | [Block devices](block.md) | `drivers/ata/ata_ide.c` |
-| [Input](input.md) | `drivers/input/ps2kbd.c` |
+| [Input](input.md) | `drivers/input/ps2kbd.c`, `ps2mouse.c` |
 | [Framebuffer](graphics.md) | `drivers/video/limine_fb.c`, `bochs_fb.c`, `virtual_fb.c` |
 | [Terminals](terminals.md) | `drivers/tty/serial8250.c` |
-| [USB](usb.md) | `drivers/usb/host/xhci.c` for controllers, `drivers/usb/usbkbd.c` for devices |
+| [USB](usb.md) | `drivers/usb/host/xhci.c` for controllers, `drivers/usb/usbkbd.c`, `usbmouse.c` for devices |
 
 ## Adding a driver
 
-1. Put the source file in a directory below `drivers/`, for example `drivers/input/mouse.c`.
+1. Put the source file in a directory below `drivers/`, for example `drivers/input/joystick.c`.
 2. Add an option to the `Kconfig` file there:
 
    ```text
-   config MOUSE_PS2
-   	bool "PS/2 mouse"
+   config JOYSTICK_ANALOG
+   	bool "Analog joystick"
    	default y
    	help
    	  What it supports, and when it is needed.
    ```
 
-3. Add it to the `Kbuild` file: `obj-$(CONFIG_MOUSE_PS2) += mouse.o`. A file that is not listed is not compiled.
+3. Add it to the `Kbuild` file: `obj-$(CONFIG_JOYSTICK_ANALOG) += joystick.o`. A file that is not listed is not compiled.
 4. Register the driver from an init function:
 
    ```c
-   static int mouse_init(void) {
-       if (!mouse_present()) return -ENODEV;
+   static int joystick_init(void) {
+       if (!joystick_present()) return -ENODEV;
 
-       return input_register_device(&mouse);
+       return input_register_device(&joystick);
    }
 
-   device_initcall(mouse_init);
+   device_initcall(joystick_init);
    ```
 
 Init functions run once at boot, in this order: `subsys_initcall` for frameworks, `fs_initcall` for file systems and protocols, `device_initcall` for drivers and `late_initcall` for what depends on them. They run in process 1 and may sleep. `-ENODEV` means that the hardware is absent and is not reported as an error.
 
-Choose options with `make menuconfig`. Code outside the driver can test one with `#ifdef CONFIG_MOUSE_PS2`.
+Choose options with `make menuconfig`. Code outside the driver can test one with `#ifdef CONFIG_JOYSTICK_ANALOG`.
 
 A new directory also needs a `Makefile` link and an entry in the top-level `Makefile`, as described in [CONTRIBUTING.md](../CONTRIBUTING.md#adding-code), and a `source` line in the top-level `Kconfig`.
 

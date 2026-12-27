@@ -37,4 +37,12 @@ config USB_KBD
 	  emulates a PS/2 keyboard, that ends as soon as a driver for the
 	  controller starts, so take this one, too.
 
+config USB_MOUSE
+	bool "Mice and tablets"
+	default y
+	help
+	  USB mice with all buttons and wheels, receivers of wireless ones, and
+	  tablets that report a position, like the one of QEMU with
+	  -device usb-tablet.
+
 endif

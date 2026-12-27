@@ -6,6 +6,7 @@
 #include <nucleus/string.h>
 #include <nucleus/usb/usb.h>
 #include <nucleus/util/workqueue.h>
+#include "hid.h"
 
 // USB keyboards, with the simple "boot protocol" that all of them have for the
 // firmware: a report of 8 bytes says which keys are down. The first byte has a bit for
@@ -15,12 +16,6 @@
 #define REPORT_KEYS  2              // where they begin
 #define FIRST_MODIFIER 0xE0
 #define ERROR_ROLLOVER 1            // instead of keys: too many of them
-
-#define HID_SET_REPORT   0x09
-#define HID_SET_IDLE     0x0A
-#define HID_SET_PROTOCOL 0x0B
-#define HID_OUTPUT_REPORT 2
-#define HID_BOOT_PROTOCOL 0
 
 #define USAGE_PAGE_KEYBOARD 0x70000 // for MSC_SCAN
 
@@ -209,32 +204,12 @@ static void free_kbd(struct usb_kbd* kbd) {
     kfree(kbd);
 }
 
-static int class_request(struct usb_device* dev, u8 request, u16 value, int number) {
-    return usb_control_msg(dev, usb_sndctrlpipe(dev, 0), request, USB_TYPE_CLASS | USB_RECIP_INTERFACE, value, number,
-                           NULL, 0, USB_CTRL_SET_TIMEOUT);
-}
-
-static void set_name(struct usb_kbd* kbd) {
-    struct usb_device* dev = kbd->dev;
-
-    if (dev->manufacturer && dev->product)
-        snprintf(kbd->name, sizeof(kbd->name), "%s %s", dev->manufacturer, dev->product);
-    else if (dev->product)
-        snprintf(kbd->name, sizeof(kbd->name), "%s", dev->product);
-    else
-        snprintf(kbd->name, sizeof(kbd->name), "USB keyboard %04x:%04x", dev->descriptor.idVendor,
-                 dev->descriptor.idProduct);
-}
-
 static void set_input(struct usb_kbd* kbd, struct usb_interface* intf, int number) {
     struct input_dev* input = &kbd->input;
     const struct usb_device_descriptor* desc = &kbd->dev->descriptor;
-    int length = usb_make_path(kbd->dev, kbd->phys, sizeof(kbd->phys));
 
-    if (length < (int)sizeof(kbd->phys))
-        snprintf(kbd->phys + length, sizeof(kbd->phys) - length, "/input%d", number);
-
-    set_name(kbd);
+    hid_set_phys(kbd->dev, number, kbd->phys, sizeof(kbd->phys));
+    hid_set_name(kbd->dev, "keyboard", kbd->name, sizeof(kbd->name));
     input->name = kbd->name;
     input->phys = kbd->phys;
     input->uniq = kbd->dev->serial;
@@ -287,12 +262,12 @@ static int kbd_probe(struct usb_interface* intf, const struct usb_device_id* id)
 
     // Simple reports, and only when something changes. Not all keyboards know the
     // second request.
-    int result = class_request(dev, HID_SET_PROTOCOL, HID_BOOT_PROTOCOL, number);
+    int result = hid_class_request(dev, HID_SET_PROTOCOL, HID_BOOT_PROTOCOL, number);
 
     if (result < 0)
         pr_warn("usbkbd %s: cannot set the boot protocol (%d)\n", intf->dev.name, result);
 
-    class_request(dev, HID_SET_IDLE, 0, number);
+    hid_class_request(dev, HID_SET_IDLE, 0, number);
 
     usb_fill_int_urb(kbd->irq, dev, usb_rcvintpipe(dev, usb_endpoint_num(endpoint)), kbd->report,
                      max > REPORT_SIZE ? max : REPORT_SIZE, report_arrived, kbd, endpoint->bInterval);
@@ -338,7 +313,7 @@ static void kbd_disconnect(struct usb_interface* intf) {
 }
 
 static const struct usb_device_id kbd_ids[] = {
-    { USB_INTERFACE_INFO(USB_CLASS_HID, 1, 1) },        // boot interface, keyboard
+    { USB_INTERFACE_INFO(USB_CLASS_HID, HID_SUBCLASS_BOOT, HID_PROTOCOL_KEYBOARD) },
     { 0 },
 };
 
