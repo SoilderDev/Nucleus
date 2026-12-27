@@ -35,6 +35,7 @@ enum key_type {
 #define K_CAPS_ON    ENTRY(KT_SPEC, 13)
 #define K_PREVIOUS   ENTRY(KT_SPEC, 16)
 #define K_NEXT       ENTRY(KT_SPEC, 17)
+#define K_BARE_NUM   ENTRY(KT_SPEC, 19)
 
 #define FN_HOME   0x14
 #define FN_INSERT 0x15
@@ -59,6 +60,7 @@ static u8 pressed_modifiers[MODIFIERS]; // how many keys hold each one
 static u32 lock_state = 0;          // modifiers held by KT_LOCK
 static u32 slock_state = 0;         // and until the next key, by KT_SLOCK
 static int last_console = 0;
+static i64 typed_code = -1;          // a character whose number is being typed, or -1
 
 static struct input_handle* keyboards[8];
 static spinlock_t keyboards_lock = SPINLOCK_INIT;
@@ -117,6 +119,42 @@ static void set_character(u32 key, char plain, char shifted) {
     }
 }
 
+// Entries that only exist together with some modifiers
+static void set_exceptions(void) {
+    static const u8 altgr[][2] = {
+        { KEY_2, '@' }, { KEY_4, '$' }, { KEY_7, '{' }, { KEY_8, '[' }, { KEY_9, ']' }, { KEY_0, '}' },
+        { KEY_MINUS, '\\' }, { KEY_RIGHTBRACE, '~' }, { KEY_102ND, '|' },
+    };
+    static const u8 digits[] = {
+        KEY_KP0, KEY_KP1, KEY_KP2, KEY_KP3, KEY_KP4, KEY_KP5, KEY_KP6, KEY_KP7, KEY_KP8, KEY_KP9,
+        KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F,
+    };
+
+    for (u32 i = 0; i < sizeof(altgr) / sizeof(altgr[0]); i++)
+        keymaps[ALTGR][altgr[i][0]] = altgr[i][1];
+
+    // Alt and digits of the keypad type the character with that number, AltGr the same
+    // with a hexadecimal one
+    for (int i = 0; i < 16; i++) {
+        keymaps[ALTGR][digits[i]] = ENTRY(KT_ASCII, 10 + i);
+
+        if (i < 10)
+            keymaps[ALT][digits[i]] = ENTRY(KT_ASCII, i);
+    }
+
+    for (int table = 0; table < 16; table++) {
+        if ((table & (ALT | CTRL)) == ALT)
+            keymaps[table][KEY_ENTER] = ENTRY(KT_META, '\r');
+        if (table & SHIFT)
+            keymaps[table][KEY_NUMLOCK] = K_BARE_NUM;
+    }
+
+    keymaps[CTRL][KEY_APOSTROPHE] = 'G' & 0x1F;
+
+    for (int i = 0; i < 10; i++)
+        keymaps[SHIFT][KEY_F1 + i] = ENTRY(KT_FN, 10 + i);
+}
+
 static void build_keymaps(void) {
     static const u8 pad_keys[][2] = {
         { KEY_KP0, 0 }, { KEY_KP1, 1 }, { KEY_KP2, 2 }, { KEY_KP3, 3 }, { KEY_KP4, 4 }, { KEY_KP5, 5 },
@@ -132,7 +170,7 @@ static void build_keymaps(void) {
         { KEY_HOME, ENTRY(KT_FN, FN_HOME) }, { KEY_INSERT, ENTRY(KT_FN, FN_INSERT) },
         { KEY_DELETE, ENTRY(KT_FN, FN_REMOVE) }, { KEY_END, ENTRY(KT_FN, FN_END) },
         { KEY_PAGEUP, ENTRY(KT_FN, FN_PGUP) }, { KEY_PAGEDOWN, ENTRY(KT_FN, FN_PGDN) },
-        { KEY_PAUSE, ENTRY(KT_FN, FN_PAUSE) }, { KEY_DOWN, ENTRY(KT_CUR, CUR_DOWN) },
+        { KEY_PAUSE, ENTRY(KT_FN, FN_PAUSE) }, { KEY_SYSRQ, '\\' & 0x1F }, { KEY_DOWN, ENTRY(KT_CUR, CUR_DOWN) },
         { KEY_LEFT, ENTRY(KT_CUR, CUR_LEFT) }, { KEY_RIGHT, ENTRY(KT_CUR, CUR_RIGHT) },
         { KEY_UP, ENTRY(KT_CUR, CUR_UP) },
     };
@@ -179,6 +217,8 @@ static void build_keymaps(void) {
         if ((table & CTRL) && (table & (ALT | ALTGR)))
             keymaps[table][KEY_DELETE] = K_BOOT;
     }
+
+    set_exceptions();
 }
 
 int keyboard_get_entry(u8 table, u8 index, u16* value) {
@@ -319,6 +359,12 @@ static void run_special(struct vt* vt, u16 entry) {
         vt_run_later(VT_WORK_LEDS);
         break;
     case K_NUM:
+        if (vt->app_keypad) {
+            send_string(vt, "\033OP");
+            break;
+        }
+        // fall through
+    case K_BARE_NUM:
         vt->num_lock = !vt->num_lock;
         vt_run_later(VT_WORK_LEDS);
         break;
@@ -358,6 +404,23 @@ static u32 current_modifiers(void) {
     return (state & 15) ^ lock_state ^ slock_state;
 }
 
+// The next digit of a character that is typed by its number. Letters stand for
+// hexadecimal digits.
+static void add_digit(u8 data) {
+    int base = data < 10 ? 10 : 16;
+    int digit = data < 10 ? data : data - 10;
+
+    typed_code = typed_code < 0 ? digit : (typed_code * base + digit) & 0xFFFFFF;
+}
+
+// The character is complete when the modifier is released
+static void finish_code(struct vt* vt) {
+    if (typed_code >= 0 && (typed_code < 0x10000 || vt->kbd_mode != K_UNICODE))
+        send_character(vt, typed_code);
+
+    typed_code = -1;
+}
+
 // Whether a key is a modifier does not depend on the others, or it would be
 // possible to press one and never release it
 static void handle_key(struct vt* vt, u32 key, int value) {
@@ -369,6 +432,8 @@ static void handle_key(struct vt* vt, u32 key, int value) {
     if (ENTRY_TYPE(keymaps[0][key]) == KT_SHIFT) {
         if (value != 2)
             change_modifier(ENTRY_VALUE(keymaps[0][key]), value);
+        if (!value && current_modifiers() != modifiers)
+            finish_code(vt);
         return;
     }
 
@@ -414,6 +479,10 @@ static void handle_key(struct vt* vt, u32 key, int value) {
     case KT_CONS:
         if (value == 1)
             switch_console(vt, data);
+        break;
+    case KT_ASCII:
+        if (value == 1)
+            add_digit(data);
         break;
     case KT_LOCK:
         if (value == 1 && data < 4)
