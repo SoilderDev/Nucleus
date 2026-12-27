@@ -1,8 +1,12 @@
 menu "ATA disks"
 
+config ATA
+	bool
+
 config ATA_IDE
 	bool "IDE controllers"
 	default y
+	select ATA
 	help
 	  Disks on an IDE controller in compatibility mode, with bus master
 	  DMA if there is a PCI controller. They appear as /dev/sda and so on.

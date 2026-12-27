@@ -12,6 +12,7 @@
 struct scsi_device {
     struct device dev;
     char vendor[9], model[17], rev[5];
+    int queue_depth;
 };
 
 static struct scsi_device* to_scsi(struct device* dev) {
@@ -33,7 +34,7 @@ SCSI_ATTR(rev, "%-4s", sdev->rev);
 SCSI_ATTR(type, "%d", 0);           // a disk
 SCSI_ATTR(scsi_level, "%d", 6);
 SCSI_ATTR(state, "%s", "running");
-SCSI_ATTR(queue_depth, "%d", 1);
+SCSI_ATTR(queue_depth, "%d", sdev->queue_depth);
 
 static const struct attribute* const scsi_attrs[] = {
     &dev_attr_vendor.attr, &dev_attr_model.attr, &dev_attr_rev.attr, &dev_attr_type.attr,
@@ -85,10 +86,9 @@ static struct device* publish(struct scsi_device* sdev) {
 
 // Programs tell from this name that the disk is not a real SCSI disk
 static ssize_t proc_name_show(struct device* dev, const struct device_attribute* attr, char* buf) {
-    (void)dev;
     (void)attr;
 
-    return sysfs_emit(buf, "ata_ide\n");
+    return sysfs_emit(buf, "%s\n", (cstr)dev_get_drvdata(dev));
 }
 
 DEVICE_ATTR_RO(proc_name);
@@ -98,17 +98,19 @@ ATTRIBUTE_GROUPS(host);
 
 static struct device_class host_class = { .name = "scsi_host", .dev_groups = host_groups };
 
-struct device* ata_add_host(struct device* controller, int port) {
+struct device* ata_add_host(struct device* controller, int port, cstr driver) {
     struct device* ata = publish(add(controller, false, "ata%d", port, 0));
     struct device* host = ata ? publish(add(ata, true, "host%d", port - 1, 0)) : NULL;
 
     if (host)
-        device_create(&host_class, host, 0, NULL, "host%d", port - 1);
+        device_create(&host_class, host, 0, (void*)driver, "host%d", port - 1);
 
     return host;
 }
 
-struct device* ata_add_scsi_device(struct device* host, int port, int number, cstr model, cstr revision) {
+struct device* ata_add_scsi_device(struct device* host, const struct ata_disk* disk, int queue_depth, cstr model,
+                                   cstr revision) {
+    int port = disk->port, number = disk->number;
     struct device* target = host ? publish(add(host, true, "target%d:0:%d", port - 1, number)) : NULL;
     struct scsi_device* sdev = target ? add(target, true, "%d:0:%d:0", port - 1, number) : NULL;
 
@@ -119,6 +121,7 @@ struct device* ata_add_scsi_device(struct device* host, int port, int number, cs
 
     snprintf(sdev->vendor, sizeof(sdev->vendor), "ATA");
     snprintf(sdev->model, sizeof(sdev->model), "%s", model);
+    sdev->queue_depth = queue_depth;
     snprintf(sdev->rev, sizeof(sdev->rev), "%s", length > 4 ? revision + length - 4 : revision);
     sdev->dev.groups = scsi_groups;
 

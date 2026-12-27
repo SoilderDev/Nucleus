@@ -1,1 +1,2 @@
-obj-$(CONFIG_ATA_IDE) += ata_ide.o ata_scsi.o
+obj-$(CONFIG_ATA) += ata_disk.o ata_scsi.o
+obj-$(CONFIG_ATA_IDE) += ata_ide.o

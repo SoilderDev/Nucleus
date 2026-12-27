@@ -3,9 +3,7 @@
 #include <nucleus/init.h>
 #include <nucleus/stdio.h>
 #include <nucleus/string.h>
-#include <nucleus/uaccess.h>
 #include <nucleus/arch/io.h>
-#include <nucleus/block/blk_mq.h>
 #include <nucleus/dev/pci.h>
 #include <nucleus/irq/irq.h>
 #include <nucleus/mem/pmm.h>
@@ -30,40 +28,11 @@
 #define REG_STATUS  7
 #define REG_COMMAND 7
 
-#define STATUS_ERR  0x01
-#define STATUS_DRQ  0x08        // wants to transfer data
-#define STATUS_DF   0x20        // the device is broken
-#define STATUS_DRDY 0x40
-#define STATUS_BSY  0x80
-
-#define ERROR_ABRT  0x04        // command refused
-#define ERROR_IDNF  0x10        // no such sector
-#define ERROR_UNC   0x40        // cannot be read
-#define ERROR_ICRC  0x80        // damaged on the cable
-
 #define DEVICE_BASE 0xA0
-#define DEVICE_LBA  0x40
 #define DEVICE_SLAVE 0x10
 
 #define CONTROL_NIEN 0x02       // no interrupts
 #define CONTROL_SRST 0x04       // resets both devices
-
-#define CMD_READ_PIO      0x20
-#define CMD_READ_PIO_EXT  0x24
-#define CMD_READ_DMA_EXT  0x25
-#define CMD_READ_MULTIPLE_EXT 0x29
-#define CMD_WRITE_PIO     0x30
-#define CMD_WRITE_PIO_EXT 0x34
-#define CMD_WRITE_DMA_EXT 0x35
-#define CMD_WRITE_MULTIPLE_EXT 0x39
-#define CMD_READ_MULTIPLE 0xC4
-#define CMD_WRITE_MULTIPLE 0xC5
-#define CMD_SET_MULTIPLE  0xC6
-#define CMD_READ_DMA      0xC8
-#define CMD_WRITE_DMA     0xCA
-#define CMD_FLUSH         0xE7
-#define CMD_FLUSH_EXT     0xEA
-#define CMD_IDENTIFY      0xEC
 
 // Bus master registers
 #define BM_COMMAND 0
@@ -80,23 +49,13 @@
 #define PRD_BYTES  PAGE_SIZE
 #define PRD_BOUNDARY 0x10000    // a piece must not cross a multiple of this
 
-#define ID_WORDS 256
-#define MAX_SECTORS_28 256
-#define MAX_SECTORS_48 2048
-#define LIMIT_28 (1ULL << 28)
 #define LOW_MEMORY (1ULL << 32)
-#define BOUNCE_BYTES (MAX_SECTORS_48 * SECTOR_SIZE)
+#define BOUNCE_BYTES (ATA_MAX_SECTORS_48 * SECTOR_SIZE)
 
 #define READY_TIMEOUT_MS 50     // before a command, when nothing should be going on
 #define RESET_TIMEOUT_MS 10000  // a disk may have to start its motor
-#define REQUEST_TIMEOUT  (30 * TIMER_HZ)
 #define MAX_RETRIES      3
 #define IRQ_SETTLE_MS    2
-
-#define SD_MINORS 16
-#define HDIO_GET_IDENTITY 0x030D
-#define SCSI_IOCTL_GET_IDLUN 0x5382
-#define SCSI_IOCTL_GET_BUS_NUMBER 0x5386
 
 extern u64 hhdm_offset;
 
@@ -104,14 +63,11 @@ struct ata_port;
 
 struct ata_device {
     struct ata_port* port;
-    int number;                 // 0: master, 1: slave
+    struct ata_disk info;       // number 0: master, 1: slave
     bool present;
     bool offline;               // has stopped to answer
-    bool lba48;
     bool dma;
     u32 multiple;               // sectors per interrupt without DMA
-    u16 id[ID_WORDS];
-    struct gendisk* disk;
 };
 
 struct ata_port {
@@ -141,10 +97,6 @@ struct ata_port {
     u64 bounce;
 };
 
-static int next_port = 1;
-static int next_disk = 0;
-static int sd_major = -1;
-
 static u8 read_status(struct ata_port* port) {
     // Does not acknowledge the interrupt
     return inb(port->control);
@@ -168,7 +120,7 @@ static bool wait_status(struct ata_port* port, u8 mask, u8 value, u32 ms) {
 }
 
 static void select_device(struct ata_device* dev, u8 bits) {
-    outb(dev->port->command + REG_DEVICE, DEVICE_BASE | bits | (dev->number ? DEVICE_SLAVE : 0));
+    outb(dev->port->command + REG_DEVICE, DEVICE_BASE | bits | (dev->info.number ? DEVICE_SLAVE : 0));
     settle(dev->port);
 }
 
@@ -307,21 +259,21 @@ static bool start_request(struct ata_port* port) {
     bool writing = rq->op == REQ_OP_WRITE;
     u16 base = port->command;
 
-    if (!wait_status(port, STATUS_BSY | STATUS_DRQ, 0, READY_TIMEOUT_MS)) return false;
+    if (!wait_status(port, ATA_STATUS_BSY | ATA_STATUS_DRQ, 0, READY_TIMEOUT_MS)) return false;
 
     if (rq->op == REQ_OP_FLUSH) {
         port->using_dma = false;
         port->left = 0;
         select_device(dev, 0);
 
-        if (!wait_status(port, STATUS_BSY | STATUS_DRQ, 0, READY_TIMEOUT_MS)) return false;
+        if (!wait_status(port, ATA_STATUS_BSY | ATA_STATUS_DRQ, 0, READY_TIMEOUT_MS)) return false;
 
-        outb(base + REG_COMMAND, dev->lba48 ? CMD_FLUSH_EXT : CMD_FLUSH);
+        outb(base + REG_COMMAND, dev->info.lba48 ? ATA_CMD_FLUSH_EXT : ATA_CMD_FLUSH);
         return true;
     }
 
     // The older commands need fewer slow register accesses
-    bool ext = dev->lba48 && (rq->sector + rq->nr_sectors > LIMIT_28 || rq->nr_sectors > MAX_SECTORS_28);
+    bool ext = ata_needs_ext(&dev->info, rq);
 
     port->using_dma = dev->dma && prepare_dma(port);
     port->iter = (struct req_iterator) { rq->bio, 0 };
@@ -329,9 +281,9 @@ static bool start_request(struct ata_port* port) {
     port->offset = 0;
     port->left = rq->nr_sectors;
 
-    select_device(dev, DEVICE_LBA | (ext ? 0 : rq->sector >> 24 & 0x0F));
+    select_device(dev, ATA_DEVICE_LBA | (ext ? 0 : rq->sector >> 24 & 0x0F));
 
-    if (!wait_status(port, STATUS_BSY | STATUS_DRQ, 0, READY_TIMEOUT_MS)) return false;
+    if (!wait_status(port, ATA_STATUS_BSY | ATA_STATUS_DRQ, 0, READY_TIMEOUT_MS)) return false;
 
     load_address(dev, rq->sector, rq->nr_sectors, ext);
 
@@ -339,26 +291,26 @@ static bool start_request(struct ata_port* port) {
         u8 direction = writing ? 0 : BM_TO_MEMORY;
 
         outb(port->bus_master + BM_COMMAND, direction);
-        outb(base + REG_COMMAND, writing ? (ext ? CMD_WRITE_DMA_EXT : CMD_WRITE_DMA)
-                                         : (ext ? CMD_READ_DMA_EXT : CMD_READ_DMA));
+        outb(base + REG_COMMAND, writing ? (ext ? ATA_CMD_WRITE_DMA_EXT : ATA_CMD_WRITE_DMA)
+                                         : (ext ? ATA_CMD_READ_DMA_EXT : ATA_CMD_READ_DMA));
         outb(port->bus_master + BM_COMMAND, direction | BM_START);
 
         return true;
     }
 
     if (dev->multiple > 1)
-        outb(base + REG_COMMAND, writing ? (ext ? CMD_WRITE_MULTIPLE_EXT : CMD_WRITE_MULTIPLE)
-                                         : (ext ? CMD_READ_MULTIPLE_EXT : CMD_READ_MULTIPLE));
+        outb(base + REG_COMMAND, writing ? (ext ? ATA_CMD_WRITE_MULTIPLE_EXT : ATA_CMD_WRITE_MULTIPLE)
+                                         : (ext ? ATA_CMD_READ_MULTIPLE_EXT : ATA_CMD_READ_MULTIPLE));
     else
-        outb(base + REG_COMMAND, writing ? (ext ? CMD_WRITE_PIO_EXT : CMD_WRITE_PIO)
-                                         : (ext ? CMD_READ_PIO_EXT : CMD_READ_PIO));
+        outb(base + REG_COMMAND, writing ? (ext ? ATA_CMD_WRITE_PIO_EXT : ATA_CMD_WRITE_PIO)
+                                         : (ext ? ATA_CMD_READ_PIO_EXT : ATA_CMD_READ_PIO));
 
     // There is no interrupt before the first block of a write
     if (writing) {
         settle(port);
 
-        if (!wait_status(port, STATUS_BSY, 0, READY_TIMEOUT_MS)) return false;
-        if ((read_status(port) & (STATUS_DRQ | STATUS_ERR | STATUS_DF)) != STATUS_DRQ) return false;
+        if (!wait_status(port, ATA_STATUS_BSY, 0, READY_TIMEOUT_MS)) return false;
+        if ((read_status(port) & (ATA_STATUS_DRQ | ATA_STATUS_ERR | ATA_STATUS_DF)) != ATA_STATUS_DRQ) return false;
 
         move_block(port);
     }
@@ -415,7 +367,7 @@ static bool handle_interrupt(struct ata_port* port) {
 
         outb(port->bus_master + BM_STATUS, BM_ERROR | BM_IRQ);
 
-        if ((master & BM_ERROR) || (status & (STATUS_BSY | STATUS_DRQ | STATUS_ERR | STATUS_DF))) {
+        if ((master & BM_ERROR) || (status & (ATA_STATUS_BSY | ATA_STATUS_DRQ | ATA_STATUS_ERR | ATA_STATUS_DF))) {
             start_recovery(port, false);
             return false;
         }
@@ -426,17 +378,17 @@ static bool handle_interrupt(struct ata_port* port) {
         return true;
     }
 
-    if (read_status(port) & STATUS_BSY) return false;
+    if (read_status(port) & ATA_STATUS_BSY) return false;
 
     u8 status = inb(port->command + REG_STATUS);    // acknowledges it
 
-    if (status & (STATUS_ERR | STATUS_DF)) {
+    if (status & (ATA_STATUS_ERR | ATA_STATUS_DF)) {
         start_recovery(port, false);
         return false;
     }
 
-    if (!port->left) return !(status & STATUS_DRQ);
-    if (!(status & STATUS_DRQ)) return false;
+    if (!port->left) return !(status & ATA_STATUS_DRQ);
+    if (!(status & ATA_STATUS_DRQ)) return false;
 
     move_block(port);
 
@@ -474,7 +426,7 @@ static bool wait_ready(struct ata_device* dev) {
         u8 status = read_status(dev->port);
 
         if (status == 0xFF) return false;           // nothing is connected
-        if (!(status & (STATUS_BSY | STATUS_DRQ)) && (status & STATUS_DRDY)) return true;
+        if (!(status & (ATA_STATUS_BSY | ATA_STATUS_DRQ)) && (status & ATA_STATUS_DRDY)) return true;
 
         timer_sleep_ms(10);
     }
@@ -485,7 +437,7 @@ static bool wait_ready(struct ata_device* dev) {
 // Interrupts are off. A reset can undo this setting.
 static void set_multiple(struct ata_device* dev) {
     u16 base = dev->port->command;
-    u32 count = dev->id[47] & 0xFF;
+    u32 count = dev->info.id[47] & 0xFF;
 
     dev->multiple = 1;
 
@@ -493,10 +445,10 @@ static void set_multiple(struct ata_device* dev) {
 
     select_device(dev, 0);
     outb(base + REG_COUNT, count);
-    outb(base + REG_COMMAND, CMD_SET_MULTIPLE);
+    outb(base + REG_COMMAND, ATA_CMD_SET_MULTIPLE);
     settle(dev->port);
 
-    if (wait_status(dev->port, STATUS_BSY, 0, READY_TIMEOUT_MS) && !(read_status(dev->port) & STATUS_ERR))
+    if (wait_status(dev->port, ATA_STATUS_BSY, 0, READY_TIMEOUT_MS) && !(read_status(dev->port) & ATA_STATUS_ERR))
         dev->multiple = count;
 
     inb(base + REG_STATUS);
@@ -518,13 +470,10 @@ static void recover(struct ata_port* port) {
     bool dma = port->using_dma;
 
     del_timer_sync(&rq->timer);
-    pr_err("ata%d.%02d: %s %s, sector %llu: status 0x%02x, error 0x%02x\n", port->id, dev->number,
-           rq->op == REQ_OP_READ ? "read" : rq->op == REQ_OP_WRITE ? "write" : "flush",
-           port->timed_out ? "timed out" : "failed", rq->sector, port->status, port->error);
+    pr_err("ata%d.%02d: %s %s, sector %llu: status 0x%02x, error 0x%02x\n", port->id, dev->info.number,
+           ata_op_name(rq->op), port->timed_out ? "timed out" : "failed", rq->sector, port->status, port->error);
 
-    // The device itself says that this sector is the problem
-    bool answered = !port->timed_out && (port->status & STATUS_ERR);
-    bool final = answered && (port->error & (ERROR_UNC | ERROR_IDNF | ERROR_ABRT)) && !(port->error & ERROR_ICRC);
+    bool final = !port->timed_out && ata_error_is_final(port->status, port->error);
 
     reset_port(port);
 
@@ -543,7 +492,7 @@ static void recover(struct ata_port* port) {
     rq->retries++;
 
     if (dma && !final && rq->retries == MAX_RETRIES - 1) {
-        pr_warn("ata%d.%02d: DMA does not work, using PIO\n", port->id, dev->number);
+        pr_warn("ata%d.%02d: DMA does not work, using PIO\n", port->id, dev->info.number);
         dev->dma = false;
     }
 
@@ -565,7 +514,7 @@ static void recover(struct ata_port* port) {
     lock_release_irqrestore(&port->lock, flags);
 
     if (give_up) {
-        pr_err("%s: I/O error, sector %llu\n", dev->disk->disk_name, rq->sector);
+        pr_err("%s: I/O error, sector %llu\n", dev->info.disk->disk_name, rq->sector);
         blk_mq_end_request(rq, -EIO);
     }
 }
@@ -583,55 +532,6 @@ static int recovery_thread(void* arg) {
 
 // Disks ---------------------------------------------------------------------------
 
-static int ata_getgeo(struct gendisk* disk, struct hd_geometry* geo) {
-    u64 cylinders = disk->part0->nr_sectors / (255 * 63);
-
-    geo->heads = 255;
-    geo->sectors = 63;
-    geo->cylinders = cylinders < 0xFFFF ? cylinders : 0xFFFF;
-
-    return 0;
-}
-
-static int ata_ioctl(struct block_device* bdev, u32 mode, u32 cmd, void* arg) {
-    struct ata_device* dev = bdev->disk->private_data;
-
-    (void)mode;
-
-    if (cmd == HDIO_GET_IDENTITY) return copy_to_user(arg, dev->id, sizeof(dev->id)) ? -EFAULT : 0;
-
-    // Linux shows ATA disks as SCSI disks, and some programs ask for the address
-    if (cmd == SCSI_IOCTL_GET_IDLUN) {
-        u32 address[2] = { dev->number | (u32)(dev->port->id - 1) << 24, dev->port->id };
-
-        return copy_to_user(arg, address, sizeof(address)) ? -EFAULT : 0;
-    }
-
-    if (cmd == SCSI_IOCTL_GET_BUS_NUMBER) return put_user(dev->port->id - 1, (int*)arg) ? -EFAULT : 0;
-
-    return -ENOTTY;
-}
-
-static const struct block_device_operations ata_fops = {
-    .ioctl = ata_ioctl,
-    .getgeo = ata_getgeo,
-};
-
-// Text in the identification has its bytes swapped and is filled with blanks
-static void id_string(const u16* words, int count, char* out) {
-    int length = 0;
-
-    for (int i = 0; i < count; i++) {
-        out[length++] = words[i] >> 8;
-        out[length++] = words[i];
-    }
-
-    while (length && (out[length - 1] == ' ' || !out[length - 1]))
-        length--;
-
-    out[length] = '\0';
-}
-
 static bool identify(struct ata_device* dev) {
     struct ata_port* port = dev->port;
     u16 base = port->command;
@@ -642,113 +542,48 @@ static bool identify(struct ata_device* dev) {
     u8 status = read_status(port);
 
     if (status == 0xFF || !status) return false;
-    if (!wait_status(port, STATUS_BSY, 0, RESET_TIMEOUT_MS)) return false;
+    if (!wait_status(port, ATA_STATUS_BSY, 0, RESET_TIMEOUT_MS)) return false;
 
     outb(base + REG_COUNT, 0);
     outb(base + REG_LBA_LOW, 0);
     outb(base + REG_LBA_MID, 0);
     outb(base + REG_LBA_HIGH, 0);
-    outb(base + REG_COMMAND, CMD_IDENTIFY);
+    outb(base + REG_COMMAND, ATA_CMD_IDENTIFY);
     settle(port);
 
     if (!read_status(port)) return false;
-    if (!wait_status(port, STATUS_BSY, 0, RESET_TIMEOUT_MS)) return false;
+    if (!wait_status(port, ATA_STATUS_BSY, 0, RESET_TIMEOUT_MS)) return false;
 
     // CD-ROM drives refuse the command and leave a signature
     if (inb(base + REG_LBA_MID) == 0x14 && inb(base + REG_LBA_HIGH) == 0xEB) {
-        pr_info("ata%d.%02d: ATAPI device, not supported\n", port->id, dev->number);
+        pr_info("ata%d.%02d: ATAPI device, not supported\n", port->id, dev->info.number);
         inb(base + REG_STATUS);
         return false;
     }
 
-    if ((read_status(port) & (STATUS_DRQ | STATUS_ERR)) != STATUS_DRQ) return false;
+    if ((read_status(port) & (ATA_STATUS_DRQ | ATA_STATUS_ERR)) != ATA_STATUS_DRQ) return false;
 
-    insw(base + REG_DATA, dev->id, ID_WORDS);
+    insw(base + REG_DATA, dev->info.id, ATA_ID_WORDS);
     inb(base + REG_STATUS);
 
-    // An ATA disk that can count its sectors
-    return !(dev->id[0] & 0x8000) && (dev->id[49] & 0x0200);
+    return ata_is_disk(&dev->info);
 }
 
-static void disk_name(int number, char* out, usize size) {
-    char letters[8];
-    int count = 0;
-
-    // sda to sdz, then sdaa
-    for (number++; number > 0; number /= 26)
-        letters[count++] = 'a' + --number % 26;
-
-    usize pos = snprintf(out, size, "sd");
-
-    while (count && pos + 1 < size)
-        out[pos++] = letters[--count];
-
-    out[pos] = '\0';
-}
-
-static int add_ata_disk(struct ata_device* dev, struct device* host) {
+static void add_disk_of(struct ata_device* dev, struct device* host) {
     struct ata_port* port = dev->port;
-    const u16* id = dev->id;
-    char model[41], revision[9];
-    u64 sectors = id[60] | (u32)id[61] << 16;
+    const u16* id = dev->info.id;
     u8 modes = id[53] & 4 ? id[88] >> 8 : 0;        // the UDMA mode that is active
-
-    dev->lba48 = (id[83] & 0xC400) == 0x4400;
-
-    if (dev->lba48)
-        sectors = id[100] | (u64)id[101] << 16 | (u64)id[102] << 32 | (u64)id[103] << 48;
+    char mode[16] = "PIO";
 
     // The firmware has set the timing. Without a mode there is none.
     dev->dma = port->bus_master && port->prd && (id[49] & 0x0100) && (modes || (id[63] & 0x0700));
-
-    if (!sectors) return -ENODEV;
-
-    struct gendisk* disk = blk_mq_alloc_disk(&port->set, dev);
-    if (!disk) return -ENOMEM;
-
-    dev->disk = disk;
-    disk->major = sd_major;
-    disk->first_minor = next_disk * SD_MINORS;
-    disk->minors = SD_MINORS;
-    disk->fops = &ata_fops;
-    disk->private_data = dev;
-    disk->write_cache = id[85] & 0x20;
-    disk->rotational = id[217] != 1;
-    disk->limits.max_sectors = dev->lba48 ? MAX_SECTORS_48 : MAX_SECTORS_28;
-
-    // Word 106 is only valid with these bits
-    if ((id[106] & 0xE000) == 0x6000)
-        disk->limits.physical_block_size = SECTOR_SIZE << (id[106] & 0xF);
-
-    disk_name(next_disk, disk->disk_name, sizeof(disk->disk_name));
-    set_capacity(disk, sectors);
-    id_string(id + 27, 20, model);
-    id_string(id + 23, 4, revision);
-
-    char mode[16] = "PIO";
 
     if (dev->dma && modes)
         snprintf(mode, sizeof(mode), "UDMA mode %d", 31 - __builtin_clz(modes));
     else if (dev->dma)
         snprintf(mode, sizeof(mode), "DMA");
 
-    pr_info("ata%d.%02d: %s, %s%s\n", port->id, dev->number, model, mode, dev->lba48 ? ", LBA48" : "");
-    pr_info("%s: %llu 512-byte logical blocks, %llu MiB\n", disk->disk_name, sectors, sectors / 2048);
-
-    if ((id[106] & 0xD000) == 0x5000) {
-        pr_warn("%s: logical blocks of this size are not supported\n", disk->disk_name);
-        put_disk(disk);
-        return -EINVAL;
-    }
-
-    int result = device_add_disk(ata_add_scsi_device(host, port->id, dev->number, model, revision), disk);
-
-    if (result < 0)
-        put_disk(disk);
-    else
-        next_disk++;
-
-    return result;
+    ata_add_disk(&dev->info, host, &port->set, dev, mode, 0);
 }
 
 // Controllers ---------------------------------------------------------------------
@@ -781,7 +616,7 @@ static void probe_port(struct device* controller, u16 command, u16 control, u16 
     struct ata_port* port = kzalloc(sizeof(*port));
     if (!port) return;
 
-    port->id = next_port++;
+    port->id = ata_new_port();
     port->command = command;
     port->control = control;
     port->bus_master = bus_master;
@@ -790,7 +625,7 @@ static void probe_port(struct device* controller, u16 command, u16 control, u16 
     init_waitqueue_head(&port->wait);
 
     for (int i = 0; i < 2; i++)
-        port->devices[i] = (struct ata_device) { .port = port, .number = i };
+        port->devices[i] = (struct ata_device) { .port = port, .info = { .port = port->id, .number = i } };
 
     if (inb(control) != 0xFF) {
         reset_port(port);
@@ -814,7 +649,7 @@ static void probe_port(struct device* controller, u16 command, u16 control, u16 
 
     port->set.ops = &ata_mq_ops;
     port->set.queue_depth = 1;
-    port->set.timeout = REQUEST_TIMEOUT;
+    port->set.timeout = ATA_REQUEST_TIMEOUT;
     port->set.driver_data = port;
     blk_mq_init_tag_set(&port->set);
 
@@ -826,11 +661,11 @@ static void probe_port(struct device* controller, u16 command, u16 control, u16 
 
     outb(control, 0);
 
-    struct device* host = ata_add_host(controller, port->id);
+    struct device* host = ata_add_host(controller, port->id, "ata_ide");
 
     for (int i = 0; i < 2; i++) {
         if (port->devices[i].present)
-            add_ata_disk(&port->devices[i], host);
+            add_disk_of(&port->devices[i], host);
     }
 }
 
@@ -895,8 +730,6 @@ static const struct pci_device_id ata_pci_ids[] = {
 static struct pci_driver ata_pci_driver = { .name = "ata_ide", .id_table = ata_pci_ids, .probe = ata_pci_probe };
 
 static int ata_ide_init(void) {
-    sd_major = register_blkdev(SCSI_DISK0_MAJOR, "sd") < 0 ? 0 : SCSI_DISK0_MAJOR;
-
     int result = pci_register_driver(&ata_pci_driver);
 
     // Old machines have the ports without anything on the PCI bus
