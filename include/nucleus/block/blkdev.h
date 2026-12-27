@@ -116,6 +116,7 @@ struct gendisk {
     bool added;
     bool dead;
     u32 active;                     // bios on their way
+    u32 writes;                     // those of them that write
     u64 diskseq;
 };
 
@@ -153,6 +154,9 @@ ssize_t bdev_write(struct block_device* bdev, u64 pos, const void* buf, usize co
 int sync_blockdev(struct block_device* bdev);
 int blkdev_issue_flush(struct block_device* bdev);
 void sync_blockdevs(void);
+// Before the disks are stopped: lets no more writes through, waits for those that are
+// running and empties the caches of all disks. Later writes wait forever.
+void blk_shutdown(void);
 
 static inline u64 bdev_nr_bytes(struct block_device* bdev) {
     return bdev->nr_sectors << SECTOR_SHIFT;

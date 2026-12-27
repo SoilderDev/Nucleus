@@ -359,7 +359,7 @@ static bool restart_on_cad = true;
 static void restart(struct work_struct* work) {
     (void)work;
 
-    device_shutdown();
+    device_shutdown(SYSTEM_RESTART);
     pr_notice("reboot: restarting system\n");
     acpi_reboot();
 }
@@ -395,12 +395,15 @@ SYSCALL_DEFINE4(reboot, u32, magic1, u32, magic2, u32, cmd, void*, arg) {
         restart(NULL);
         return -EIO;
     case LINUX_REBOOT_CMD_POWER_OFF:
-        device_shutdown();
-        pr_notice("reboot: power down\n");
-        acpi_poweroff();
-        // fall through: without ACPI, halting is the best that can be done
     case LINUX_REBOOT_CMD_HALT:
-        device_shutdown();
+        device_shutdown(cmd == LINUX_REBOOT_CMD_HALT ? SYSTEM_HALT : SYSTEM_POWER_OFF);
+
+        // Without ACPI, halting is the best that can be done
+        if (cmd == LINUX_REBOOT_CMD_POWER_OFF) {
+            pr_notice("reboot: power down\n");
+            acpi_poweroff();
+        }
+
         pr_notice("reboot: system halted\n");
         smp_stop_others();
         cpu_halt_forever();

@@ -5,6 +5,7 @@
 #define DYNAMIC_MAJOR_TOP 254
 #define DYNAMIC_MAJOR_END 234
 #define EXT_MINORS        4096
+#define SHUTDOWN_TIME     (30 * TIMER_HZ)   // for writes that are running
 
 struct blk_major {
     u32 major;
@@ -356,6 +357,29 @@ static void flush_one(struct block_device* bdev, void* arg) {
 void sync_blockdevs(void) {
     sync_mappings();
     for_each_bdev(flush_one, NULL);
+}
+
+static void finish_disk(struct block_device* bdev, void* arg) {
+    struct gendisk* disk = bdev->disk;
+    u64* end = arg;
+
+    if (bdev->partno || __atomic_load_n(&disk->dead, __ATOMIC_SEQ_CST)) return;
+
+    while (__atomic_load_n(&disk->writes, __ATOMIC_SEQ_CST) && timer_ticks() < *end)
+        timer_sleep_ms(1);
+
+    if (__atomic_load_n(&disk->writes, __ATOMIC_SEQ_CST))
+        pr_err("%s: writes are still running\n", disk->disk_name);
+
+    if (blkdev_issue_flush(bdev))
+        pr_err("%s: the cache cannot be written back\n", disk->disk_name);
+}
+
+void blk_shutdown(void) {
+    u64 end = timer_ticks() + SHUTDOWN_TIME;
+
+    hold_writes();
+    for_each_bdev(finish_disk, &end);
 }
 
 void block_devices_show(struct seq_file* m) {

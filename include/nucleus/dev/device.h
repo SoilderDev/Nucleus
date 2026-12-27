@@ -34,6 +34,7 @@ struct bus_type {
     bool (*match)(struct device* dev, struct device_driver* drv);
     const struct attribute_group* const* dev_groups;    // files of its devices
     usize (*uevent)(struct device* dev, char* buf, usize size);     // like that of a class
+    void (*shutdown)(struct device* dev);   // instead of the one of the driver
     struct list_head devices;
     struct list_head drivers;
     struct kobject* dir;            // /sys/bus/NAME
@@ -99,7 +100,14 @@ void driver_unregister(struct device_driver* drv);
 int device_claim(struct device* dev, struct device_driver* drv);
 void device_release_driver(struct device* dev, struct device_driver* drv);
 void device_attach(struct device* dev);         // looks for a driver once more
-void device_shutdown(void);                     // before the power goes off
+
+enum system_state { SYSTEM_RUNNING, SYSTEM_HALT, SYSTEM_RESTART, SYSTEM_POWER_OFF };
+
+extern enum system_state system_state;
+
+// Finishes all writes and stops the devices, before the system goes into this state. There
+// is no way back: a second caller waits forever.
+void device_shutdown(enum system_state state);
 
 // The first device on a bus for which the function returns something else than 0, with
 // a reference, or NULL

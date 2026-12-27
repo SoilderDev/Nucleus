@@ -3,6 +3,7 @@
 #include <nucleus/string.h>
 #include <nucleus/mem/pmm.h>
 #include <nucleus/mem/slab.h>
+#include <nucleus/block/blkdev.h>
 #include <nucleus/dev/device.h>
 #include <nucleus/net/netlink.h>
 
@@ -658,7 +659,21 @@ void device_destroy(dev_t devt) {
     device_unregister(found);
 }
 
-void device_shutdown(void) {
+enum system_state system_state = SYSTEM_RUNNING;
+
+static void (*shutdown_of(struct device* dev))(struct device*) {
+    if (dev->bus && dev->bus->shutdown) return dev->bus->shutdown;
+
+    return dev->driver ? dev->driver->shutdown : NULL;
+}
+
+void device_shutdown(enum system_state state) {
+    static mutex_t once = MUTEX_INIT;
+
+    mutex_lock(&once);
+    __atomic_store_n(&system_state, state, __ATOMIC_RELEASE);
+    blk_shutdown();
+
     for (;;) {
         struct device* found = NULL;
         struct device* dev;
@@ -667,7 +682,7 @@ void device_shutdown(void) {
 
         // The last ones first, because they can depend on others
         list_for_each_entry(dev, &all_devices, all_node) {
-            if (dev->driver && dev->driver->shutdown && !dev->shut_down)
+            if (!dev->shut_down && shutdown_of(dev))
                 found = dev;
         }
 
@@ -682,8 +697,10 @@ void device_shutdown(void) {
 
         mutex_lock(&found->lock);
 
-        if (found->driver)
-            found->driver->shutdown(found);
+        void (*shutdown)(struct device*) = shutdown_of(found);
+
+        if (shutdown)
+            shutdown(found);
 
         mutex_unlock(&found->lock);
         put_device(found);

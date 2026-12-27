@@ -15,6 +15,7 @@
 extern u64 hhdm_offset;
 
 // bio.c
+void hold_writes(void);              // from now on, writes never end
 extern wait_queue_head_t disk_idle;
 void stats_merge(struct bio* bio);
 struct disk_stats stats_read(struct block_device* bdev);

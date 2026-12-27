@@ -6,6 +6,7 @@ static spinlock_t stats_lock = SPINLOCK_INIT;
 struct block_totals block_totals;
 DECLARE_WAIT_QUEUE_HEAD(disk_idle);
 static DECLARE_WAIT_QUEUE_HEAD(bio_done);
+static bool writes_held;            // the system goes down
 
 struct bio* bio_alloc(struct block_device* bdev, u32 max_vecs, enum req_op op) {
     if (max_vecs > BIO_MAX_VECS)
@@ -111,8 +112,10 @@ void bio_endio(struct bio* bio, int status) {
 
     lock_release_irqrestore(&stats_lock, flags);
 
-    if (bio->op == REQ_OP_WRITE)
+    if (bio->op == REQ_OP_WRITE) {
         __atomic_store_n(&disk->unflushed, true, __ATOMIC_RELEASE);
+        __atomic_sub_fetch(&disk->writes, 1, __ATOMIC_SEQ_CST);
+    }
 
     if (!__atomic_sub_fetch(&disk->active, 1, __ATOMIC_SEQ_CST) && __atomic_load_n(&disk->dead, __ATOMIC_SEQ_CST))
         wake_up_all(&disk_idle);
@@ -121,9 +124,24 @@ void bio_endio(struct bio* bio, int status) {
     bio->end_io(bio);
 }
 
+void hold_writes(void) {
+    __atomic_store_n(&writes_held, true, __ATOMIC_SEQ_CST);
+}
+
 void submit_bio(struct bio* bio) {
     struct block_device* bdev = bio->bdev;
     struct gendisk* disk = bdev->disk;
+
+    if (bio->op == REQ_OP_WRITE) {
+        __atomic_add_fetch(&disk->writes, 1, __ATOMIC_SEQ_CST);
+
+        // An error would make file systems complain, so this one just never ends
+        if (__atomic_load_n(&writes_held, __ATOMIC_SEQ_CST)) {
+            __atomic_sub_fetch(&disk->writes, 1, __ATOMIC_SEQ_CST);
+            return;
+        }
+    }
+
     u32 mask = disk->limits.logical_block_size / SECTOR_SIZE - 1;
     int error = 0;
 
