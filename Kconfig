@@ -23,6 +23,7 @@ source "kernel/tty/Kconfig"
 menu "Drivers"
 
 source "drivers/ata/Kconfig"
+source "drivers/nvme/Kconfig"
 source "drivers/scsi/Kconfig"
 source "drivers/input/Kconfig"
 source "drivers/usb/Kconfig"

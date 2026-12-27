@@ -1,0 +1,1 @@
+obj-$(CONFIG_BLK_DEV_NVME) += pci.o core.o ctrl.o

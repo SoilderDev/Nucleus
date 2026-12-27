@@ -65,6 +65,7 @@ MODULES := \
 	kernel/tty \
 	drivers/ata \
 	drivers/input \
+	drivers/nvme \
 	drivers/scsi \
 	drivers/usb \
 	drivers/usb/host \

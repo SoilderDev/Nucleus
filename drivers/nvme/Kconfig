@@ -1,0 +1,12 @@
+menu "NVMe devices"
+
+config BLK_DEV_NVME
+	bool "NVMe SSDs"
+	default y
+	help
+	  SSDs on PCI Express, which most computers have today, usually in an
+	  M.2 slot. They appear as /dev/nvme0n1 and so on, and their
+	  partitions as /dev/nvme0n1p1. /dev/nvme0 is the controller, for
+	  programs such as smartctl and nvme.
+
+endmenu
