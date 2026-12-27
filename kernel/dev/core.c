@@ -425,6 +425,11 @@ static struct kobject* class_dir(struct device_class* cls) {
     return cls->dir;
 }
 
+static bool is_disk(struct device* dev) {
+    // The parent of a partition is the disk
+    return dev->is_block && (!dev->parent || dev->parent->cls != dev->cls);
+}
+
 static int add_to_tree(struct device* dev) {
     cstr slash = strrchr(dev->name, '/');
     struct kobject* parent = dev->parent ? &dev->parent->kobj : NULL;
@@ -479,7 +484,7 @@ static void add_files(struct device* dev) {
         if (dev->parent && dev->parent->cls != dev->cls)
             sysfs_create_link(kobj, &dev->parent->kobj, "device");
 
-        if (dev->is_block && dev->glue)
+        if (is_disk(dev))
             sysfs_create_link(block_kobj, kobj, kobj->name);
 
         sysfs_create_groups(kobj, dev->cls->dev_groups);
@@ -507,7 +512,7 @@ static void remove_from_tree(struct device* dev) {
     if (dev->cls && dev->cls->dir)
         sysfs_remove_link(dev->cls->dir, name);
 
-    if (dev->is_block && dev->glue)
+    if (is_disk(dev))
         sysfs_remove_link(block_kobj, name);
 
     if (dev->bus)
