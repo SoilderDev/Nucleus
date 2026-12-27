@@ -12,9 +12,12 @@
 #include <nucleus/util/wait.h>
 #include "ata.h"
 
-// ATA disks on IDE controllers. A controller has two channels with two disks
-// each, and a channel does one thing at a time. Data is moved by the controller
-// (bus master DMA), or by the CPU if that does not work.
+// ATA disks and CD drives on IDE controllers. A controller has two channels with
+// two devices each, and a channel does one thing at a time. Data is moved by the
+// controller (bus master DMA), or by the CPU if that does not work.
+//
+// CD drives get SCSI commands in packets (ATAPI). For each, the thread that sends it
+// takes the whole channel, and asks for the state without interrupts.
 
 // Registers, relative to the first port
 #define REG_DATA    0
@@ -52,6 +55,14 @@
 #define LOW_MEMORY (1ULL << 32)
 #define BOUNCE_BYTES (ATA_MAX_SECTORS_48 * SECTOR_SIZE)
 
+#define PACKET_BYTES     (ATAPI_MAX_SECTORS * SECTOR_SIZE)
+#define PACKET_LIMIT     0xF800 // bytes that a drive may transfer at a time
+#define PACKET_SPIN_US   100    // before other tasks may run
+
+// Why a drive wants to transfer something, in the register for the number of sectors
+#define REASON_COMMAND   1
+#define REASON_TO_HOST   2
+
 #define READY_TIMEOUT_MS 50     // before a command, when nothing should be going on
 #define RESET_TIMEOUT_MS 10000  // a disk may have to start its motor
 #define MAX_RETRIES      3
@@ -65,6 +76,7 @@ struct ata_device {
     struct ata_port* port;
     struct ata_disk info;       // number 0: master, 1: slave
     bool present;
+    u32 packet_length;          // not 0: a CD drive
     bool offline;               // has stopped to answer
     bool dma;
     u32 multiple;               // sectors per interrupt without DMA
@@ -76,6 +88,8 @@ struct ata_port {
     u8 irq;
     struct blk_mq_tag_set set;
     struct ata_device devices[2];
+    struct scsi_host* host;
+    mutex_t disks_lock;         // for adding and removing disks
 
     spinlock_t lock;
     struct request* rq;         // the running one
@@ -91,6 +105,13 @@ struct ata_port {
     bool timed_out;
     u8 status, error;
     wait_queue_head_t wait;
+
+    // A thread wants the channel for a packet, or has it. A request waits meanwhile.
+    bool packet_waiting;
+    bool packet_running;
+    struct request* held;
+    wait_queue_head_t idle;
+    u16* packet;                // data
 
     u32* prd;                   // list of memory areas for the controller
     u64 prd_phys;
@@ -329,10 +350,14 @@ static void ata_queue_rq(struct request* rq) {
 
     u64 flags = lock_acquire_irqsave(&port->lock);
 
-    port->rq = rq;
+    if (port->packet_waiting) {
+        port->held = rq;
+    } else {
+        port->rq = rq;
 
-    if (!start_request(port))
-        start_recovery(port, false);
+        if (!start_request(port))
+            start_recovery(port, false);
+    }
 
     lock_release_irqrestore(&port->lock, flags);
 }
@@ -413,8 +438,10 @@ static void ata_interrupt(interrupt_frame_t* frame, void* ctx) {
 
     lock_release_irqrestore(&port->lock, flags);
 
-    if (done)
+    if (done) {
+        wake_up_all(&port->idle);
         blk_mq_end_request(done, 0);
+    }
 }
 
 // Error recovery ------------------------------------------------------------------
@@ -514,6 +541,7 @@ static void recover(struct ata_port* port) {
     lock_release_irqrestore(&port->lock, flags);
 
     if (give_up) {
+        wake_up_all(&port->idle);
         pr_err("%s: I/O error, sector %llu\n", dev->info.disk->disk_name, rq->sector);
         blk_mq_end_request(rq, -EIO);
     }
@@ -530,8 +558,186 @@ static int recovery_thread(void* arg) {
     return 0;
 }
 
-// Disks ---------------------------------------------------------------------------
+// CD drives -------------------------------------------------------------------------
 
+static bool try_take_channel(struct ata_port* port) {
+    u64 flags = lock_acquire_irqsave(&port->lock);
+    bool free = !port->rq && !port->recovering;
+
+    port->packet_waiting = true;
+    port->packet_running = free;
+    lock_release_irqrestore(&port->lock, flags);
+
+    return free;
+}
+
+static void give_channel_back(struct ata_port* port) {
+    u64 flags = lock_acquire_irqsave(&port->lock);
+    struct request* rq = port->held;
+
+    port->packet_waiting = port->packet_running = false;
+    port->held = NULL;
+    outb(port->control, 0);
+
+    if (rq) {
+        port->rq = rq;
+        mod_timer(&rq->timer, timer_ticks() + port->set.timeout);
+
+        if (!start_request(port))
+            start_recovery(port, false);
+    }
+
+    lock_release_irqrestore(&port->lock, flags);
+}
+
+// Waits until the device is not busy, and returns its status
+static bool wait_packet(struct ata_port* port, u64 end, u8* status) {
+    for (int i = 0;; i++) {
+        *status = read_status(port);
+
+        if (!(*status & ATA_STATUS_BSY)) return true;
+        if (timer_ticks() >= end) return false;
+
+        if (i < PACKET_SPIN_US)
+            udelay(1);
+        else
+            timer_sleep_ms(1);
+    }
+}
+
+// Moves what the device wants now. What does not fit is lost, or zeros.
+static void move_packet_data(struct ata_port* port, bool to_host, u32 length, u32* moved) {
+    u32 count = inb(port->command + REG_LBA_MID) | inb(port->command + REG_LBA_HIGH) << 8;
+    u32 fits = length - *moved < count ? length - *moved : count;
+    u16* data = port->packet + *moved / 2;
+
+    if (to_host)
+        insw(port->command + REG_DATA, data, (fits + 1) / 2);
+    else
+        outsw(port->command + REG_DATA, data, (fits + 1) / 2);
+
+    for (u32 i = (fits + 1) / 2; i < (count + 1) / 2; i++) {
+        if (to_host)
+            inw(port->command + REG_DATA);
+        else
+            outw(port->command + REG_DATA, 0);
+    }
+
+    *moved += fits;
+}
+
+// Returns 0 if there is a status, which is that of the ATA device
+static int run_packet(struct ata_device* dev, struct scsi_cmnd* cmd, u8* status) {
+    struct ata_port* port = dev->port;
+    u16 base = port->command;
+    u64 end = timer_ticks() + cmd->timeout * (u64)TIMER_HZ / 1000;
+    u16 packet[SCSI_MAX_CDB / 2] = { 0 };
+    u32 limit = cmd->length && cmd->length < PACKET_LIMIT ? (cmd->length + 1) & ~1U : PACKET_LIMIT;
+
+    outb(port->control, CONTROL_NIEN);
+    select_device(dev, 0);
+
+    if (!wait_status(port, ATA_STATUS_BSY | ATA_STATUS_DRQ, 0, READY_TIMEOUT_MS)) return -EIO;
+
+    outb(base + REG_FEATURE, 0);
+    outb(base + REG_COUNT, 0);
+    outb(base + REG_LBA_LOW, 0);
+    outb(base + REG_LBA_MID, limit);
+    outb(base + REG_LBA_HIGH, limit >> 8);
+    outb(base + REG_COMMAND, ATA_CMD_PACKET);
+    settle(port);
+
+    if (!wait_packet(port, end, status)) return -EIO;
+    if ((*status & (ATA_STATUS_DRQ | ATA_STATUS_ERR)) != ATA_STATUS_DRQ) return *status & ATA_STATUS_ERR ? 0 : -EIO;
+
+    memcpy(packet, cmd->cdb, cmd->cdb_len);
+    outsw(base + REG_DATA, packet, dev->packet_length / 2);
+
+    for (;;) {
+        settle(port);
+
+        if (!wait_packet(port, end, status)) return -EIO;
+        if ((*status & (ATA_STATUS_ERR | ATA_STATUS_DF)) || !(*status & ATA_STATUS_DRQ)) return 0;
+
+        u8 reason = inb(base + REG_COUNT);
+        bool to_host = reason & REASON_TO_HOST;
+
+        if ((reason & REASON_COMMAND) || to_host != (cmd->direction == SCSI_READ)) return -EIO;
+
+        move_packet_data(port, to_host, cmd->length, &cmd->transferred);
+    }
+}
+
+static int ide_transfer(struct scsi_cmnd* cmd) {
+    struct ata_port* port = cmd->device->host->priv;
+    struct ata_device* dev = &port->devices[cmd->device->id & 1];
+    u8 status = 0;
+
+    if (!dev->packet_length || cmd->device->lun) return -ENODEV;
+    if (cmd->length > PACKET_BYTES || cmd->cdb_len > dev->packet_length) return -EINVAL;
+    if (cmd->direction == SCSI_WRITE)
+        scsi_copy_data(cmd, port->packet, cmd->length);
+
+    wait_event(port->idle, try_take_channel(port));
+
+    int result = run_packet(dev, cmd, &status);
+
+    if (result) {
+        pr_err("ata%d.%02d: packet command 0x%02x failed: status 0x%02x\n", port->id, dev->info.number, cmd->cdb[0],
+               read_status(port));
+
+        // Only this device, as a disk may have something in its cache
+        select_device(dev, 0);
+        outb(port->command + REG_COMMAND, ATA_CMD_DEVICE_RESET);
+        settle(port);
+        wait_packet(port, timer_ticks() + RESET_TIMEOUT_MS, &status);
+    }
+
+    inb(port->command + REG_STATUS);
+    give_channel_back(port);
+
+    if (result) return result;
+    if (cmd->direction == SCSI_READ)
+        scsi_copy_data(cmd, port->packet, cmd->transferred);
+
+    cmd->status = status & (ATA_STATUS_ERR | ATA_STATUS_DF) ? SAM_CHECK_CONDITION : SAM_GOOD;
+
+    return 0;
+}
+
+// Devices ---------------------------------------------------------------------------
+
+static bool read_id(struct ata_device* dev, u8 command) {
+    struct ata_port* port = dev->port;
+
+    outb(port->command + REG_COMMAND, command);
+    settle(port);
+
+    if (!wait_status(port, ATA_STATUS_BSY, 0, RESET_TIMEOUT_MS)) return false;
+    if ((read_status(port) & (ATA_STATUS_DRQ | ATA_STATUS_ERR)) != ATA_STATUS_DRQ) return false;
+
+    insw(port->command + REG_DATA, dev->info.id, ATA_ID_WORDS);
+    inb(port->command + REG_STATUS);
+
+    return true;
+}
+
+static bool has_signature(struct ata_port* port) {
+    return inb(port->command + REG_LBA_MID) == 0x14 && inb(port->command + REG_LBA_HIGH) == 0xEB;
+}
+
+// After a reset, CD drives have a status of 0, as if there were nothing. They have to be
+// recognized before a command is sent, as both devices share these registers.
+static void find_drives(struct ata_port* port) {
+    for (int i = 0; i < 2; i++) {
+        select_device(&port->devices[i], 0);
+
+        if (read_status(port) != 0xFF && wait_status(port, ATA_STATUS_BSY, 0, RESET_TIMEOUT_MS) && has_signature(port))
+            port->devices[i].packet_length = 12;    // for now
+    }
+}
+
+// Returns whether it is a disk. CD drives get their packet_length.
 static bool identify(struct ata_device* dev) {
     struct ata_port* port = dev->port;
     u16 base = port->command;
@@ -541,7 +747,7 @@ static bool identify(struct ata_device* dev) {
     // Without a device, the bus reads as all ones or zeros
     u8 status = read_status(port);
 
-    if (status == 0xFF || !status) return false;
+    if (status == 0xFF || (!status && !dev->packet_length)) return false;
     if (!wait_status(port, ATA_STATUS_BSY, 0, RESET_TIMEOUT_MS)) return false;
 
     outb(base + REG_COUNT, 0);
@@ -554,12 +760,15 @@ static bool identify(struct ata_device* dev) {
     if (!read_status(port)) return false;
     if (!wait_status(port, ATA_STATUS_BSY, 0, RESET_TIMEOUT_MS)) return false;
 
-    // CD-ROM drives refuse the command and leave a signature
-    if (inb(base + REG_LBA_MID) == 0x14 && inb(base + REG_LBA_HIGH) == 0xEB) {
-        pr_info("ata%d.%02d: ATAPI device, not supported\n", port->id, dev->info.number);
+    // CD drives refuse the command and leave their signature again
+    if (has_signature(port)) {
         inb(base + REG_STATUS);
+        dev->packet_length = read_id(dev, ATA_CMD_IDENTIFY_PACKET) ? atapi_packet_length(dev->info.id) : 0;
+
         return false;
     }
+
+    dev->packet_length = 0;
 
     if ((read_status(port) & (ATA_STATUS_DRQ | ATA_STATUS_ERR)) != ATA_STATUS_DRQ) return false;
 
@@ -569,7 +778,7 @@ static bool identify(struct ata_device* dev) {
     return ata_is_disk(&dev->info);
 }
 
-static void add_disk_of(struct ata_device* dev, struct scsi_host* host) {
+static void add_disk_of(struct ata_device* dev) {
     struct ata_port* port = dev->port;
     const u16* id = dev->info.id;
     u8 modes = id[53] & 4 ? id[88] >> 8 : 0;        // the UDMA mode that is active
@@ -583,7 +792,7 @@ static void add_disk_of(struct ata_device* dev, struct scsi_host* host) {
     else if (dev->dma)
         snprintf(mode, sizeof(mode), "DMA");
 
-    ata_add_disk(&dev->info, host, &port->set, dev, mode, 0);
+    ata_add_disk(&dev->info, port->host, &port->set, dev, mode, 0);
 }
 
 // Controllers ---------------------------------------------------------------------
@@ -612,7 +821,55 @@ static void alloc_dma_memory(struct ata_port* port) {
     }
 }
 
-static const struct scsi_host_ops ide_host_ops = { .name = "ata_ide" };
+static void add_disks(struct ata_port* port) {
+    mutex_lock(&port->disks_lock);
+
+    for (int i = 0; i < 2; i++) {
+        if (port->devices[i].present && !port->devices[i].info.disk)
+            add_disk_of(&port->devices[i]);
+    }
+
+    mutex_unlock(&port->disks_lock);
+}
+
+// Devices cannot be changed here, so this only finds what was removed by hand
+static void ide_scan(struct scsi_host* host) {
+    struct ata_port* port = host->priv;
+
+    add_disks(port);
+
+    if (port->packet)
+        scsi_scan(host);
+}
+
+static void ide_remove(struct scsi_device* sdev) {
+    struct ata_port* port = sdev->host->priv;
+
+    if (!sdev->emulated) {
+        scsi_remove_device(sdev);
+        return;
+    }
+
+    mutex_lock(&port->disks_lock);
+
+    for (int i = 0; i < 2; i++) {
+        struct ata_disk* info = &port->devices[i].info;
+
+        if (info->sdev != sdev) continue;
+
+        blkdev_issue_flush(info->disk->part0);
+        ata_remove_disk(info);
+    }
+
+    mutex_unlock(&port->disks_lock);
+}
+
+static const struct scsi_host_ops ide_host_ops = {
+    .name = "ata_ide",
+    .transfer = ide_transfer,
+    .scan = ide_scan,
+    .remove = ide_remove,
+};
 
 static void probe_port(struct device* controller, u16 command, u16 control, u16 bus_master, u8 irq) {
     struct ata_port* port = kzalloc(sizeof(*port));
@@ -625,12 +882,15 @@ static void probe_port(struct device* controller, u16 command, u16 control, u16 
     port->irq = irq;
     lock_init(&port->lock);
     init_waitqueue_head(&port->wait);
+    init_waitqueue_head(&port->idle);
+    mutex_init(&port->disks_lock);
 
     for (int i = 0; i < 2; i++)
         port->devices[i] = (struct ata_device) { .port = port, .info = { .port = port->id, .number = i } };
 
     if (inb(control) != 0xFF) {
         reset_port(port);
+        find_drives(port);
 
         for (int i = 0; i < 2; i++)
             port->devices[i].present = identify(&port->devices[i]);
@@ -641,10 +901,15 @@ static void probe_port(struct device* controller, u16 command, u16 control, u16 
         }
     }
 
-    if (!port->devices[0].present && !port->devices[1].present) {
+    bool drives = port->devices[0].packet_length || port->devices[1].packet_length;
+
+    if (!port->devices[0].present && !port->devices[1].present && !drives) {
         kfree(port);
         return;
     }
+
+    if (drives && !(port->packet = kmalloc(PACKET_BYTES)))
+        pr_err("ata%d: no memory for the CD drive\n", port->id);
 
     if (bus_master)
         alloc_dma_memory(port);
@@ -663,12 +928,15 @@ static void probe_port(struct device* controller, u16 command, u16 control, u16 
 
     outb(control, 0);
 
-    struct scsi_host* host = ata_add_host(controller, port->id, &ide_host_ops, port);
+    port->host = ata_add_host(controller, port->id, &ide_host_ops, port);
 
-    for (int i = 0; i < 2 && host; i++) {
-        if (port->devices[i].present)
-            add_disk_of(&port->devices[i], host);
-    }
+    if (!port->host) return;
+
+    port->host->max_id = 1;
+    add_disks(port);
+
+    if (port->packet)
+        scsi_scan_host(port->host);
 }
 
 static bool ports_taken = false;    // only one controller can have the traditional ones
