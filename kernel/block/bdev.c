@@ -165,16 +165,27 @@ static void unclaim(struct block_device* bdev) {
         bdev->disk->partition_holders--;
 }
 
-// There is another medium in the drive. The disk is not in use, so nothing of the old one
-// is in the cache.
+static bool is_idle(struct block_device* bdev, u32 mode) {
+    return !bdev->partno && (mode & FMODE_NDELAY) && !(mode & FMODE_WRITE);
+}
+
+// There is another medium in the drive. The disk is not in use, so what is in the cache of
+// the old one was only read.
 static void reread_media(struct gendisk* disk) {
+    bool registered = disk->part0->openers;
+
     disk->media_changed = false;
-    page_mapping_register(&disk->part0->mapping);
+    filemap_invalidate(&disk->part0->mapping);
+
+    if (!registered)
+        page_mapping_register(&disk->part0->mapping);
 
     if (!(disk->flags & GENHD_FL_NO_PART))
         rescan_partitions(disk);
 
-    page_mapping_unregister(&disk->part0->mapping);
+    if (!registered)
+        page_mapping_unregister(&disk->part0->mapping);
+
 #ifdef CONFIG_NETLINK
     kobject_uevent(&disk->part0->dev, "change");
 #endif
@@ -217,6 +228,9 @@ int blkdev_get_by_dev(dev_t devt, u32 mode, void* holder, struct block_device** 
             disk->open_partitions++;
     }
 
+    if (!result && is_idle(bdev, mode))
+        disk->idle_openers++;
+
     mutex_unlock(&disk->open_mutex);
 
     if (result) {
@@ -238,13 +252,16 @@ int blkdev_get_by_path(cstr path, u32 mode, void* holder, struct block_device** 
     return blkdev_get_by_dev(st.rdev, mode, holder, out);
 }
 
-void blkdev_put(struct block_device* bdev, void* holder) {
+static void put_opener(struct block_device* bdev, void* holder, u32 mode) {
     struct gendisk* disk = bdev->disk;
 
     mutex_lock(&disk->open_mutex);
 
     if (holder)
         unclaim(bdev);
+
+    if (is_idle(bdev, mode))
+        disk->idle_openers--;
 
     if (!--bdev->openers) {
         filemap_write_and_wait(&bdev->mapping, 0, UINT64_MAX);
@@ -259,6 +276,10 @@ void blkdev_put(struct block_device* bdev, void* holder) {
 
     mutex_unlock(&disk->open_mutex);
     put_device(&bdev->dev);
+}
+
+void blkdev_put(struct block_device* bdev, void* holder) {
+    put_opener(bdev, holder, 0);
 }
 
 int sync_blockdev(struct block_device* bdev) {
@@ -286,8 +307,12 @@ ssize_t bdev_write(struct block_device* bdev, u64 pos, const void* buf, usize co
 
 static int blkdev_open(struct inode* inode, struct file* file) {
     struct block_device* bdev;
-    u32 mode = file->mode | (file->flags & O_NONBLOCK ? FMODE_NDELAY : 0);
-    int result = blkdev_get_by_dev(inode->rdev, mode, file->flags & O_EXCL ? file : NULL, &bdev);
+
+    // The flag can be changed later
+    if (file->flags & O_NONBLOCK)
+        file->mode |= FMODE_NDELAY;
+
+    int result = blkdev_get_by_dev(inode->rdev, file->mode, file->flags & O_EXCL ? file : NULL, &bdev);
 
     if (result) return result;
 
@@ -303,7 +328,7 @@ static void blkdev_release(struct inode* inode, struct file* file) {
     (void)inode;
 
     // Other files only have a holder of their own
-    blkdev_put(bdev, bdev->holder == file ? file : NULL);
+    put_opener(bdev, bdev->holder == file ? file : NULL, file->mode);
 }
 
 // O_DIRECT: past the cache, but what is in the cache stays right

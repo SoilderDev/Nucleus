@@ -109,6 +109,7 @@ struct gendisk {
     struct list_head partitions;
     mutex_t open_mutex;             // opening, closing and partitions
     u32 open_partitions;
+    u32 idle_openers;               // of the whole disk, that do not care about the medium
     u32 partition_holders;
     bool media_changed;
     bool unflushed;                 // something was written since the last flush
@@ -161,9 +162,11 @@ static inline u32 bdev_logical_block_size(struct block_device* bdev) {
     return bdev->disk->limits.logical_block_size;
 }
 
-// Whether anybody has the disk or a partition open. With disk->open_mutex, as in open().
+// Whether anybody uses the medium. Those who opened the disk only for reading and with
+// FMODE_NDELAY do not count: they may just want to know when there is one. With
+// disk->open_mutex, as in open().
 static inline bool disk_in_use(struct gendisk* disk) {
-    return disk->part0->openers || disk->open_partitions;
+    return disk->part0->openers > disk->idle_openers || disk->open_partitions;
 }
 
 static inline bool bdev_read_only(struct block_device* bdev) {
