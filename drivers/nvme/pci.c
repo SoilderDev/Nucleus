@@ -52,7 +52,9 @@
 #define IO_TIMEOUT    30000
 #define MAX_RETRIES   4
 #define RETRY_DELAY   100
-#define SHUTDOWN_TIMEOUT 10000
+#define SHUTDOWN_MIN  10000
+#define SHUTDOWN_MAX  60000
+#define DELETE_TIMEOUT 5000
 #define BATCH         16
 
 static u32 read32(struct nvme* nvme, u32 at) {
@@ -644,8 +646,18 @@ static int nvme_thread(void* arg) {
     return 0;
 }
 
+static void delete_queues(struct nvme* nvme) {
+    struct nvme_command commands = { .opcode = NVME_DELETE_SQ, .cdw10 = nvme->io.number };
+    struct nvme_command answers = { .opcode = NVME_DELETE_CQ, .cdw10 = nvme->io.number };
+
+    // It has to be in this order. If it fails, the rest is still worth a try.
+    if (nvme_admin_locked(nvme, &commands, NULL, DELETE_TIMEOUT) ||
+        nvme_admin_locked(nvme, &answers, NULL, DELETE_TIMEOUT))
+        pr_warn("nvme nvme%d: cannot delete the queues\n", nvme->number);
+}
+
 // SSDs keep tables in memory. If the power goes off without a warning, the next start takes
-// longer, and some lose data.
+// longer, and some lose data. All writes are done and flushed already. [3.6.1]
 static void nvme_shutdown(struct pci_dev* pdev) {
     struct nvme* nvme = dev_get_drvdata(&pdev->dev);
 
@@ -672,10 +684,20 @@ static void nvme_shutdown(struct pci_dev* pdev) {
                 timer_sleep_ms(1);
         }
 
+        if (busy)
+            pr_warn("nvme nvme%d: requests are still running\n", nvme->number);
+
+        delete_queues(nvme);
+
+        u32 limit = nvme->shutdown_ms < SHUTDOWN_MIN ? SHUTDOWN_MIN :
+                    nvme->shutdown_ms > SHUTDOWN_MAX ? SHUTDOWN_MAX : nvme->shutdown_ms;
+
         write32(nvme, REG_CC, (read32(nvme, REG_CC) & ~CC_SHUTDOWN_MASK) | CC_SHUTDOWN);
 
-        if (!wait_status(nvme, CSTS_SHUTDOWN, CSTS_SHUT_DOWN, SHUTDOWN_TIMEOUT))
-            pr_warn("nvme nvme%d: does not shut down\n", nvme->number);
+        if (wait_status(nvme, CSTS_SHUTDOWN, CSTS_SHUT_DOWN, limit))
+            pr_info("nvme nvme%d: shut down\n", nvme->number);
+        else
+            pr_warn("nvme nvme%d: does not shut down, status 0x%x\n", nvme->number, read32(nvme, REG_CSTS));
     }
 
     mutex_unlock(&nvme->admin_lock);

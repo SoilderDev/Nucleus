@@ -60,6 +60,8 @@ int nvme_identify_controller(struct nvme* nvme) {
         copy_text(nvme->firmware, id + 64, 8);
         nvme->max_sectors = limit < NVME_MAX_BYTES / SECTOR_SIZE ? limit : NVME_MAX_BYTES / SECTOR_SIZE;
         nvme->cntlid = at16(id, 78);
+        // In microseconds, but not all say it
+        nvme->shutdown_ms = at32(id, 88) / 1000;
         nvme->namespace_events = at32(id, 92) & 1U << 8;
         nvme->namespaces = at32(id, 516);
         nvme->write_cache = id[525] & 1;

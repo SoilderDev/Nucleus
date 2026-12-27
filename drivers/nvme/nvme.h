@@ -145,6 +145,7 @@ struct nvme {
     u32 version;
     u32 namespaces;                 // highest number
     u32 max_sectors;
+    u32 shutdown_ms;                // it can take that long to save its tables
     bool write_cache;
     bool namespace_events;
 
