@@ -1,10 +1,23 @@
 menu "Input devices"
 
+config SERIO_I8042
+	bool
+
 config KEYBOARD_PS2
 	bool "PS/2 keyboard"
 	default y
+	select SERIO_I8042
 	help
 	  Keyboards on an i8042 controller. This includes most laptops, the
 	  legacy emulation of USB keyboards by the firmware, and QEMU.
+
+config MOUSE_PS2
+	bool "PS/2 mouse"
+	default y
+	select SERIO_I8042
+	help
+	  Mice on an i8042 controller, and the touchpads of many laptops, which
+	  can act as such a mouse. It is also the mouse that QEMU has if no
+	  other one is added.
 
 endmenu

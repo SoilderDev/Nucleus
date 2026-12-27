@@ -276,6 +276,9 @@
 #define BTN_MIDDLE           0x112
 #define BTN_SIDE             0x113
 #define BTN_EXTRA            0x114
+#define BTN_FORWARD          0x115
+#define BTN_BACK             0x116
+#define BTN_TASK             0x117
 #define BTN_TOUCH            0x14a
 #define KEY_MAX 0x2ff
 #define KEY_CNT (KEY_MAX + 1)
@@ -286,6 +289,8 @@
 #define REL_Z                2
 #define REL_HWHEEL           6
 #define REL_WHEEL            8
+#define REL_WHEEL_HI_RES     11      // in 1/120 of a step
+#define REL_HWHEEL_HI_RES    12
 #define REL_CNT 0x10
 
 // EV_ABS

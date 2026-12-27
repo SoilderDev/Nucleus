@@ -113,6 +113,14 @@ static inline void input_report_key(struct input_dev* dev, u32 code, int value) 
     input_event(dev, EV_KEY, code, value ? 1 : 0);
 }
 
+static inline void input_report_rel(struct input_dev* dev, u32 code, int value) {
+    input_event(dev, EV_REL, code, value);
+}
+
+static inline void input_report_abs(struct input_dev* dev, u32 code, int value) {
+    input_event(dev, EV_ABS, code, value);
+}
+
 static inline void input_sync(struct input_dev* dev) {
     input_event(dev, EV_SYN, SYN_REPORT, 0);
 }
