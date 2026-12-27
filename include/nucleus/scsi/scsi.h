@@ -93,6 +93,9 @@ struct scsi_host_ops {
     // Optional: a program wants to have a device removed. The driver calls
     // scsi_remove_device() when it does not need it any more.
     void (*remove)(struct scsi_device* sdev);
+    // Optional: the system goes down, see system_state. Only for disks from
+    // scsi_add_emulated(), for hosts without a driver that could do it.
+    void (*shutdown)(struct scsi_device* sdev);
 };
 
 struct scsi_host {

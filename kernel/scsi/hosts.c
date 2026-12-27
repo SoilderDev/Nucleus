@@ -108,7 +108,20 @@ static usize scsi_uevent(struct device* dev, char* buf, usize size) {
     return real ? uevent_add(buf, pos, size, "MODALIAS=scsi:t-0x%02x", to_scsi_device(dev)->type) : pos;
 }
 
-static struct bus_type scsi_bus = { .name = "scsi", .match = scsi_match, .uevent = scsi_uevent };
+static void scsi_shutdown(struct device* dev) {
+    if (!is_scsi_device(dev)) return;
+
+    struct scsi_device* sdev = to_scsi_device(dev);
+
+    if (sdev->emulated && sdev->host->ops->shutdown)
+        sdev->host->ops->shutdown(sdev);
+    else if (dev->driver && dev->driver->shutdown)
+        dev->driver->shutdown(dev);
+}
+
+static struct bus_type scsi_bus = {
+    .name = "scsi", .match = scsi_match, .uevent = scsi_uevent, .shutdown = scsi_shutdown,
+};
 
 int scsi_register_driver(struct scsi_driver* driver) {
     driver->driver.bus = &scsi_bus;

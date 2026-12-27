@@ -10,6 +10,7 @@
 
 #define SD_TIMEOUT 30000            // ms
 #define SD_RETRIES 3
+#define SD_STOP_TIMEOUT 15000
 #define MODE_BYTES 192              // what Windows asks for, so that all devices can answer
 
 #define PAGE_CACHING 0x08
@@ -241,12 +242,29 @@ static void sd_remove(struct device* dev) {
     put_disk(sd->disk);
 }
 
+// Stops the motor, so that the heads are parked before the power goes away. The cache has
+// been written back already.
+static void sd_shutdown(struct device* dev) {
+    struct sd_disk* sd = dev_get_drvdata(dev);
+
+    if (!sd || system_state != SYSTEM_POWER_OFF || sd->sdev->removable) return;
+
+    struct scsi_cmnd stop = {
+        .device = sd->sdev, .cdb = { START_STOP }, .cdb_len = 6, .timeout = SD_STOP_TIMEOUT, .nowait = true,
+    };
+
+    pr_info("%s: stopping\n", sd->disk->disk_name);
+
+    // Many do not know that, and have nothing to stop
+    scsi_execute(&stop);
+}
+
 static bool sd_match(u8 type) {
     return type == TYPE_DISK || type == TYPE_MOD || type == TYPE_RBC;
 }
 
 static struct scsi_driver sd_driver = {
-    .driver = { .name = "sd", .probe = sd_probe, .remove = sd_remove },
+    .driver = { .name = "sd", .probe = sd_probe, .remove = sd_remove, .shutdown = sd_shutdown },
     .match = sd_match,
 };
 

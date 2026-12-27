@@ -107,6 +107,7 @@
 #define SETTLE_MS   200             // while a plug is moved, the connection comes and goes
 #define LINK_TRIES  5
 #define READY_MS    10000           // a disk may have to start its motor
+#define SHUTDOWN_MS 10000
 #define COMMAND_MS  10000
 #define REQUEST_MS  30000
 #define MAX_TRIES   4
@@ -176,6 +177,7 @@ struct ahci_port {
     int ncq_errors;
     struct list_head waiting;       // for others to finish
     bool offline;                   // has stopped to answer
+    bool stopping;                  // the system goes down: nothing new is started
 
     // For the thread, which clears them when it is done
     bool link_changed;
@@ -482,7 +484,7 @@ static void fill_slot(struct ahci_port* port, int slot, struct request* rq, bool
 
 // Starts what can run now. The lock is held.
 static void start_waiting(struct ahci_port* port) {
-    while (!list_empty(&port->waiting) && !port->recovering) {
+    while (!list_empty(&port->waiting) && !port->recovering && !port->stopping) {
         struct request* rq = list_entry(port->waiting.next, struct request, node);
         bool queued = port->ncq && rq->op != REQ_OP_FLUSH;
 
@@ -539,7 +541,7 @@ static void ahci_timeout(struct request* rq) {
     struct ahci_port* port = rq->queue->queuedata;
     u64 flags = lock_acquire_irqsave(&port->lock);
 
-    if (!port->recovering && (port->active || !list_empty(&port->waiting)))
+    if (!port->recovering && (port->active || (!port->stopping && !list_empty(&port->waiting))))
         start_recovery(port, 0, true);
 
     lock_release_irqrestore(&port->lock, flags);
@@ -967,7 +969,7 @@ static int port_thread(void* arg) {
             recover(port);
 
             // It is gone, or there is another one
-            if (port->offline) {
+            if (port->offline && !port->stopping) {
                 remove_disk(port);
                 attach(port);
             }
@@ -1153,6 +1155,7 @@ static int ahci_probe(struct pci_dev* pdev) {
         return -EIO;
     }
 
+    dev_set_drvdata(&pdev->dev, ahci);
     host_write(ahci, HOST_IS, ~0U);
     host_write(ahci, HOST_GHC, GHC_AHCI | GHC_IRQ);
 
@@ -1164,11 +1167,68 @@ static int ahci_probe(struct pci_dev* pdev) {
     return 0;
 }
 
+static bool is_idle(struct ahci_port* port) {
+    u64 flags = lock_acquire_irqsave(&port->lock);
+    bool idle = !port->active && !port->recovering;
+
+    // Nothing may disturb us from here on
+    if (idle)
+        port_write(port, PORT_IE, 0);
+
+    lock_release_irqrestore(&port->lock, flags);
+
+    return idle;
+}
+
+// All writes are done and the caches are empty. What may still run are reads.
+static void shut_down_port(struct ahci_port* port) {
+    u64 end = timer_ticks() + SHUTDOWN_MS;
+
+    // Never released, so that CD drives get no more commands
+    mutex_lock(&port->host->lock);
+
+    u64 flags = lock_acquire_irqsave(&port->lock);
+    port->stopping = true;
+    lock_release_irqrestore(&port->lock, flags);
+
+    bool idle;
+
+    while (!(idle = is_idle(port)) && timer_ticks() < end)
+        timer_sleep_ms(1);
+
+    if (idle && port->kind == PORT_DISK && !port->offline && system_state == SYSTEM_POWER_OFF) {
+        pr_info("ata%d.00: stopping the disk\n", port->info.port);
+        set_command(port, 0, ATA_CMD_STANDBY_NOW, 0, 0, 0, 0, false, 0);
+
+        if (!run_polled(port, COMMAND_MS))
+            pr_warn("ata%d.00: does not stop: status 0x%02x, error 0x%02x\n", port->info.port, port->status,
+                    port->error);
+    }
+
+    if (!stop_port(port))
+        pr_warn("ata%d: the port does not stop\n", port->info.port);
+}
+
+static void ahci_shutdown(struct pci_dev* pdev) {
+    struct ahci* ahci = dev_get_drvdata(&pdev->dev);
+
+    for (int i = 0; ahci && i < MAX_PORTS; i++) {
+        if (ahci->ports[i] && ahci->ports[i]->host)
+            shut_down_port(ahci->ports[i]);
+    }
+
+    if (ahci)
+        host_write(ahci, HOST_GHC, GHC_AHCI);
+}
+
 static const struct pci_device_id ahci_ids[] = {
     { PCI_ANY_ID, PCI_ANY_ID, 0x010601, 0xFFFFFF }, { 0 }
 };
 
-static struct pci_driver ahci_driver = { .name = "ahci", .id_table = ahci_ids, .probe = ahci_probe };
+static struct pci_driver ahci_driver = {
+    .name = "ahci", .id_table = ahci_ids, .probe = ahci_probe,
+    .shutdown = ahci_shutdown,
+};
 
 static int ahci_init(void) {
     return pci_register_driver(&ahci_driver);

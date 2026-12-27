@@ -109,6 +109,7 @@ struct ata_port {
     // A thread wants the channel for a packet, or has it. A request waits meanwhile.
     bool packet_waiting;
     bool packet_running;
+    bool stopped;               // the system goes down, and nobody gets it any more
     struct request* held;
     wait_queue_head_t idle;
     u16* packet;                // data
@@ -864,11 +865,40 @@ static void ide_remove(struct scsi_device* sdev) {
     mutex_unlock(&port->disks_lock);
 }
 
+// All writes are done and the cache is empty. This also works for controllers that are not on
+// the PCI bus.
+static void ide_shutdown(struct scsi_device* sdev) {
+    struct ata_port* port = sdev->host->priv;
+
+    if (!port->stopped) {
+        wait_event(port->idle, try_take_channel(port));
+        port->stopped = true;
+    }
+
+    for (int i = 0; i < 2; i++) {
+        struct ata_device* dev = &port->devices[i];
+
+        if (dev->info.sdev != sdev || dev->offline || system_state != SYSTEM_POWER_OFF) continue;
+
+        pr_info("ata%d.%02d: stopping the disk\n", port->id, i);
+        outb(port->control, CONTROL_NIEN);
+        select_device(dev, 0);
+        outb(port->command + REG_COMMAND, ATA_CMD_STANDBY_NOW);
+        settle(port);
+
+        if (!wait_status(port, ATA_STATUS_BSY, 0, RESET_TIMEOUT_MS) || (read_status(port) & ATA_STATUS_ERR))
+            pr_warn("ata%d.%02d: does not stop: status 0x%02x\n", port->id, i, read_status(port));
+
+        inb(port->command + REG_STATUS);
+    }
+}
+
 static const struct scsi_host_ops ide_host_ops = {
     .name = "ata_ide",
     .transfer = ide_transfer,
     .scan = ide_scan,
     .remove = ide_remove,
+    .shutdown = ide_shutdown,
 };
 
 static void probe_port(struct device* controller, u16 command, u16 control, u16 bus_master, u8 irq) {
