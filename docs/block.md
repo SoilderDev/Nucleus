@@ -1,6 +1,6 @@
 # Block devices
 
-`kernel/block/`, `kernel/mem/filemap.c`, `drivers/ata/`, `<nucleus/block/blkdev.h>`
+`kernel/block/`, `kernel/mem/filemap.c`, `drivers/ata/`, `drivers/nvme/`, `<nucleus/block/blkdev.h>`
 
 The structure and names follow Linux:
 
@@ -19,7 +19,11 @@ The structure and names follow Linux:
 | `sysfs.c` | Attributes in `/sys/block` |
 | `kernel/mem/filemap.c` | The page cache |
 | `drivers/ata/ahci.c`, `ata_ide.c` | Drivers for ATA controllers |
-| `drivers/ata/ata_disk.c`, `ata_scsi.c` | What they have in common: `/dev/sda`, and how disks appear in `/sys` |
+| `drivers/ata/ata_disk.c`, `ata_scsi.c` | What they have in common: `/dev/sda`, and how disks and CD drives appear in `/sys` |
+| `drivers/nvme/pci.c` | NVMe: queues, transfers, recovery |
+| `drivers/nvme/core.c`, `ctrl.c` | NVMe: namespaces, and `/dev/nvme0` |
+
+USB sticks and CD drives are described in [SCSI](scsi.md).
 
 ## Trying it
 
@@ -33,7 +37,13 @@ qemu-system-x86_64 -machine q35 -m 4G -smp 4 -cdrom build/kernel.iso -boot d \
     -drive if=none,id=disk,format=raw,file=disk.img -device ide-hd,drive=disk,bus=ide.0
 ```
 
-For an IDE controller, add `-device piix3-ide,id=pata` and use `bus=pata.0`.
+Other ways to attach it, instead of the last `-device`:
+
+| Device | Options |
+|---|---|
+| NVMe | `-device nvme,serial=1,drive=disk` |
+| IDE | `-device piix3-ide,id=pata -device ide-hd,drive=disk,bus=pata.0` |
+| USB stick | `-device qemu-xhci -device usb-storage,drive=disk` |
 
 Keep `-boot d`: the firmware prefers a disk with a partition table to the CD. With `-machine pc`, `-hda disk.img` is enough.
 
@@ -43,7 +53,7 @@ Keep `-boot d`: the firmware prefers a disk with a partition table to the CD. Wi
 
 The table is read when a disk is added and on `BLKRRPART`. GPT (`EFI_PARTITION`) is tried before MBR (`MSDOS_PARTITION`), including logical partitions. A damaged GPT is replaced by its backup copy. `BLKPG` changes single partitions, as `partx` and `sfdisk` do.
 
-Partitions of `sda` have the numbers 8:1 to 8:15, and those after that a number under major 259. If the name of a disk ends in a digit, they are called `ram0p1`.
+Partitions of `sda` have the numbers 8:1 to 8:15, and those after that a number under major 259. If the name of a disk ends in a digit, they are called `nvme0n1p1`. All numbers of NVMe disks are under major 259.
 
 To add a format, write a function that calls `put_partition` for each entry and returns 1 if it found its table, then list it in `partition.c`.
 
@@ -124,6 +134,8 @@ device_initcall(ramdisk_init);
 - Use `bio->disk_sector`, which already includes the start of the partition.
 - Set `write_cache` if the device can lose data that it has confirmed, and handle `REQ_OP_FLUSH`.
 - If the disk belongs to a device, use `device_add_disk(parent, disk)` instead of `add_disk`, so that `/sys` shows where it is attached.
+- If the device wants a list of memory pages, set `limits.virt_boundary_mask`. Only the first and last piece of a request can then be a part of a page.
+- For media that can be changed, set `GENHD_FL_REMOVABLE`, look for a new one in `open`, and set `media_changed`.
 - To remove a disk, call `del_gendisk`, then `put_disk`. Programs that still have it open get errors.
 
 ## The page cache
@@ -144,10 +156,37 @@ After an error, a thread resets the disk and repeats all commands that were runn
 
 `ata_ide.c` (`ATA_IDE`) supports two channels with two disks each, at the traditional ports and interrupts 14 and 15. It uses bus master DMA if the firmware has set it up, and falls back to PIO after repeated errors. After an error or a timeout, a thread resets the channel and tries again.
 
+Both also find CD drives, which get [SCSI](scsi.md) commands in packets (ATAPI). An IDE channel does nothing else during such a command.
+
+### Changing SATA disks
+
+Disks and CD drives on AHCI controllers can be plugged in and pulled out while the system runs. Whether that works also depends on the computer: the firmware often has a setting for "hot plug" for each port.
+
+- Unmount a disk before you pull it out. `echo 1 > /sys/block/sdb/device/delete` also writes back its cache and stops it.
+- A disk with the same serial number that comes back within a few seconds goes on as before, for example after a loose cable. Otherwise it is removed, and programs that still use it get errors.
+- If a new disk is not noticed, `echo '- - -' > /sys/class/scsi_host/host1/scan` looks for one.
+
+## The NVMe driver
+
+`BLK_DEV_NVME` is for SSDs on PCI Express. `/dev/nvme0n1` is *namespace* 1 of controller 0. Most SSDs have only one.
+
+There is one queue for transfers with up to 127 requests, and one for commands to the controller. If a request has no answer after 30 seconds, the driver looks whether an interrupt was lost, and otherwise resets the controller and sends all requests again. If the controller does not start any more, its disks are removed.
+
+`/dev/nvme0` takes any command for the controller with `NVME_IOCTL_ADMIN_CMD`, which `smartctl` and `nvme` use to read its health. Commands for namespaces, `NVME_IOCTL_IO_CMD`, are missing.
+
+| File in `/sys/class/nvme/nvme0/` | Contents |
+|---|---|
+| `model`, `serial`, `firmware_rev` | What it says about itself |
+| `state` | `live`, `resetting` or `dead` |
+| `reset_controller`, `rescan_controller` | Write 1 to reset it, or to look for namespaces |
+
+Before the power goes off or the system restarts, the controller is told to save its tables. Other drivers can do the same with `shutdown` in `struct pci_driver`.
+
 ## Limitations
 
-- No NVMe, USB storage or CD-ROM drives.
-- SATA disks have to be there at the start. One that is pulled out only reports errors. No port multipliers, and no controllers in RAID mode.
+- Changing SATA disks was only tested by simulating it, because QEMU cannot do it.
+- NVMe disks cannot be changed while the system runs. The driver has one queue for all CPUs, does not switch SSDs to states that save power, and does not know blocks with metadata.
+- No SATA port multipliers, and no controllers in RAID mode, in which some firmware also hides NVMe disks.
 - No discard (TRIM) and no I/O priorities; the readahead size is fixed.
 - IDE controllers in native PCI mode are used only if they can be switched to compatibility mode.
 - PIO writes are very slow under KVM, about 0.3 MB/s. DMA is not affected.

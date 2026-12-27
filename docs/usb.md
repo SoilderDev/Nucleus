@@ -19,6 +19,7 @@ A device driver works with every controller, and a controller driver knows nothi
 | `USB_UHCI_HCD` | UHCI controllers (USB 1.1) |
 | `USB_KBD` | Keyboards |
 | `USB_MOUSE` | Mice and tablets |
+| `USB_STORAGE` | Sticks, disks, card readers and CD drives, through the [SCSI layer](scsi.md) |
 
 | File in `kernel/usb/` | Contents |
 |---|---|
@@ -247,9 +248,8 @@ Ctrl-A C switches the terminal to the monitor of QEMU, where `device_add usb-kbd
 - Little testing on real hardware so far.
 - No driver for OHCI controllers.
 - Split transactions of the EHCI driver are untested, because QEMU has no hub for USB 2.
-- No drivers for disks and other devices.
 - No isochronous transfers in the UHCI and EHCI drivers, so no sound or video.
-- No scatter lists and no bulk streams, so disks with UAS would be used in their older mode.
+- No scatter lists and no bulk streams, so disks with UAS are used in their older, slower mode. Floppy drives do not work.
 - Devices are never suspended.
 - `/dev/bus/usb` has no `ioctl`s, so programs cannot talk to devices. `lsusb` without `-t` and other programs with `libusb` do not start, because `libudev` needs socket filters.
 - UHCI uses the interrupt line that the firmware assigned.

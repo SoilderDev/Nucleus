@@ -4,7 +4,7 @@ Nucleus is a 64-bit hobby operating system kernel for x86_64, written in C99 and
 
 It runs unmodified x86_64 Linux programs, static or dynamically linked, through a Linux-compatible system call interface. It has a text console with a keyboard, pseudo terminals, `/proc` and `/sys`, so shells and tools such as `ps`, `lsblk` and `gdb` work. It starts from an initramfs and can mount disks with ext2 or FAT. There are no internet protocols yet.
 
-The current version is **1.0.0 (Kris)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
+The current version is **1.1.0 (Kris)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
 
 ## Status
 
@@ -20,13 +20,14 @@ The current version is **1.0.0 (Kris)**. [Versions](CONTRIBUTING.md#versions) ex
 | Executables | ELF64, PIE and non-PIE, static or with an interpreter; `#!` scripts |
 | System calls | 209, with the numbers and structures of x86_64 Linux; see [the list](docs/syscalls.md) |
 | Debugging | `ptrace` for debuggers and tracers, without hardware breakpoints |
-| Filesystems | VFS with mounts, symlinks, permissions, `poll` and `epoll`; `ext2`, `vfat`, `msdos`, `ramfs`, `devtmpfs`, `devpts`, `proc` and `sysfs` |
-| Disks | SATA disks on AHCI controllers with NCQ, ATA disks on IDE controllers, GPT and MBR partitions, page cache |
+| Filesystems | VFS with mounts, symlinks, permissions, `poll` and `epoll`; `ext2`, `vfat`, `msdos`, `iso9660`, `ramfs`, `devtmpfs`, `devpts`, `proc` and `sysfs` |
+| Disks | NVMe SSDs, SATA disks on AHCI controllers with NCQ and hotplug, ATA disks on IDE controllers, USB sticks and disks; GPT and MBR partitions, page cache |
+| CD drives | On SATA, IDE and USB, for reading |
 | Devices | Bus/driver model with PCI, character and misc devices; `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom` |
 | Terminals | Virtual terminals on the screen, serial ports, pseudo terminals, job control |
 | Graphics | `/dev/fb0` from the bootloader or a driver for QEMU's VGA; BDF, PSF and TrueType fonts |
 | Input | Keyboards for the console, mice in `/dev/input/mice`, and `/dev/input/eventN` for both; PS/2 and USB |
-| USB | Framework for all controller types, hubs, hotplug; drivers for xHCI (USB 3), EHCI (USB 2), UHCI, keyboards, mice and tablets |
+| USB | Framework for all controller types, hubs, hotplug; drivers for xHCI (USB 3), EHCI (USB 2), UHCI, keyboards, mice, tablets and mass storage |
 | Sockets | UNIX and netlink |
 | Not started | Network drivers, internet protocols |
 
@@ -78,7 +79,7 @@ The `./run` script starts the first VM. To add a disk, see [Block devices](docs/
 | `kernel/mem/` | Physical, slab and virtual allocators, user address spaces |
 | `kernel/fs/` | VFS, ramfs, devtmpfs, pipes, poll, epoll, eventfd, timerfd |
 | `kernel/fs/proc/`, `kernel/fs/sysfs/` | `/proc` and `/sys` |
-| `kernel/fs/ext2/`, `kernel/fs/fat/` | Disk filesystems |
+| `kernel/fs/ext2/`, `kernel/fs/fat/`, `kernel/fs/isofs/` | Disk filesystems |
 | `kernel/net/` | Sockets: UNIX and netlink |
 | `kernel/tty/` | Terminals, virtual terminals, the system console |
 | `kernel/input/` | Input framework and `/dev/input` |
@@ -88,6 +89,7 @@ The `./run` script starts the first VM. To add a disk, see [Block devices](docs/
 | `kernel/syscall/` | System calls |
 | `kernel/dev/` | Device model, PCI bus, character devices |
 | `kernel/block/` | Disks, partitions, request queues |
+| `kernel/scsi/` | SCSI layer, for USB storage and CD drives |
 | `kernel/time/` | PIT, system tick, clocks, timers |
 | `kernel/std/` | Formatting, logging, strings, mutexes, wait queues, completions, random numbers |
 | `drivers/` | Hardware drivers, each with an option in `make menuconfig` |

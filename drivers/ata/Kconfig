@@ -10,8 +10,8 @@ config SATA_AHCI
 	select ATA
 	help
 	  SATA disks in all machines since about 2006. They appear as /dev/sda
-	  and so on. No CD-ROM drives, port multipliers or changing of disks
-	  while the system runs.
+	  and so on, and can be changed while the system runs. CD drives also
+	  need BLK_DEV_SR. No port multipliers.
 
 config ATA_IDE
 	bool "IDE controllers"
@@ -20,6 +20,7 @@ config ATA_IDE
 	help
 	  Disks on an IDE controller in compatibility mode, with bus master
 	  DMA if there is a PCI controller. They appear as /dev/sda and so on.
+	  CD drives also need BLK_DEV_SR.
 	  SATA disks also work with it if the firmware switches their controller
 	  to IDE mode.
 

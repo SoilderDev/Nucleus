@@ -8,14 +8,15 @@
 | [Interrupts, time and ACPI](interrupts.md) | Vectors, IRQ registration, timers, ACPI tables |
 | [SMP](smp.md) | Starting CPUs, running work on them, TLB shootdown |
 | [Virtual filesystem](vfs.md) | Files, paths, mounts, `poll` and `epoll`, writing a filesystem |
-| [Disk filesystems](filesystems.md) | ext2 and FAT: mounting, options, limits |
+| [Disk filesystems](filesystems.md) | ext2, FAT and ISO 9660: mounting, options, limits |
 | [/proc](procfs.md) | What it contains, adding files |
 | [/sys](sysfs.md) | Devices and their attributes as files, adding files |
 | [Sockets](sockets.md) | UNIX and netlink sockets, adding a protocol family |
 | [Processes and scheduling](processes.md) | Running programs, ELF loader, scheduler, signals, `ptrace` |
 | [System calls](syscalls.md) | Linux compatibility, adding and testing calls |
 | [Devices](devices.md) | Adding drivers and options, driver model, character, misc and PCI devices |
-| [Block devices](block.md) | Disks, partitions, the page cache, the ATA drivers |
+| [Block devices](block.md) | Disks, partitions, the page cache, the ATA and NVMe drivers |
+| [SCSI](scsi.md) | USB storage, CD drives, changing discs |
 | [Terminals](terminals.md) | Virtual, serial and pseudo terminals, the system console |
 | [Framebuffers and fonts](graphics.md) | `/dev/fb0`, drawing, font formats |
 | [Input devices](input.md) | Keyboards, `/dev/input` |

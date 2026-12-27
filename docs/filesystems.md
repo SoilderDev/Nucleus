@@ -1,14 +1,15 @@
 # Disk filesystems
 
-`kernel/fs/ext2/`, `kernel/fs/fat/`
+`kernel/fs/ext2/`, `kernel/fs/fat/`, `kernel/fs/isofs/`
 
 | Type | Option | For |
 |---|---|---|
 | `ext2` | `EXT2_FS` | ext2, and ext3 that was unmounted cleanly |
 | `vfat` | `VFAT_FS` | FAT12, FAT16 and FAT32 with long names |
 | `msdos` | `MSDOS_FS`, off by default | The same with names of 8 and 3 characters only |
+| `iso9660` | `ISO9660_FS` | CDs and DVDs, read-only |
 
-Both can be read and written, and use the formats and mount options of Linux.
+All use the formats and mount options of Linux.
 
 ## Trying it
 
@@ -62,7 +63,36 @@ FAT stores no owners or permissions. All files belong to `uid=` and `gid=`, and 
 - Files can have up to 4 GiB - 1 byte, without holes. There are no links, device files or FIFOs.
 - Times are stored in steps of 2 seconds, as UTC unless you set `time_offset=`.
 
+## ISO 9660
+
+| File | Contents |
+|---|---|
+| `super.c` | Mounting, options |
+| `inode.c` | Files, directories and links |
+| `dir.c` | Reading directories, names |
+| `rock.c` | Rock Ridge |
+
+```sh
+mount /dev/sr0 /mnt
+umount /mnt
+eject /dev/sr0
+```
+
+A disc can have up to three kinds of names. The driver takes the first of these that is there:
+
+1. Rock Ridge, with everything that Linux needs: long names, permissions, owners and links. `norock` ignores it.
+2. Joliet, with long names for Windows. `nojoliet` ignores it.
+3. Plain names, which are shown in lower case and without `;1`. `map=off` shows them as they are.
+
+- `uid=` and `gid=` set the owner of all files. `mode=` and `dmode=` set the permissions if there is no Rock Ridge, or with `overriderockperm`.
+- If the disc has several sessions, the last one is mounted. `sbsector=` chooses another one.
+- Files can have more than 4 GiB.
+- It also works on a USB stick with the image of a CD, such as the release image.
+
 ## Limitations
+
+- No UDF, which Blu-ray discs, some DVDs and the installation images of Windows use.
+- No compressed files (zisofs) on CDs.
 
 - ext4, ext3 with a journal that has to be replayed, and exFAT are not supported.
 - The root filesystem is always the initramfs. A program there can mount a disk and `chroot` to it.
