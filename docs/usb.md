@@ -7,7 +7,7 @@ The core finds devices, configures them and gives them to drivers. Two kinds of 
 | Driver | Registers | Examples | Its job |
 |---|---|---|---|
 | For devices | `usb_register` | `drivers/usb/usbkbd.c`, `kernel/usb/hub.c` | Use one function of a device, such as a keyboard |
-| For controllers | `usb_add_hcd` | `xhci.c`, `uhci_hcd.c` in `drivers/usb/host/` | Move data, and look after the ports of the controller |
+| For controllers | `usb_add_hcd` | `xhci.c`, `ehci.c`, `uhci_hcd.c` in `drivers/usb/host/` | Move data, and look after the ports of the controller |
 
 A device driver works with every controller, and a controller driver knows nothing about devices.
 
@@ -15,8 +15,10 @@ A device driver works with every controller, and a controller driver knows nothi
 |---|---|
 | `USB` | The core, with the driver for hubs |
 | `USB_XHCI_HCD` | xHCI controllers: USB 3 and everything older, in all current machines |
+| `USB_EHCI_HCD` | EHCI controllers: USB 2, in machines from before about 2012 |
 | `USB_UHCI_HCD` | UHCI controllers (USB 1.1) |
 | `USB_KBD` | Keyboards |
+| `USB_MOUSE` | Mice and tablets |
 
 | File in `kernel/usb/` | Contents |
 |---|---|
@@ -156,7 +158,7 @@ and call `usb_remove_hcd` and `usb_put_hcd` to remove it. Every driver needs `st
 
 ### What each type needs
 
-UHCI and xHCI have a driver. The others have what they need in the framework:
+UHCI, EHCI and xHCI have a driver. OHCI has what it needs in the framework:
 
 | Controller | `flags` | In addition |
 |---|---|---|
@@ -168,8 +170,6 @@ UHCI and xHCI have a driver. The others have what they need in the framework:
 If there is `address_device`, the core does not send SET_ADDRESS. If there is `check_bandwidth`, it is called before a configuration or setting is selected, after `add_endpoint` and `drop_endpoint` for all endpoints that change. `reset_device` means that all endpoints but 0 are gone.
 
 Hubs for USB 3 are supported, with their own descriptors, depth and warm reset.
-
-EHCI has only been tested with a simulated controller.
 
 ## The xHCI driver
 
@@ -191,6 +191,24 @@ All communication is in rings of small entries in memory. `xhci_ring.c` begins w
 
 Isochronous transfers start in the next free frame; `start_frame` is not taken into account.
 
+## The EHCI driver
+
+| File in `drivers/usb/host/` | Contents |
+|---|---|
+| `ehci.h` | Registers and descriptors, with the chapters of the specification |
+| `ehci.c` | Starting the controller, interrupts |
+| `ehci_queue.c` | Transfers. Begins with a description of its lists |
+| `ehci_hub.c` | Ports |
+
+EHCI only knows high speed. Slower devices get to work in one of two ways:
+
+- **On a port of the controller**, the port is handed to the companion, a UHCI or OHCI controller that is connected to the same ports. It returns when the device is pulled out. There is no driver for OHCI, which boards without an Intel or VIA chipset have.
+- **Behind a hub for USB 2**, the hub translates. Later Intel boards have such a hub built in, and no companions. A transfer is then split into a start and an end, and `reserve_time()` finds microframes for both.
+
+Loading order matters: EHCI starts before UHCI, because it takes all ports at first.
+
+A queue is only changed after the controller has let go of it, which takes up to a few milliseconds for interrupt transfers. After a transmission error, a transfer is tried up to 32 times.
+
 ## The UHCI driver
 
 `drivers/usb/host/uhci_hcd.c` begins with a description of its lists. It takes the controller from the firmware, which ends the emulation of a PS/2 keyboard.
@@ -200,6 +218,10 @@ Bulk transfers reach about 1.1 MB/s, close to the limit of the bus.
 ## The keyboard driver
 
 `drivers/usb/usbkbd.c` uses the boot protocol: up to six keys at a time besides Shift, Ctrl and so on. The keyboard is an [input device](input.md), with its LEDs.
+
+## The mouse driver
+
+`drivers/usb/usbmouse.c` reads the report descriptor, in which a device says what its bits mean. So it knows all buttons, both wheels, movement in more than 8 bits, and tablets that report a position. If that does not work out, it uses the boot protocol. See [Input](input.md#reading-a-mouse) for how programs read it.
 
 ## For programs
 
@@ -213,6 +235,7 @@ Bulk transfers reach about 1.1 MB/s, close to the limit of the bus.
 
 ```sh
 make test QEMUFLAGS="-device usb-hub,bus=usb.0,port=2 -device usb-mouse,bus=usb.0,port=2.1"
+make test QEMUFLAGS="-device usb-ehci,id=ehci -device usb-mouse,bus=ehci.0"
 ```
 
 Ctrl-A C switches the terminal to the monitor of QEMU, where `device_add usb-kbd,bus=usb.0,port=2.2,id=k` and `device_del k` plug a device in and out.
@@ -222,9 +245,10 @@ Ctrl-A C switches the terminal to the monitor of QEMU, where `device_add usb-kbd
 ## Limitations
 
 - Little testing on real hardware so far.
-- No drivers for OHCI and EHCI controllers, which machines from before about 2012 have.
-- No drivers for mice, disks and other devices.
-- No isochronous transfers in the UHCI driver, so no sound or video.
+- No driver for OHCI controllers.
+- Split transactions of the EHCI driver are untested, because QEMU has no hub for USB 2.
+- No drivers for disks and other devices.
+- No isochronous transfers in the UHCI and EHCI drivers, so no sound or video.
 - No scatter lists and no bulk streams, so disks with UAS would be used in their older mode.
 - Devices are never suspended.
 - `/dev/bus/usb` has no `ioctl`s, so programs cannot talk to devices. `lsusb` without `-t` and other programs with `libusb` do not start, because `libudev` needs socket filters.

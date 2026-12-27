@@ -97,6 +97,7 @@ timeout "${TIMEOUT:-120}" qemu-system-x86_64 -machine q35 -m 512M -smp 4 -displa
     -device piix3-ide,id=pata -drive "if=none,id=disk,format=raw,file=$OUT/disk" \
     -device ide-hd,drive=disk,bus=pata.0 \
     -device piix3-usb-uhci,id=usb -device usb-hub,bus=usb.0,port=1 -device usb-kbd,bus=usb.0,port=1.1 \
+    -device usb-ehci,id=ehci -device usb-kbd,bus=ehci.0 -device usb-mouse,bus=ehci.0 \
     -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1 -device usb-kbd,bus=xhci.0,port=1.1 \
     -drive if=none,id=stick,format=raw,file=null-co://,file.read-zeroes=on -device usb-storage,bus=xhci.0,drive=stick "$@" </dev/null || true
 grep -v '^\[' "$OUT/log" || true

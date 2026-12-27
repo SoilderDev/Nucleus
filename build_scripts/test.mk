@@ -49,6 +49,7 @@ test: $(BUSYBOX) $(TEST_DISK)
 	@echo "Shells: QEMU window and this terminal (Ctrl-A X quits). Kernel log: $(TEST_DIR)/kernel.log"
 	@usb=; \
 	if grep -q '^CONFIG_USB_XHCI_HCD=y' $(CONFIG_FILE); then usb="-device qemu-xhci,id=usb"; \
+	elif grep -q '^CONFIG_USB_EHCI_HCD=y' $(CONFIG_FILE); then usb="-device usb-ehci,id=usb"; \
 	elif grep -q '^CONFIG_USB_UHCI_HCD=y' $(CONFIG_FILE); then usb="-device piix3-usb-uhci,id=usb"; fi; \
 	if [ "$$usb" ] && grep -q '^CONFIG_USB_KBD=y' $(CONFIG_FILE); then usb="$$usb -device usb-kbd,bus=usb.0"; fi; \
 	qemu-system-x86_64 -machine q35 -accel kvm -accel tcg -cpu max -m 1G -smp 4 \

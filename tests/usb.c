@@ -194,7 +194,8 @@ static void check_keyboard(const char* interface) {
     *strchr(device, ':') = 0;
     snprintf(dir, sizeof(dir), DEVICES "/%s/input", interface);
 
-    CHECK(strchr(device, '.'));                 // behind a hub
+    // Behind a hub, except on EHCI, as QEMU has no hub for high speed
+    CHECK(strchr(device, '.') || number(device, "speed", 10) == 480);
     CHECK(!strcmp(text(interface, "bInterfaceClass"), "03\n"));
     CHECK(!strcmp(text(interface, "ep_81/type"), "Interrupt\n"));
     CHECK(!strcmp(text(device, "ep_00/type"), "Control\n"));

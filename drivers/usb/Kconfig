@@ -19,7 +19,7 @@ config USB_XHCI_HCD
 
 config USB_EHCI_HCD
 	bool "EHCI (USB 2)"
-	default n
+	default y
 	help
 	  Controllers for high speed, from the time before USB 3. Slower devices
 	  need a hub between them and the controller, which many boards have
