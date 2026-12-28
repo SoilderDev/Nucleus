@@ -7,11 +7,10 @@
 | `socket.c` | What all families share: files, options, credentials, passing descriptors |
 | `unix.c` | `AF_UNIX`: stream, datagram and seqpacket |
 | `netlink.c` | `AF_NETLINK`: delivery, multicast groups, dumps, attributes |
-| `rtnetlink.c` | `NETLINK_ROUTE`: answers questions about the only interface, a loopback device that is down |
 | `genetlink.c` | `NETLINK_GENERIC`: only the controller, which lists the families |
 | `uevent.c` | `NETLINK_KOBJECT_UEVENT`: a message for every [device](sysfs.md#messages-about-devices) that comes or goes |
 
-There are no internet protocols, so `socket(AF_INET, ...)` fails with `EAFNOSUPPORT`.
+`AF_INET`, `AF_INET6`, `AF_PACKET` and `NETLINK_ROUTE` belong to the [network](networking.md).
 
 ## UNIX sockets
 
@@ -23,7 +22,7 @@ A kernel protocol fills in a `struct netlink_protocol` and passes it to `netlink
 
 - Start each answer with `nl_start`, add attributes with the `nl_put` functions, and finish it with `nl_end`.
 - Read attributes of the request with `nl_find`.
-- For a dump, add one message for each object. The end marker, acknowledgements and errors are sent by the core.
+- For a dump, add one message for each object. The end marker, acknowledgements and errors are sent by the core, which also spreads long dumps over several datagrams.
 
 `netlink_broadcast` sends a message to everybody who listens to a multicast group.
 
@@ -31,4 +30,4 @@ A kernel protocol fills in a `struct netlink_protocol` and passes it to `netlink
 
 Call `sock_register` with a `net_proto_family`. Its `create` function sets `sock->ops` and can keep its state in `sock->sk`, which `release` frees.
 
-`sendmsg` and `recvmsg` get kernel buffers. Leave operations you do not support `NULL`.
+`sendmsg` and `recvmsg` get kernel buffers. Add control messages for the program with `put_cmsg`. Leave operations you do not support `NULL`.

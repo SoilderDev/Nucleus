@@ -29,7 +29,7 @@ System calls use the x86_64 Linux ABI: the same numbers, registers, structures, 
 Any other number returns `-ENOSYS`, so programs can fall back. Notable gaps:
 
 - `signalfd`, `inotify`, POSIX timers and message queues, System V IPC, `memfd_create`, `mlock`, `io_uring`.
-- Sockets other than [UNIX and netlink](sockets.md).
+- Sockets other than internet, [packet](networking.md), [UNIX and netlink](sockets.md).
 - Unsupported options of implemented calls fail with an error rather than being ignored, for example namespaces and pidfds in `clone`.
 - There is no vDSO.
 - `getrusage` always reports a `ru_maxrss` of 0.
@@ -65,7 +65,8 @@ tests/run.sh -enable-kvm -cpu host
 | Source | Tests |
 |---|---|
 | `syscalls.c` | Files, memory, processes, signals, time. Built as static, static-PIE, dynamic PIE and dynamic non-PIE |
-| `io.c` | Sockets, `epoll`, `eventfd`, `timerfd` |
+| `net.c` | The [network](networking.md#testing) over `lo`. Runs in a network namespace of its own on your Linux |
+| `io.c` | UNIX and netlink sockets, `epoll`, `eventfd`, `timerfd` |
 | `debug.c` | `ptrace` and access to other processes |
 | `block.c` | Disks and partitions. Overwrites `/dev/sda`, but only if it starts with the marker that `run.sh` writes, so it does nothing on your Linux |
 | `fs.c` | All disk filesystems except ISO 9660, on `/dev/sdb` if it has the marker of `run.sh`. The script checks the disk with `e2fsck`, `fsck.fat`, `fsck.exfat` and `ext1.c` afterwards |

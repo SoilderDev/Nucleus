@@ -85,6 +85,12 @@ lock_release_irqrestore(&lock, flags);
 
 A task that waits for a `mutex_t` sleeps, and gets the mutex in the order of arrival. See [lock ordering](architecture.md#lock-ordering).
 
+## Lists without locks for readers
+
+`<nucleus/util/rcu.h>`
+
+Lists that are read often and changed rarely, such as the routes, can be read without a lock (read-copy-update). A reader walks the list with `list_for_each_entry_rcu`, and must not sleep before the last use of what it finds. To change the list, take a lock that keeps other changes away, and use `list_add_rcu` and `list_del_rcu`. Free an entry with `call_rcu`, which waits until nobody can see it any more, or after `synchronize_rcu`.
+
 ## Wait queues
 
 `<nucleus/util/wait.h>`

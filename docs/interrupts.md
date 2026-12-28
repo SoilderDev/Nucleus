@@ -39,6 +39,20 @@ if (!irq_register(5, my_handler, dev, "mydev"))
 
 To handle an exception or a fixed vector, use `isr_register(vector, handler, ctx)`.
 
+## Softirqs
+
+`<nucleus/proc/softirq.h>`
+
+Work that is too long for an interrupt handler, but cannot wait for a thread, runs in a softirq: right after the interrupt, with interrupts on. If there is too much of it, the thread `ksoftirqd` of the CPU does the rest.
+
+| Function | Purpose |
+|---|---|
+| `raise_softirq(nr)` | Runs the function that `open_softirq` has set. The numbers are fixed, for the network |
+| `tasklet_schedule(tasklet)` | Runs a function once. The same tasklet never runs on two CPUs at a time |
+| `mod_soft_timer(timer, tick)` | A timer whose function runs in a softirq |
+
+A softirq must not sleep. Data that it shares with tasks needs `spin_lock_bh`, which keeps softirqs away from this CPU. With an interrupt handler, use `lock_acquire_irqsave` as before.
+
 ## Interrupt controllers
 
 `irq_init` selects the controller at boot:

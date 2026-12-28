@@ -209,6 +209,8 @@ if (vectors > 0)
     irq_register(pci_irq_vector(dev, 0), nic_interrupt, nic, "nic");
 ```
 
-This takes MSI-X, MSI or the interrupt line, whichever is there first. With the first two, the device sends its interrupts as messages: they are never shared, and do not depend on the line that the firmware assigned, which can be wrong in APIC mode. They need an APIC. There is only one interrupt for each device so far.
+This takes MSI-X, MSI or the interrupt line, whichever is there first. With the first two, the device sends its interrupts as messages: they are never shared, and do not depend on the line that the firmware assigned, which can be wrong in APIC mode. They need an APIC.
+
+The second and third argument are the least and the most vectors to take. A device with several queues can ask for one for each, and register a handler for `pci_irq_vector(dev, 1)` and so on. Only MSI-X has more than one, so be prepared to get less than you asked for.
 
 When the driver is removed, call `irq_unregister` and then `pci_free_irq_vectors`.

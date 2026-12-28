@@ -9,6 +9,7 @@ Remove entries as they are fixed.
 - What disks do not support is listed in [Block devices](block.md#limitations) and [Disk filesystems](filesystems.md#limitations).
 - What USB storage and CD drives do not support is listed in [SCSI](scsi.md#limitations).
 - What USB does not support is listed in [USB](usb.md#limitations).
+- What the network does not support is listed in [Networking](networking.md#limitations).
 - What terminals, `/proc` and `/sys` do not support is listed in [Terminals](terminals.md#limitations), [/proc](procfs.md#limitations) and [/sys](sysfs.md#limitations).
 - Executables can be written to while they run; Linux refuses with `ETXTBSY`.
 - `umount` can fail with `EBUSY` for a moment while another program reads `/proc/PID/maps` of a process that uses the filesystem.

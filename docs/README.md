@@ -12,6 +12,7 @@
 | [/proc](procfs.md) | What it contains, adding files |
 | [/sys](sysfs.md) | Devices and their attributes as files, adding files |
 | [Sockets](sockets.md) | UNIX and netlink sockets, adding a protocol family |
+| [Networking](networking.md) | IPv4 and IPv6, interfaces, drivers for network cards, virtio |
 | [Processes and scheduling](processes.md) | Running programs, ELF loader, scheduler, signals, `ptrace` |
 | [System calls](syscalls.md) | Linux compatibility, adding and testing calls |
 | [Devices](devices.md) | Adding drivers and options, driver model, character, misc and PCI devices |
