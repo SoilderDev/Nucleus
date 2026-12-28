@@ -247,6 +247,19 @@ void fib_flush_dev(struct net_device* dev, bool all) {
     rt_cache_flush();
 }
 
+// Routes of an interface with this source, or all if `prefsrc` is NULL; only of IPv4
+void fib_flush_addr(struct net_device* dev, const struct in6_addr* prefsrc) {
+    struct fib_info* f;
+    struct fib_info* tmp;
+
+    list_for_each_entry_safe(f, tmp, &fib_list, node) {
+        if (f->dev == dev && f->family == AF_INET && (!prefsrc || ipv6_addr_equal(&f->prefsrc, prefsrc)))
+            remove(f, false);
+    }
+
+    rt_cache_flush();
+}
+
 void fib_expire(u64 now, u64* next) {
     struct fib_info* f;
     struct fib_info* tmp;

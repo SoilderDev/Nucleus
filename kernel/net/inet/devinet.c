@@ -218,7 +218,21 @@ void inet_del_ifaddr(struct inet_ifaddr* ifa) {
         }
     }
 
+    struct net_device* dev = ifa->dev;
+    struct in6_addr local = ifa->local;
+    bool is_v4 = ifa->family == AF_INET;
+
     delete_one(ifa);
+
+    if (!is_v4) return;
+
+    // Routes that use it as their source go, too, and without any address all of the interface
+    bool any = false;
+
+    list_for_each_entry(other, &in_dev->addrs, node)
+        any |= other->family == AF_INET;
+
+    fib_flush_addr(dev, any ? &local : NULL);
 }
 
 void inet_ifaddr_changed(struct inet_ifaddr* ifa) {

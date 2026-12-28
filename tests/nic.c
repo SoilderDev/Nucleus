@@ -332,6 +332,34 @@ static void setup(void) {
     CHECK(!bound);
 }
 
+static int has_routes(void) {
+    char buf[4096] = "";
+    int fd = open("/proc/net/route", O_RDONLY);
+    CHECK(read(fd, buf, sizeof(buf) - 1) > 0);
+    close(fd);
+    return strstr(buf, "eth0\t") != NULL;
+}
+
+// Without an address, the routes through the card are gone. This has to be the last test.
+static void test_remove(void) {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct rtentry route = { .rt_flags = RTF_UP | RTF_GATEWAY };
+    union addr peer = mk(PEER4), none = { .v4.sin_family = AF_INET }, far = { .v4 = { AF_INET, htons(PORT), { htonl(0xC6336401) } } };
+    memcpy(&route.rt_gateway, &peer, sizeof(route.rt_gateway));
+    ((struct sockaddr_in*)&route.rt_gateway)->sin_port = 0;
+    memcpy(&route.rt_dst, &none, sizeof(route.rt_dst));
+    memcpy(&route.rt_genmask, &none, sizeof(route.rt_genmask));
+    CHECK(!ioctl(fd, SIOCADDRT, &route));
+    CHECK(!connect(fd, &far.sa, alen(&far)) && has_routes());
+    close(fd);
+    fd = socket(AF_INET, SOCK_DGRAM, 0);
+    struct ifreq r = { .ifr_name = "eth0", .ifr_addr.sa_family = AF_INET };
+    CHECK(!ioctl(fd, SIOCSIFADDR, &r));
+    CHECK(!has_routes());
+    FAILS(connect(fd, &far.sa, alen(&far)), ENETUNREACH);
+    close(fd);
+}
+
 static void show(const char* path) {
     char buf[4096];
     int fd = open(path, O_RDONLY), n;
@@ -342,6 +370,7 @@ static void show(const char* path) {
 static const struct test tests[] = {
     { "setup", setup }, { "udp", test_udp }, { "tcp", test_tcp }, { "accept", test_accept }, { "many", test_many },
     { "groups", test_groups }, { "nobody", test_nobody },
+    { "remove", test_remove },
 };
 
 int main(int argc, char** argv) {

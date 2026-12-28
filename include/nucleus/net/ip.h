@@ -347,6 +347,7 @@ struct dst_entry {
 int fib_add(const struct fib_info* config, u16 nlflags);    // with rtnl_lock(); NLM_F_*
 int fib_del(const struct fib_info* config);
 void fib_flush_dev(struct net_device* dev, bool all);
+void fib_flush_addr(struct net_device* dev, const struct in6_addr* prefsrc);
 // The best route, or a negative error. Until the caller sleeps.
 int fib_lookup(const struct flowi* fl, struct fib_info** out);
 int fib_table_lookup(u32 table, const struct flowi* fl, struct fib_info** out);
