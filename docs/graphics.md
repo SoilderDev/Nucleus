@@ -10,7 +10,7 @@ A driver describes its screen with a `struct fb_info` and calls `register_frameb
 
 | Driver | Option | Provides |
 |---|---|---|
-| `limine_fb.c` | `FB_LIMINE` | The mode set by the bootloader; fixed |
+| `limine_fb.c` | `FB_LIMINE` | The mode set by the bootloader; fixed. In `/sys`, it belongs to the platform device `simple-framebuffer.0` |
 | `bochs_fb.c` | `FB_BOCHS` | QEMU's standard VGA; any resolution, set by `video=1280x720` or `FBIOPUT_VSCREENINFO` |
 | `virtual_fb.c` | `FB_VIRTUAL` | A screen in memory, for tests; off by default |
 
@@ -35,6 +35,8 @@ return register_framebuffer(info);
 - A driver for real hardware calls `fb_remove_conflicting(start, size)` first. It removes framebuffers marked `firmware` in that range, such as the one from Limine.
 
 Kernel code that draws takes a reference with `fb_get(number)` and uses `fb_fill_rect` and `fb_draw_glyph`, which handle 16, 24 and 32 bits per pixel. To follow framebuffers as they appear, disappear or change mode, register a `struct fb_client`.
+
+Programs that set a palette, such as Xorg, can do so with `FBIOPUTCMAP` and read it back, but it changes nothing: all colors are direct.
 
 ## Fonts
 
