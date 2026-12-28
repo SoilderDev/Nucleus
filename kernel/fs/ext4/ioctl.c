@@ -1,5 +1,5 @@
 #include <nucleus/uaccess.h>
-#include "ext2.h"
+#include "ext4.h"
 
 // For lsattr and chattr
 #define FS_IOC_GETFLAGS   0x80086601
@@ -8,19 +8,19 @@
 #define FS_IOC_SETVERSION 0x40087602
 
 static int set_flags(struct inode* inode, u32 flags) {
-    struct ext2_inode* ei = EXT2_I(inode);
+    struct ext4_inode* ei = EXT4_I(inode);
     int error = 0;
 
     if (!S_ISDIR(inode->mode))
-        flags &= ~EXT2_FL_REG_ONLY;
+        flags &= ~EXT4_FL_REG_ONLY;
 
     mutex_lock(&inode->lock);
 
-    if (((flags ^ ei->flags) & (EXT2_APPEND_FL | EXT2_IMMUTABLE_FL)) && !capable()) {
+    if (((flags ^ ei->flags) & (EXT4_APPEND_FL | EXT4_IMMUTABLE_FL)) && !capable()) {
         error = -EPERM;
     } else {
-        ei->flags = (ei->flags & ~EXT2_FL_MODIFIABLE) | (flags & EXT2_FL_MODIFIABLE);
-        ext2_set_inode_flags(inode);
+        ei->flags = (ei->flags & ~EXT4_FL_MODIFIABLE) | (flags & EXT4_FL_MODIFIABLE);
+        ext4_set_inode_flags(inode);
         inode->ctime = ktime_get_real_ns();
         mark_inode_dirty(inode);
     }
@@ -30,13 +30,13 @@ static int set_flags(struct inode* inode, u32 flags) {
     return error;
 }
 
-int ext2_ioctl(struct file* file, u64 cmd, void* arg) {
+int ext4_ioctl(struct file* file, u64 cmd, void* arg) {
     struct inode* inode = file->inode;
     u32 value;
 
     switch (cmd) {
     case FS_IOC_GETFLAGS:
-        return put_user(EXT2_I(inode)->flags & EXT2_FL_VISIBLE, (u32*)arg) ? -EFAULT : 0;
+        return put_user(EXT4_I(inode)->flags & EXT4_FL_VISIBLE, (u32*)arg) ? -EFAULT : 0;
     case FS_IOC_GETVERSION:
         return put_user(inode->generation, (u32*)arg) ? -EFAULT : 0;
     case FS_IOC_SETFLAGS:
@@ -55,10 +55,10 @@ int ext2_ioctl(struct file* file, u64 cmd, void* arg) {
     }
 }
 
-const struct file_operations ext2_file_fops = {
+const struct file_operations ext4_file_fops = {
     .read = generic_file_read,
     .write = generic_file_write,
     .get_page = generic_file_get_page,
-    .fsync = generic_file_fsync,
-    .ioctl = ext2_ioctl,
+    .fsync = ext4_fsync,
+    .ioctl = ext4_ioctl,
 };

@@ -1,1 +1,0 @@
-obj-$(CONFIG_EXT2_FS) += super.o inode.o balloc.o ialloc.o dir.o namei.o ioctl.o

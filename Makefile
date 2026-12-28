@@ -51,7 +51,7 @@ MODULES := \
 	kernel/fs \
 	kernel/fs/proc \
 	kernel/fs/sysfs \
-	kernel/fs/ext2 \
+	kernel/fs/ext4 \
 	kernel/fs/fat \
 	kernel/fs/isofs \
 	kernel/dev \

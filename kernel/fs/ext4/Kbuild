@@ -1,0 +1,2 @@
+obj-$(CONFIG_EXT4_COMMON) += super.o inode.o extents.o balloc.o ialloc.o dir.o htree.o namei.o ioctl.o journal.o \
+                             recovery.o orphan.o checksum.o

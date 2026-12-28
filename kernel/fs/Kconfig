@@ -14,12 +14,31 @@ config SYSFS
 	  Shows devices, drivers and their attributes as files. lsblk, lspci,
 	  lscpu and udev need it.
 
+config EXT4_COMMON
+	bool
+
 config EXT2_FS
 	bool "ext2 file system"
 	default y
+	select EXT4_COMMON
 	help
-	  The classic file system of Linux. ext3 works too if it was
-	  unmounted cleanly, but ext4 does not.
+	  The classic file system of Linux, without a journal. It shares its
+	  code with ext3 and ext4.
+
+config EXT3_FS
+	bool "ext3 file system"
+	default y
+	select EXT4_COMMON
+	help
+	  ext2 with a journal, so that it stays intact after a crash. It
+	  shares its code with ext2 and ext4.
+
+config EXT4_FS
+	bool "ext4 file system"
+	default y
+	select EXT4_COMMON
+	help
+	  What most Linux systems use today. Also mounts ext2 and ext3.
 
 config FAT_FS
 	bool
