@@ -4,7 +4,7 @@ Nucleus is a 64-bit hobby operating system kernel for x86_64, written in C99 and
 
 It runs unmodified x86_64 Linux programs, static or dynamically linked, through a Linux-compatible system call interface. It has a text console with a keyboard, pseudo terminals, `/proc` and `/sys`, so shells and tools such as `ps`, `lsblk` and `gdb` work. It starts from an initramfs and can mount disks with ext2, ext3, ext4, FAT or exFAT. It speaks IPv4 and IPv6, over the network card of virtual machines.
 
-The current version is **2.0.0-rc2 (Iris)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
+The current version is **2.0.0-rc3 (Iris)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
 
 ## Status
 
@@ -29,7 +29,7 @@ The current version is **2.0.0-rc2 (Iris)**. [Versions](CONTRIBUTING.md#versions
 | Input | Keyboards for the console, mice in `/dev/input/mice`, and `/dev/input/eventN` for both; PS/2 and USB |
 | USB | Framework for all controller types, hubs, hotplug; drivers for xHCI (USB 3), EHCI (USB 2), UHCI, keyboards, mice, tablets and mass storage |
 | Network | IPv4 and IPv6 with TCP, UDP and ICMP; routes, ARP, neighbour discovery, address autoconfiguration, multicast; set up with `ip`, `ifconfig` and DHCP clients |
-| Network cards | `virtio-net` in virtual machines, none for real computers yet |
+| Network cards | Realtek RTL8125, RTL8168, RTL8169 and relatives; Intel 8254x to I219, I210, I225, I350 and relatives; `virtio-net`. [All of them](docs/networking.md#network-cards) |
 | Sockets | Internet, packet, UNIX and netlink |
 
 ## Quick start
@@ -109,4 +109,4 @@ Start with the [documentation index](docs/README.md). To make changes, read [CON
 
 ## License
 
-Nucleus is released under the [MIT License](LICENSE). Bundled third-party parts carry their own terms: `tools/kconfig/` comes from the Linux kernel (GPL-2.0), `include/nucleus/boot/limine.h` is 0BSD, and the Terminus font in `iso/kfont.bdf` is under the SIL Open Font License 1.1.
+Nucleus is released under the [MIT License](LICENSE). Bundled third-party parts carry their own terms: `tools/kconfig/` comes from the Linux kernel (GPL-2.0), `include/nucleus/boot/limine.h` is 0BSD, `drivers/net/r8125.c` is partly from OpenBSD (ISC), and the Terminus font in `iso/kfont.bdf` is under the SIL Open Font License 1.1.

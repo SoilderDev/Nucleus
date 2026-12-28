@@ -79,9 +79,10 @@ GOOD TO KNOW
 - Before you pull out a stick or disk:  umount /mnt
 - A PS/2 or USB mouse works, but only programs that read /dev/input/mice see
   it. Try:  hexdump -C /dev/input/mice
-- There is a network, but only in a virtual machine with a virtio network
-  card: there are no drivers for real ones yet. It is set up by itself. Try:
-  ip addr ; ping 10.0.2.2 ; wget -O - http://example.org
+- Network cards for a cable work if they are from Realtek (RTL8125, RTL8111,
+  RTL8168) or Intel (most with 1 or 2.5 Gbit/s). There is no WiFi. The network
+  is set up by itself. Try:
+  ip addr ; dmesg | grep eth0 ; wget -O - http://example.org
 - There is no sound yet.
 - If it stops with a "kernel panic", take a photo of the screen. The lines
   above that message are the important ones.

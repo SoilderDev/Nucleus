@@ -7,10 +7,32 @@ Network interfaces, IPv4 and IPv6, and the drivers of network cards. How program
 | `kernel/net/core/` | Interfaces, packets, NAPI, sending queues, `rtnetlink`, `/sys/class/net`, filters, the part of a socket that all protocols share |
 | `kernel/net/inet/` | IPv4 and IPv6 with ICMP, UDP, TCP, raw and ping sockets |
 | `kernel/net/packet/` | Packet sockets (`AF_PACKET`) |
-| `drivers/net/` | `lo`, and the network card of virtual machines |
+| `drivers/net/` | `lo` and network cards |
 | `drivers/virtio/` | Virtio devices on the PCI bus |
 
-The options `INET`, `IPV6`, `PACKET`, `VIRTIO_PCI` and `VIRTIO_NET` in `make menuconfig` leave parts out.
+The options `INET`, `IPV6`, `PACKET`, `VIRTIO_PCI`, `VIRTIO_NET`, `R8169`, `E1000` and `IGB` in `make menuconfig` leave parts out.
+
+## Network cards
+
+| Driver | Cards | Speed in Mbit/s |
+|---|---|---|
+| `r8169` | Realtek RTL8125A and RTL8125B | 2500 |
+| | Realtek RTL8111, RTL8168, RTL8411, RTL8169 and RTL8110 | 1000 |
+| | Realtek RTL810x, RTL840x and RTL8139C+ | 100 |
+| `e1000` | Intel 82540, 82541, 82545, 82546, 82547, 82571, 82572, 82573, 82574, 82583 | 1000 |
+| | Intel chipsets: 82567, 82577, 82578, 82579, I217, I218, I219 | 1000 |
+| `igb` | Intel 82575, 82576, 82580, I350, I210, I211 | 1000 |
+| | Intel I220, I221, I225, I226 | 2500 |
+| `virtio_net` | Virtual machines | |
+
+The log says which card was found, and when a cable is connected:
+
+```
+eth0: RTL8125B, 52:54:00:12:34:56
+eth0: link is up, 2500 Mbit/s, full duplex
+```
+
+They were tested in QEMU: `e1000` as 82540, 82545 and 82574, `igb` as 82576, `r8169` as RTL8139C+. The RTL8125 and RTL8168 were tested with [a model](#testing) that is part of this project. The other chips differ in how they are started, and that has not been tried.
 
 ## Trying it
 
@@ -23,7 +45,7 @@ ip addr; ip route; ip -6 route
 wget -O - http://example.org
 ```
 
-QEMU needs `-nic user,model=virtio-net-pci`. In its user network the host is `10.0.2.2`. For connections to the guest, add for example `hostfwd=tcp::8080-:80`.
+QEMU needs `-nic user,model=virtio-net-pci`, or another model such as `e1000`, `e1000e`, `igb` or `rtl8139`. In its user network the host is `10.0.2.2`. For connections to the guest, add for example `hostfwd=tcp::8080-:80`.
 
 ## The way of a packet
 
@@ -104,6 +126,21 @@ error = register_netdev(dev);           /* it is now eth0, eth1, ... */
 
 `drivers/net/virtio_net.c` is a complete example.
 
+### Cards with rings
+
+Nearly all real cards read a ring of descriptors from memory, and most of a driver for them is always the same. `drivers/net/nic.c` does this part: it allocates rings and buffers, handles the interrupt, starts the card again when it hangs or the MTU changes, and stops it. The driver fills in a `struct nic_ops`:
+
+| Function | Task |
+|---|---|
+| `start`, `stop` | Resets the card, and tells it about the rings. Afterwards nothing writes to memory |
+| `interrupt`, `interrupt_on` | Finds out whether the card has caused the interrupt and turns it off, turns it on again |
+| `poll` | Looks at the rings: `nic_receive` for packets that arrived, `nic_tx_done` for those that were sent |
+| `xmit` | Writes one descriptor, for the memory from `nic_tx_map` |
+| `check_link` | Reports the cable with `nic_set_link` |
+| `set_rx_mode`, `set_mac` | Which packets the card accepts |
+
+In `probe`, call `nic_alloc`, find the address of the card and call `nic_register`. `nic_remove` and `nic_shutdown` go into the `struct pci_driver`. Select `NIC_RINGS` in the Kconfig file. `igb.c` is a short example.
+
 ## Virtio
 
 `<nucleus/dev/virtio.h>`
@@ -122,13 +159,21 @@ tests/nic.sh -enable-kvm -cpu host
 NETEM="loss 5%" tests/nic.sh -enable-kvm -cpu host          # a bad cable, see tc-netem(8)
 MTU=1280 tests/nic.sh -enable-kvm -cpu host
 DEVICE=virtio-net-pci,netdev=net,vectors=0 tests/nic.sh -enable-kvm -cpu host     # without MSI-X
+DEVICE=e1000e,netdev=net tests/nic.sh -enable-kvm -cpu host   # or e1000, igb, rtl8139
+MTU=9000 DEVICE=igb,netdev=net tests/nic.sh -enable-kvm -cpu host
+MODEL=8125b tests/nic.sh -enable-kvm -cpu host                # or 8125a, 8168h, 8168e
 ```
+
+QEMU has no Realtek card newer than the RTL8139. `tests/rtl8168.c` is a model of four of them, which QEMU (10.1 or later) uses through `vfio-user-pci`. It starts in the state that firmware can leave behind, and the test fails if the driver uses it in a wrong way. The driver of Linux passes the same test. But the model only knows what is known about these cards, so a real one can still behave differently. `TRACE=1` writes each access into `build/nic/model.log`.
 
 It needs `unshare`, `ip` and `tc`, and access to `/dev/net/tun`. Run it with a bad cable for every change to TCP.
 
 ## Limitations
 
-- The only network card is `virtio-net`, so real computers have no network yet. It uses one queue in each direction, needs virtio 1.0, and has no segmentation offload.
+- Cards use one queue in each direction, and there is no segmentation offload. `virtio-net` needs virtio 1.0.
+- `r8169` does not know the RTL8125D, RTL8126 and RTL8127, and does not load the corrections that Realtek has for the programs inside its chips. The RTL8139 without a C+, and cards with a plug for glass fibre, do not work.
+- There is no WiFi. It needs firmware from the manufacturer, the protocols of 802.11 and WPA encryption, and none of this exists yet.
+- Cards are switched off with the computer: there is no wake on LAN.
 - There are no packet filters (`iptables`, `nft`), bridges, VLANs, tunnels, network namespaces, routing rules or routes with several gateways.
 - Routes are found in a list, which is slow with thousands of them.
 - TCP has no urgent data, SYN cookies, Fast Open or congestion control other than CUBIC.

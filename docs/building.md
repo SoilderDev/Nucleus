@@ -45,7 +45,7 @@ If you turn off a file system, `mount` reports it as unknown.
 The version is at the top of the `Makefile`, in `MAJOR`, `MINOR`, `PATCH`, `EXTRA` and `NAME`. [Versions](../CONTRIBUTING.md#versions) says when to change which. For a single build, you can also set them on the command line:
 
 ```sh
-make EXTRA=rc2
+make EXTRA=rc3
 ```
 
 The version appears in the first line of the kernel log, in `uname -v` and `/proc/version`, and in the title of `make menuconfig`.
