@@ -67,7 +67,10 @@ PARTITIONS="24 mkfs.ext2 -q -b 1024
 4 mkfs.fat -F 12 -i 12345678
 24 mkfs.fat -F 16 -i 12345678
 40 mkfs.fat -F 32 -s 1 -i 12345678
-12 mkfs.fat -F 16 -i 12345678"
+12 mkfs.fat -F 16 -i 12345678
+48 mkfs.ext3 -q -b 1024
+96 mkfs.ext4 -q -b 4096
+48 mkfs.ext4 -q -b 1024"
 FS_DISK=
 DISKS=${DISKS:-ahci ide}
 PATH=$PATH:/usr/sbin:/sbin
@@ -86,7 +89,7 @@ have_tools() {
 if have_tools; then
     FS_DISK=$OUT/fs-disk
     rm -f "$FS_DISK" "$FS_DISK".*
-    truncate -s 160M "$FS_DISK"
+    truncate -s 600M "$FS_DISK"
     { echo "label: gpt"; echo "$PARTITIONS" | sed 's/ .*/M/; s/^/size=/'; } | sfdisk -q "$FS_DISK"
     printf 'NUCLEUS FS TESTS' | dd of="$FS_DISK" conv=notrunc status=none
 
@@ -145,7 +148,7 @@ if [ "$FS_DISK" ]; then
         dd if="$FS_DISK" of="$FS_DISK.$number" bs=1M skip="$start" count="$size" status=none
 
         case $format in
-        *ext2*) check="e2fsck -fn" ;;
+        *ext*) check="e2fsck -fn" ;;
         *) check="fsck.fat -n" ;;
         esac
 

@@ -233,8 +233,8 @@ static void test_disk(void) {
     }
 
     for (int i = 0; i < 200; i++) {
-        CHECK(!blkpg(fd, BLKPG_ADD_PARTITION, 50, 150 * MB, 5 * MB));
-        CHECK(!strcmp(text("/sys/class/block/" DISK "50/start"), "307200\n"));
+        CHECK(!blkpg(fd, BLKPG_ADD_PARTITION, 50, 500 * MB, 5 * MB));
+        CHECK(!strcmp(text("/sys/class/block/" DISK "50/start"), "1024000\n"));
 
         // An open file does not keep the device, but fails
         int old = open("/sys/class/block/" DISK "50/size", O_RDONLY);

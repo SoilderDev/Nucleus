@@ -24,7 +24,7 @@
 static const char* device;
 static const char* type;
 static char root[64];
-static int is_ext2, is_msdos;
+static int is_ext, is_msdos;
 static struct statfs empty;         // the file system before the tests
 
 static const char* at(const char* name) {
@@ -149,14 +149,14 @@ static void test_mount(void) {
     struct statfs s;
     struct stat a, b;
     char other[80];
-    const char* other_type = is_ext2 ? "vfat" : "ext2";
+    const char* other_type = is_ext ? "vfat" : "ext2";
 
-    CHECK(!statfs(root, &s) && s.f_type == (is_ext2 ? 0xEF53 : 0x4D44));
+    CHECK(!statfs(root, &s) && s.f_type == (is_ext ? 0xEF53 : 0x4D44));
     CHECK(s.f_bfree && s.f_bfree <= s.f_blocks && s.f_bavail <= s.f_bfree && s.f_bsize >= 512);
     CHECK(!stat(root, &a) && !stat("/", &b) && a.st_dev != b.st_dev && S_ISDIR(a.st_mode) && a.st_nlink >= 2);
     CHECK(!stat(device, &b) && a.st_dev == b.st_rdev);
-    CHECK(has_option(type) && has_option(is_ext2 ? "rw" : "codepage=437"));
-    CHECK(count_entries(root) == (is_ext2 ? 3 : 2));
+    CHECK(has_option(type) && has_option(is_ext ? "rw" : "codepage=437"));
+    CHECK(count_entries(root) == (is_ext ? 3 : 2));
 
     // The same file system in a second place
     snprintf(other, sizeof(other), "%s-2", root);
@@ -270,7 +270,7 @@ static void test_truncate(void) {
 
     fd = open(at("cut"), O_RDWR);
 
-    if (is_ext2) {
+    if (is_ext) {
         // Holes, up to where three levels of tables are necessary
         static const off_t places[] = { 13 * KB, 300 * KB, 5 * MB, 70 * MB, 1000 * MB, 5000 * MB };
 
@@ -409,7 +409,7 @@ static void test_times(void) {
     CHECK(!utimensat(AT_FDCWD, at("times"), times, 0) && !stat(at("times"), &a) && a.st_mtime == 1234567890);
     mount_again();
     CHECK(!stat(at("times"), &b) && b.st_mtime == a.st_mtime && b.st_mtim.tv_nsec == a.st_mtim.tv_nsec);
-    CHECK(!is_ext2 || b.st_atime == 1000000000);
+    CHECK(!is_ext || b.st_atime == 1000000000);
     CHECK(!unlink(at("times")));
 }
 
@@ -475,7 +475,7 @@ static void test_parallel(void) {
     }
 }
 
-static void test_ext2(void) {
+static void test_ext(void) {
     char target[700], text[1024];
     struct stat st, other;
     int flags = 0;
@@ -621,7 +621,7 @@ static void run(const char* partition, const char* fs) {
 
     device = partition;
     type = fs;
-    is_ext2 = !strcmp(fs, "ext2");
+    is_ext = !strncmp(fs, "ext", 3);
     is_msdos = !strcmp(fs, "msdos");
     snprintf(root, sizeof(root), "/tmp/fs-%s-%s", strrchr(partition, '/') + 1, fs);
     umask(022);
@@ -641,10 +641,10 @@ static void run(const char* partition, const char* fs) {
     test_parallel();
     test_full();
 
-    if (is_ext2) test_ext2();
+    if (is_ext) test_ext();
     else test_fat();
 
-    if (!is_ext2 && !is_msdos) test_vfat();
+    if (!is_ext && !is_msdos) test_vfat();
 
     // The root directories on FAT32 and ext2 may have grown
     CHECK(!statfs(root, &s) && s.f_ffree == empty.f_ffree && empty.f_bfree - s.f_bfree < 100);
@@ -661,12 +661,12 @@ int main(void) {
         const char* type;
     } runs[] = {
         { DISK "1", "ext2" }, { DISK "2", "ext2" }, { DISK "3", "vfat" }, { DISK "4", "vfat" }, { DISK "5", "vfat" },
-        { DISK "6", "msdos" },
+        { DISK "6", "msdos" }, { DISK "7", "ext3" }, { DISK "8", "ext4" }, { DISK "9", "ext4" },
     };
     char marker[sizeof(MARKER)] = { 0 };
     int fd = open(DISK, O_RDONLY);
     int count = sizeof(runs) / sizeof(runs[0]), failed = 0;
-    pid_t pids[8] = { 0 };
+    pid_t pids[16] = { 0 };
 
     if (fd < 0 || read(fd, marker, sizeof(marker) - 1) != sizeof(marker) - 1 || strcmp(marker, MARKER)) {
         dprintf(1, "fs: skipped, " DISK " is not a test disk\n");
