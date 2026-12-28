@@ -7,8 +7,8 @@
 # DISKS says how the two disks are attached: "ahci ide" (default), "ahci ahci" or
 # "ide ide".
 # Needs the C compiler of the host with static libraries, cpio and QEMU. The file
-# systems are only tested if sfdisk and the mkfs and fsck programs for ext2 and FAT
-# are there.
+# systems are only tested if sfdisk and the mkfs and fsck programs for ext2, FAT
+# and exFAT are there.
 
 set -e
 
@@ -70,7 +70,9 @@ PARTITIONS="24 mkfs.ext2 -q -b 1024
 12 mkfs.fat -F 16 -i 12345678
 48 mkfs.ext3 -q -b 1024
 96 mkfs.ext4 -q -b 4096
-48 mkfs.ext4 -q -b 1024"
+48 mkfs.ext4 -q -b 1024
+24 mkfs.exfat -q -c 512
+48 mkfs.exfat -q -c 32K"
 FS_DISK=
 DISKS=${DISKS:-ahci ide}
 PATH=$PATH:/usr/sbin:/sbin
@@ -81,7 +83,7 @@ place() {
 }
 
 have_tools() {
-    for tool in sfdisk mkfs.ext2 e2fsck mkfs.fat fsck.fat; do
+    for tool in sfdisk mkfs.ext2 e2fsck mkfs.fat fsck.fat mkfs.exfat fsck.exfat; do
         command -v "$tool" >/dev/null || return 1
     done
 }
@@ -149,6 +151,7 @@ if [ "$FS_DISK" ]; then
 
         case $format in
         *ext*) check="e2fsck -fn" ;;
+        *exfat*) check="fsck.exfat -n" ;;
         *) check="fsck.fat -n" ;;
         esac
 

@@ -24,7 +24,7 @@
 static const char* device;
 static const char* type;
 static char root[64];
-static int is_ext, is_msdos;
+static int is_ext, is_msdos, is_exfat;
 static struct statfs empty;         // the file system before the tests
 
 static const char* at(const char* name) {
@@ -151,11 +151,11 @@ static void test_mount(void) {
     char other[80];
     const char* other_type = is_ext ? "vfat" : "ext2";
 
-    CHECK(!statfs(root, &s) && s.f_type == (is_ext ? 0xEF53 : 0x4D44));
+    CHECK(!statfs(root, &s) && s.f_type == (is_ext ? 0xEF53 : is_exfat ? 0x2011BAB0 : 0x4D44));
     CHECK(s.f_bfree && s.f_bfree <= s.f_blocks && s.f_bavail <= s.f_bfree && s.f_bsize >= 512);
     CHECK(!stat(root, &a) && !stat("/", &b) && a.st_dev != b.st_dev && S_ISDIR(a.st_mode) && a.st_nlink >= 2);
     CHECK(!stat(device, &b) && a.st_dev == b.st_rdev);
-    CHECK(has_option(type) && has_option(is_ext ? "rw" : "codepage=437"));
+    CHECK(has_option(type) && has_option(is_ext ? "rw" : is_exfat ? "iocharset=utf8" : "codepage=437"));
     CHECK(count_entries(root) == (is_ext ? 3 : 2));
 
     // The same file system in a second place
@@ -292,7 +292,8 @@ static void test_truncate(void) {
     } else {
         FAILS(ftruncate(fd, 4096 * MB), EFBIG);
         FAILS(pwrite(fd, "x", 1, 4096 * MB), EFBIG);
-        FAILS(pwrite(fd, "x", 1, 1024 * MB), ENOSPC);
+        // A file on exFAT cannot be larger than the whole volume
+        FAILS(pwrite(fd, "x", 1, 1024 * MB), is_exfat ? EFBIG : ENOSPC);
         CHECK(!fstat(fd, &st) && st.st_size == 100);
     }
 
@@ -561,7 +562,8 @@ static void test_fat(void) {
     CHECK(!ioctl(fd, FAT_IOCTL_GET_ATTRIBUTES, &attrs) && attrs == ATTR_ARCH);
     attrs = ATTR_HIDDEN | ATTR_RO;
     CHECK(!ioctl(fd, FAT_IOCTL_SET_ATTRIBUTES, &attrs) && !ioctl(fd, FAT_IOCTL_GET_ATTRIBUTES, &attrs));
-    CHECK(attrs == (ATTR_HIDDEN | ATTR_RO) && !ioctl(fd, FAT_IOCTL_GET_VOLUME_ID, &attrs) && attrs == 0x12345678);
+    CHECK(attrs == (ATTR_HIDDEN | ATTR_RO));
+    if (!is_exfat) CHECK(!ioctl(fd, FAT_IOCTL_GET_VOLUME_ID, &attrs) && attrs == 0x12345678);
     close(fd);
     CHECK(!unlink(at("file.txt")));
 }
@@ -616,6 +618,70 @@ static void test_vfat(void) {
     CHECK(!unlink(at("lower.txt")) && !unlink(at("upper.txt")));
 }
 
+static void test_exfat(void) {
+    char name[300];
+    struct stat a, b;
+    struct timespec times[2] = { { 1700000001, 0 }, { 1700000001, 230000000 } };
+
+    // Capital letters of all alphabets are the same as small ones, but stay as they are
+    CHECK(write_file(at("Größe → ДА 日本 🙂.txt"), 50, 4, 50));
+    mount_again();
+    CHECK(!stat(at("GRÖßE → да 日本 🙂.TXT"), &a) && !stat(at("Größe → ДА 日本 🙂.txt"), &b) && a.st_ino == b.st_ino);
+    DIR* dir = opendir(root);
+    struct dirent* entry;
+    int found = 0;
+    while ((entry = readdir(dir))) found += !strcmp(entry->d_name, "Größe → ДА 日本 🙂.txt");
+    closedir(dir);
+    CHECK(found == 1);
+    CHECK(!rename(at("Größe → ДА 日本 🙂.txt"), at("größe → ДА 日本 🙂.txt")) && count_entries(root) == 3);
+    mount_again();
+    CHECK(has_data(at("größe → ДА 日本 🙂.txt"), 50, 4) && !unlink(at("größe → ДА 日本 🙂.txt")));
+
+    // As many entries as possible, across clusters
+    memset(name, 'n', sizeof(name));
+    name[255] = 0;
+    for (int i = 0; i < 40; i++) {
+        name[10] = 'a' + i % 20, name[11] = 'a' + i / 20;
+        CHECK(write_file(at(name), 10 + i, i, 100));
+    }
+    mount_again();
+    for (int i = 0; i < 40; i++) {
+        name[10] = 'A' + i % 20, name[11] = 'a' + i / 20;
+        CHECK(has_data(at(name), 10 + i, i) && !unlink(at(name)));
+    }
+
+    CHECK(write_file(at("dots..."), 10, 6, 10) && has_data(at("dots"), 10, 6) && !unlink(at("DOTS.")));
+
+    static const char* bad[] = { "a?b", "a:b", "a*b", "a\\b", "a\"b", "a|b", "a<b", "tab\tx", "\xff\xfe" };
+    for (int i = 0; i < 9; i++) FAILS(open(at(bad[i]), O_CREAT | O_RDWR, 0644), EINVAL);
+
+    // Two files that grow in turns are in pieces, one that is alone is not
+    int one = open(at("one"), O_CREAT | O_RDWR, 0644), two = open(at("two"), O_CREAT | O_RDWR, 0644);
+    static char data[40000], back[40000];
+    for (int i = 0; i < 20; i++) {
+        memset(data, 'a' + i, sizeof(data));
+        CHECK(write(one, data, sizeof(data)) == sizeof(data) && write(two, data, sizeof(data)) == sizeof(data));
+        fsync(one), fsync(two);
+    }
+    CHECK(!ftruncate(one, 123456) && !futimens(two, times));
+    close(one), close(two);
+    mount_again();
+    two = open(at("two"), O_RDONLY);
+    for (int i = 0; i < 20; i++) {
+        memset(data, 'a' + i, sizeof(data));
+        CHECK(read(two, back, sizeof(back)) == sizeof(back) && !memcmp(data, back, sizeof(data)));
+    }
+    close(two);
+    CHECK(!stat(at("one"), &a) && a.st_size == 123456 && !stat(at("two"), &b));
+    CHECK(b.st_mtim.tv_sec == 1700000001 && b.st_mtim.tv_nsec == 230000000);
+    CHECK(!unlink(at("one")) && !unlink(at("two")));
+
+    CHECK(!unmount(root));
+    mount_it(0, "uid=7,gid=8,fmask=0133,dmask=022");
+    CHECK(has_option("uid=7") && has_option("fmask=0133"));
+    mount_again();
+}
+
 static void run(const char* partition, const char* fs) {
     struct statfs s;
 
@@ -623,6 +689,7 @@ static void run(const char* partition, const char* fs) {
     type = fs;
     is_ext = !strncmp(fs, "ext", 3);
     is_msdos = !strcmp(fs, "msdos");
+    is_exfat = !strcmp(fs, "exfat");
     snprintf(root, sizeof(root), "/tmp/fs-%s-%s", strrchr(partition, '/') + 1, fs);
     umask(022);
     CHECK(!mkdir(root, 0755));
@@ -644,7 +711,8 @@ static void run(const char* partition, const char* fs) {
     if (is_ext) test_ext();
     else test_fat();
 
-    if (!is_ext && !is_msdos) test_vfat();
+    if (is_exfat) test_exfat();
+    else if (!is_ext && !is_msdos) test_vfat();
 
     // The root directories on FAT32 and ext2 may have grown
     CHECK(!statfs(root, &s) && s.f_ffree == empty.f_ffree && empty.f_bfree - s.f_bfree < 100);
@@ -662,6 +730,7 @@ int main(void) {
     } runs[] = {
         { DISK "1", "ext2" }, { DISK "2", "ext2" }, { DISK "3", "vfat" }, { DISK "4", "vfat" }, { DISK "5", "vfat" },
         { DISK "6", "msdos" }, { DISK "7", "ext3" }, { DISK "8", "ext4" }, { DISK "9", "ext4" },
+        { DISK "10", "exfat" }, { DISK "11", "exfat" },
     };
     char marker[sizeof(MARKER)] = { 0 };
     int fd = open(DISK, O_RDONLY);
