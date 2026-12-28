@@ -246,6 +246,7 @@ struct block_map {
     u64 phys;           // 0: a hole
     u32 count;
     bool created;
+    u64 end;            // to create(): the file is going to have at least this many bytes
 };
 
 struct super_operations {
@@ -257,6 +258,8 @@ struct super_operations {
     void (*write_inode)(struct inode* inode);
     // Finds up to `max` blocks in a row. With `create`, missing ones are added.
     int  (*map_blocks)(struct inode* inode, u64 block, u32 max, bool create, struct block_map* map);
+    // Whether it was able to make more room, after there was none
+    bool (*reclaim_space)(struct super_block* sb);
     // Removes the blocks behind the end of the file
     void (*trim)(struct inode* inode);
     void (*sync_fs)(struct super_block* sb);    // updates the metadata in the cache

@@ -20,10 +20,6 @@ extern wait_queue_head_t disk_idle;
 void stats_merge(struct bio* bio);
 struct disk_stats stats_read(struct block_device* bdev);
 
-// Transfers kernel memory directly, without the cache. A `buf` of NULL writes
-// zeros.
-int blkdev_rw(struct block_device* bdev, enum req_op op, u64 pos, void* buf, usize count);
-
 // bdev.c
 extern const struct page_mapping_operations blkdev_mapping_ops;
 

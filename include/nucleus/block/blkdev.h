@@ -150,6 +150,10 @@ void blkdev_put(struct block_device* bdev, void* holder);
 ssize_t bdev_read(struct block_device* bdev, u64 pos, void* buf, usize count);
 ssize_t bdev_write(struct block_device* bdev, u64 pos, const void* buf, usize count);
 
+// Transfers kernel memory directly, without the cache. A `buf` of NULL writes
+// zeros.
+int blkdev_rw(struct block_device* bdev, enum req_op op, u64 pos, void* buf, usize count);
+
 // Writes back what is cached and empties the cache of the device
 int sync_blockdev(struct block_device* bdev);
 int blkdev_issue_flush(struct block_device* bdev);

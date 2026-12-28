@@ -53,6 +53,7 @@ struct page_mapping {
     const struct page_mapping_operations* ops;
     struct inode* host;             // for files, not for block devices
     u64 size;                       // in bytes
+    u64 valid;                      // what the disk has behind this is not part of the file either
 
     // Protected by the lock of the cache
     struct list_head clean;
@@ -79,6 +80,7 @@ void page_end_write(struct cached_page* page, int error);
 
 // A page with its contents and a reference, or an error
 int read_cache_page(struct page_mapping* mapping, u64 index, usize readahead, struct cached_page** out);
+void get_cache_page(struct cached_page* page);      // one more reference
 void put_cache_page(struct cached_page* page);
 void* page_address(struct cached_page* page);
 
@@ -87,7 +89,8 @@ ssize_t filemap_read(struct file* file, struct page_mapping* mapping, void* buf,
 ssize_t filemap_write(struct page_mapping* mapping, const void* buf, usize count, off_t* pos);
 // The same for a file that grows. `prepare` finds room on the disk for each piece
 // before it is written. A `buf` of NULL writes zeros. The caller keeps other
-// writers away.
+// writers away. The page is locked and dirty while `prepare` runs, so whoever
+// writes back the file from then on waits for the new contents.
 ssize_t filemap_write_file(struct page_mapping* mapping, const void* buf, usize count, off_t* pos,
                            int (*prepare)(struct page_mapping* mapping, u64 pos, usize count));
 int filemap_get_page(struct file* file, struct page_mapping* mapping, u64 index, u64* phys);

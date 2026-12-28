@@ -205,6 +205,8 @@ struct task_struct {
 
     struct mm_struct* mm;           // NULL for kernel threads
     struct fs_struct* fs;
+    struct journal* journal;        // it changes metadata right now, see ext4
+    u32 journal_depth;
     struct files_struct* files;
     struct cred cred;
     bool no_new_privs;

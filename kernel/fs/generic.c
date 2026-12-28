@@ -53,6 +53,9 @@ static int transfer_page(struct page_io* io, struct cached_page* page, struct ma
 
     u32 end = size - start < PAGE_SIZE ? size - start : PAGE_SIZE;
 
+    // It got no contents, as there was no room for them
+    if (io->write && !(__atomic_load_n(&page->flags, __ATOMIC_ACQUIRE) & PG_UPTODATE)) return 0;
+
     // A program may have written behind the end through a mapping
     if (io->write)
         memset(data + end, 0, PAGE_SIZE - end);
@@ -136,7 +139,7 @@ static int allocate(struct page_mapping* mapping, u64 pos, usize count) {
     u64 block = pos >> bits, last = (pos + count - 1) >> bits;
 
     while (block <= last) {
-        struct block_map map = { 0 };
+        struct block_map map = { .end = pos + count };
         int error = inode->sb->s_op->map_blocks(inode, block, last - block + 1, true, &map);
 
         if (error) return error;
@@ -222,10 +225,15 @@ ssize_t generic_file_write(struct file* file, const void* buf, usize count, off_
     if (!error && start > size)
         error = extend(inode, start);
 
-    if (!error) {
-        done = filemap_write_file(inode->mapping, buf, count, pos, allocate);
-        error = done < 0 ? done : 0;
+    while (!error && done < (ssize_t)count) {
+        ssize_t written = filemap_write_file(inode->mapping, (const u8*)buf + done, count - done, pos, allocate);
+
         inode->size = inode->mapping->size;
+
+        if (written > 0)
+            done += written;
+        else if (written != -ENOSPC || !sb->s_op->reclaim_space || !sb->s_op->reclaim_space(sb))
+            error = written;
     }
 
     if (done > 0)
@@ -242,7 +250,7 @@ ssize_t generic_file_write(struct file* file, const void* buf, usize count, off_
                 (file->path.mnt && (file->path.mnt->flags & MS_SYNCHRONOUS));
 
     if (done > 0 && sync) {
-        error = generic_file_fsync(file);
+        error = file_fsync(file);
         if (error) return error;
     } else if (done > 0 && (file->flags & O_DIRECT)) {
         error = filemap_write_and_wait(inode->mapping, start, *pos - 1);

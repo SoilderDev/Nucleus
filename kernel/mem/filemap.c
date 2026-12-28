@@ -202,6 +202,12 @@ static struct cached_page* get_page(struct page_mapping* mapping, u64 index, boo
     return page;
 }
 
+void get_cache_page(struct cached_page* page) {
+    u64 flags = lock_acquire_irqsave(&cache_lock);
+    page->users++;
+    lock_release_irqrestore(&cache_lock, flags);
+}
+
 void put_cache_page(struct cached_page* page) {
     u64 flags = lock_acquire_irqsave(&cache_lock);
     page->users--;
@@ -276,6 +282,10 @@ void filemap_dirty(struct cached_page* page, usize offset, usize count) {
 void page_end_read(struct cached_page* page, int error) {
     u64 start = page->index * PAGE_SIZE;
     u64 size = __atomic_load_n(&page->mapping->size, __ATOMIC_RELAXED);
+    u64 valid = __atomic_load_n(&page->mapping->valid, __ATOMIC_RELAXED);
+
+    if (size > valid)
+        size = valid;
 
     // What the disk has behind the end is not part of the file
     if (!error && size > start && size - start < PAGE_SIZE)
@@ -469,14 +479,14 @@ ssize_t filemap_write_file(struct page_mapping* mapping, const void* buf, usize 
 
         if (error) break;
 
+        lock_page(page);
+        filemap_dirty(page, 0, PAGE_SIZE);
         error = prepare(mapping, *pos, chunk);
 
         if (error) {
-            put_cache_page(page);
+            release_page(page, 0, 0);
             break;
         }
-
-        lock_page(page);
 
         u8* data = page_address(page);
 
@@ -767,6 +777,7 @@ void filemap_invalidate(struct page_mapping* mapping) {
 void page_mapping_init(struct page_mapping* mapping, const struct page_mapping_operations* ops) {
     memset(mapping, 0, sizeof(*mapping));
     mapping->ops = ops;
+    mapping->valid = UINT64_MAX;
     INIT_LIST_HEAD(&mapping->clean);
     INIT_LIST_HEAD(&mapping->dirty);
     mutex_init(&mapping->write_lock);
