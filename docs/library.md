@@ -45,6 +45,8 @@ Output goes to port `0xE9` and to the [system console](terminals.md#the-system-c
 
 `<nucleus/string.h>` has the usual `mem*` and `str*` functions with standard behaviour, including the pitfall that `strncpy` may not terminate the result. `strcpy` returns nothing. `append` is `strcat` without a return value. Prefer `strtok_r` to `strtok`, whose state is kept per CPU. `kstrtou32` converts text to a number.
 
+`<nucleus/util/utf.h>` converts between UTF-8 and UTF-16, for names on disks. `<nucleus/util/crc.h>` has the checksums CRC-16 and CRC-32C.
+
 ## Lists
 
 `<nucleus/util/list.h>` provides circular doubly linked lists embedded in structures, as in Linux:
@@ -96,7 +98,7 @@ data_ready = true;                /* waking side, e.g. an interrupt handler */
 wake_up_all(&queue);
 ```
 
-Set the condition before waking, and read it with an atomic load or through a `volatile`. `wait_event` puts the task to sleep and ignores signals. Prefer `wait_event_interruptible` for anything a user program can wait for: it returns `-ERESTARTSYS` if a signal arrives, which the caller must [pass on](processes.md#signals). `wait_event_interruptible_deadline` also stops at a given time.
+Set the condition before waking, and read it with an atomic load or through a `volatile`. The condition can be evaluated several times, also after it became true, so it must not take or count anything. `wait_event` puts the task to sleep and ignores signals. Prefer `wait_event_interruptible` for anything a user program can wait for: it returns `-ERESTARTSYS` if a signal arrives, which the caller must [pass on](processes.md#signals). `wait_event_interruptible_deadline` also stops at a given time.
 
 Never wait in an interrupt handler or while holding a lock that the waking side needs.
 

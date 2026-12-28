@@ -40,6 +40,8 @@ void wake_up_poll(wait_queue_head_t* wq, u32 key);
 void wait_sleep(bool* woken, u64 deadline);
 int wait_sleep_interruptible(bool* woken, u64 deadline);
 
+// Sleep until the condition is true. It can be evaluated more often than one would think, so
+// it must only look, and not take or count anything.
 #define wait_event(wq, condition)                   \
     do {                                            \
         while (!(condition)) {                      \

@@ -122,9 +122,22 @@ static void abort_journal(struct journal* j, cstr reason) {
 
 // Handles ---------------------------------------------------------------------
 
+static bool can_start(struct journal* j, bool may_wait) {
+    return !j->locked && (!may_wait || j->running->count < transaction_limit(j) || j->aborted);
+}
+
+static bool start_is_possible(struct journal* j, bool may_wait) {
+    u64 flags = lock_acquire_irqsave(&j->lock);
+    bool possible = can_start(j, may_wait);
+
+    lock_release_irqrestore(&j->lock, flags);
+
+    return possible;
+}
+
 static bool try_start(struct journal* j, bool may_wait) {
     u64 flags = lock_acquire_irqsave(&j->lock);
-    bool ok = !j->locked && (!may_wait || j->running->count < transaction_limit(j) || j->aborted);
+    bool ok = can_start(j, may_wait);
 
     if (ok)
         j->handles++;
@@ -140,7 +153,10 @@ void ext4_start(struct super_block* sb, bool may_wait) {
     if (!j) return;
 
     if (current->journal != j) {
-        wait_event(j->wait, try_start(j, may_wait));
+        // Not in one step, as wait_event() can look at its condition more than once
+        while (!try_start(j, may_wait))
+            wait_event(j->wait, start_is_possible(j, may_wait));
+
         current->journal = j;
     }
 
