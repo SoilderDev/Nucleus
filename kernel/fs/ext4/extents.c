@@ -96,7 +96,7 @@ static u32 max_entries(struct super_block* sb) {
 
 static int read_node(struct inode* inode, u64 block, int depth, struct buffer* b, struct extent_header** out) {
     struct super_block* sb = inode->sb;
-    int error = block < EXT4_SB(sb)->blocks_count ? sb_bread(sb, block, b) : -EIO;
+    int error = ext4_is_data(sb, block, 1) ? sb_bread(sb, block, b) : -EIO;
     struct extent_header* header = error ? NULL : (struct extent_header*)b->data;
 
     if (!error && (header->magic != EXTENT_MAGIC || header->depth != depth || !header->entries ||
@@ -405,7 +405,7 @@ int ext4_extents_map(struct inode* inode, u64 block, u32 max, bool create, struc
         map->phys = start + offset;
         map->count = left < max ? left : max;
 
-        if (start + offset + left > sbi->blocks_count || !start) {
+        if (!ext4_is_data(inode->sb, map->phys, map->count)) {
             ext4_err(inode->sb, "inode %llu has a bad extent at %u", inode->ino, e->block);
             error = -EIO;
         }

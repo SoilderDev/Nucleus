@@ -112,7 +112,7 @@ int ext4_find_zones(struct super_block* sb) {
 }
 
 // Whether blocks belong to files, and not to one of the zones
-static bool is_data(struct super_block* sb, u64 block, u32 count) {
+bool ext4_is_data(struct super_block* sb, u64 block, u32 count) {
     struct ext4_sb* sbi = EXT4_SB(sb);
     u32 low = 0, high = sbi->zone_count;
 
@@ -212,7 +212,7 @@ void ext4_free_blocks(struct super_block* sb, u64 block, u32 count) {
     struct ext4_sb* sbi = EXT4_SB(sb);
     struct ext4_super* es = sbi->es;
 
-    if (!is_data(sb, block, count)) {
+    if (!ext4_is_data(sb, block, count)) {
         ext4_err(sb, "freeing blocks that are not data: %llu, %u", block, count);
         return;
     }
@@ -339,7 +339,7 @@ int ext4_new_blocks(struct inode* inode, u64 goal, u32* count, u64* first) {
                 found++;
 
             // Taking these would destroy the file system
-            if (!is_data(sb, ext4_group_start(sb, group) + bit, found)) {
+            if (!ext4_is_data(sb, ext4_group_start(sb, group) + bit, found)) {
                 ext4_err(sb, "the block bitmap of group %u is wrong", group);
                 result = -EIO;
                 found = 0;

@@ -82,7 +82,6 @@ static int new_blocks(struct inode* inode, u64 goal, u32* count, u32* first) {
 static int map_locked(struct inode* inode, u64 block, u32 max, bool create, struct block_map* map) {
     struct super_block* sb = inode->sb;
     struct ext4_inode* ei = EXT4_I(inode);
-    u64 blocks_count = EXT4_SB(sb)->blocks_count;
     u32 path[4];
     int depth = block_path(sb, block, path);
     u32* table = ei->data;
@@ -106,7 +105,7 @@ static int map_locked(struct inode* inode, u64 block, u32 max, bool create, stru
             return 0;
         }
 
-        if (next >= blocks_count) {
+        if (next && !ext4_is_data(sb, next, 1)) {
             brelse(&b);
             ext4_err(sb, "inode %llu has a bad block %u", inode->ino, next);
             return -EIO;
@@ -161,7 +160,7 @@ static int map_locked(struct inode* inode, u64 block, u32 max, bool create, stru
         while (count < limit && table[index + count] == table[index] + count)
             count++;
 
-        if (table[index] >= blocks_count || count > blocks_count - table[index]) {
+        if (!ext4_is_data(sb, table[index], count)) {
             ext4_err(sb, "inode %llu has a bad block %u", inode->ino, table[index]);
             error = -EIO;
         }
@@ -281,7 +280,7 @@ static void free_branch(struct ext4_free_run* run, u32* entry, int depth, u64 ke
         u64 below = 1ULL << (sb->blkbits - 2) * (depth - 1);
         struct buffer b;
 
-        if (sb_bread(sb, block, &b)) {
+        if (!ext4_is_data(sb, block, 1) || sb_bread(sb, block, &b)) {
             ext4_err(sb, "cannot read block %u of inode %llu", block, run->inode->ino);
             return;
         }
@@ -711,7 +710,7 @@ static void release_attributes(struct inode* inode) {
     struct buffer b;
 
     if (!ei->file_acl) return;
-    if (sb_bread(inode->sb, ei->file_acl, &b)) return;
+    if (!ext4_is_data(inode->sb, ei->file_acl, 1) || sb_bread(inode->sb, ei->file_acl, &b)) return;
 
     u32* header = (u32*)b.data;     // magic, users
     bool valid = header[0] == EXT4_XATTR_MAGIC;

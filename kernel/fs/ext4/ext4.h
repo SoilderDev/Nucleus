@@ -341,6 +341,7 @@ u64 ext4_group_start(struct super_block* sb, u32 group);
 u32 ext4_base_blocks(struct super_block* sb, u32 group);    // superblock and descriptors there
 int ext4_read_block_bitmap(struct super_block* sb, u32 group, struct buffer* b);
 int ext4_find_zones(struct super_block* sb);
+bool ext4_is_data(struct super_block* sb, u64 block, u32 count);
 
 // ialloc.c
 int ext4_new_inode(struct inode* dir, mode_t mode, struct inode** out);
