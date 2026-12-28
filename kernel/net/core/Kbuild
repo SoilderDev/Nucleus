@@ -1,0 +1,1 @@
+obj-$(CONFIG_INET) += skbuff.o eth.o dev.o dev_ioctl.o rtnetlink.o net_sysfs.o sock.o filter.o
