@@ -264,11 +264,18 @@ static int read_layout(struct super_block* sb, const struct boot_sector* boot) {
     struct exfat_sb* sbi = EXFAT_SB(sb);
     cstr name = sb->bdev->dev.name;
 
-    for (u32 i = 0; i < sizeof(boot->zeros); i++) {
-        if (boot->zeros[i]) return -EINVAL;
-    }
+    bool found = !memcmp(boot->name, "EXFAT   ", 8) && boot->signature == 0xAA55;
 
-    if (memcmp(boot->name, "EXFAT   ", 8) || boot->signature != 0xAA55) return -EINVAL;
+    // What FAT has here, so that nobody takes it for that
+    for (u32 i = 0; i < sizeof(boot->zeros); i++)
+        found = found && !boot->zeros[i];
+
+    if (!found) {
+        if (!(sb->flags & SB_SILENT))
+            pr_err("exfat: %s: no exFAT file system found\n", name);
+
+        return -EINVAL;
+    }
 
     if (boot->sector_bits < 9 || boot->sector_bits > 12 || boot->cluster_bits > 25 - boot->sector_bits ||
         boot->revision >> 8 != 1 || !boot->fats || boot->fats > 2) {

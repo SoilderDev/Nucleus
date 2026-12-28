@@ -436,7 +436,7 @@ static int do_mount(cstr source, cstr target, cstr fstype, u32 flags, void* data
     mnt->sb = sb;
     mnt->id = next_mount_id++;
     mnt->source = kstrdup(source && *source ? source : "none");
-    mnt->flags = flags;
+    mnt->flags = flags & ~MS_SILENT;
     mnt->root = dget(sb->root);
 
     if (target) {
@@ -514,7 +514,7 @@ int vfs_remount(cstr target, u32 flags, void* data) {
         result = remount_sb(path.mnt->sb, flags, data);
 
     if (!result)
-        path.mnt->flags = flags & ~(MS_REMOUNT | MS_BIND);
+        path.mnt->flags = flags & ~(MS_REMOUNT | MS_BIND | MS_SILENT);
 
     mutex_unlock(&mount_mutex);
 

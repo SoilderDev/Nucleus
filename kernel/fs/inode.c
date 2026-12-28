@@ -336,7 +336,7 @@ int mount_bdev(struct file_system_type* type, u32 flags, cstr source, void* data
     }
 
     sb->dev = st.rdev;
-    sb->flags = SB_PRUNE | (read_only ? SB_RDONLY : 0);
+    sb->flags = SB_PRUNE | (read_only ? SB_RDONLY : 0) | (flags & MS_SILENT ? SB_SILENT : 0);
     result = fill_super(sb, data);
 
     if (result) {

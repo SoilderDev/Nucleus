@@ -64,7 +64,9 @@ static int check_super(struct super_block* sb, const struct ext1_super* es) {
     cstr name = sb->bdev->dev.name;
 
     if (es->magic != EXT1_SUPER_MAGIC) {
-        pr_err("ext: %s: no ext file system found\n", name);
+        if (!(sb->flags & SB_SILENT))
+            pr_err("ext: %s: no ext file system found\n", name);
+
         return -EINVAL;
     }
 

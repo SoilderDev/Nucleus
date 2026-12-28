@@ -75,6 +75,7 @@ static inline u32 encode_dev(dev_t dev) {
 #define MS_NOATIME     1024
 #define MS_NODIRATIME  2048
 #define MS_BIND        4096         // only together with MS_REMOUNT
+#define MS_SILENT      (1 << 15)    // no message if the type is wrong
 #define MS_RELATIME    (1 << 21)
 #define MS_STRICTATIME (1 << 24)
 
@@ -306,6 +307,7 @@ struct super_block {
 #define SB_FIXED_OWNER 4            // new files do not belong to who makes them
 #define SB_DIR_GROUP   8            // they get the group of the directory
 #define SB_NO_HOLES    16
+#define SB_SILENT      32           // `mount` is only trying which type it is
 
 // inode->state
 #define I_HASHED  1

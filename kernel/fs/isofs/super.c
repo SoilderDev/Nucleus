@@ -305,7 +305,7 @@ static int fill_super(struct super_block* sb, cstr options) {
     if (!error) {
         error = read_descriptors(sb, &primary, &joliet);
 
-        if (error == -EINVAL)
+        if (error == -EINVAL && !(sb->flags & SB_SILENT))
             pr_err("isofs: %s: no ISO 9660 file system found\n", sb->bdev->dev.name);
     }
 

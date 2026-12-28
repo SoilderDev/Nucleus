@@ -90,6 +90,8 @@ All `inode_operations` and `iterate` are normally called with `vfs_lock` held, `
 | `mark_inode_dirty` | Has `write_inode` called later |
 | `generic_file_fops`, `generic_mapping_ops` | Regular files, through the [page cache](block.md#the-page-cache). You only translate positions in the file to blocks |
 
+If the disk has another filesystem, return `-EINVAL`, and log that only without `SB_SILENT`: `mount` tries all types if it was not given one.
+
 `evict_inode` is called for an inode that is no longer used. If its `nlink` is 0, free its blocks there. It can run in any thread, without `vfs_lock`.
 
 `sync_fs` is for a filesystem with a journal: it writes what is not on the disk yet. If freed blocks can be used again only after that, `reclaim_space` does the same when the disk is full, and says whether to try once more.

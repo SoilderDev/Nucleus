@@ -375,7 +375,9 @@ static int read_layout(struct super_block* sb, const struct boot_sector* boot) {
     cstr damage = find_damage(boot);
 
     if (damage) {
-        pr_err("fat: %s: no FAT file system found: %s\n", name, damage);
+        if (!(sb->flags & SB_SILENT))
+            pr_err("fat: %s: no FAT file system found: %s\n", name, damage);
+
         return -EINVAL;
     }
 

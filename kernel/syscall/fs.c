@@ -559,7 +559,7 @@ SYSCALL_DEFINE5(mount, const char*, source, const char*, target, const char*, ty
         flags |= MS_RELATIME;
 
     flags &= MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_SYNCHRONOUS | MS_REMOUNT | MS_BIND | MS_NOATIME |
-             MS_NODIRATIME | MS_RELATIME | MS_STRICTATIME;
+             MS_NODIRATIME | MS_RELATIME | MS_STRICTATIME | MS_SILENT;
 
     // Options of the file system. All of ours use text.
     char* options = NULL;

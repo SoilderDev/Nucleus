@@ -411,12 +411,16 @@ static int check_super(struct super_block* sb, struct ext4_super* es) {
     cstr name = sb->bdev->dev.name, type = sb->type->name;
 
     if (es->magic != EXT4_SUPER_MAGIC) {
-        pr_err("%s: %s: no such file system found\n", type, name);
+        if (!(sb->flags & SB_SILENT))
+            pr_err("%s: %s: no such file system found\n", type, name);
+
         return -EINVAL;
     }
 
     if (!is_type(type, es)) {
-        pr_info("%s: %s: has features of a newer version, or no journal\n", type, name);
+        if (!(sb->flags & SB_SILENT))
+            pr_info("%s: %s: has features of a newer version, or no journal\n", type, name);
+
         return -EINVAL;
     }
 
