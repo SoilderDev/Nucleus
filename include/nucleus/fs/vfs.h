@@ -328,6 +328,7 @@ struct inode {
     u32 mappings;       // memory areas that show this file
     struct page_mapping* mapping;   // cached contents
     u32 state;          // I_*, protected by inode_lock like the next lines
+    u32 writers;        // how many of `count` only write it back
     u64 key;
     struct list_head hash_node;
     u64 dirtied;        // tick
@@ -426,6 +427,9 @@ int sb_set_blocksize(struct super_block* sb, u32 size);
 // Inodes in memory, found by a number that their file system chooses. ilookup()
 // returns a reference or NULL. New ones can only appear with vfs_lock held.
 struct inode* ilookup(struct super_block* sb, u64 key);
+// For threads that write inodes back. Whoever deletes a file waits for them.
+struct inode* ilookup_writer(struct super_block* sb, u64 key);
+void iput_writer(struct inode* inode);
 void insert_inode_hash(struct inode* inode, u64 key);
 void rehash_inode(struct inode* inode, u64 key);
 

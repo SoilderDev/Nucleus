@@ -58,14 +58,16 @@ static bool is_freeing(struct super_block* sb, u64 key) {
     return freeing;
 }
 
-struct inode* ilookup(struct super_block* sb, u64 key) {
+static struct inode* lookup(struct super_block* sb, u64 key, bool writer) {
     for (;;) {
         u64 flags = lock_acquire_irqsave(&inode_lock);
         struct inode* inode = find_locked(sb, key);
         bool freeing = inode && (inode->state & I_FREEING);
 
-        if (inode && !freeing)
+        if (inode && !freeing) {
             ihold(inode);
+            inode->writers += writer;
+        }
 
         lock_release_irqrestore(&inode_lock, flags);
 
@@ -74,6 +76,14 @@ struct inode* ilookup(struct super_block* sb, u64 key) {
         // It is being written, and can be read again after that
         wait_event(inode_gone, !is_freeing(sb, key));
     }
+}
+
+struct inode* ilookup(struct super_block* sb, u64 key) {
+    return lookup(sb, key, false);
+}
+
+struct inode* ilookup_writer(struct super_block* sb, u64 key) {
+    return lookup(sb, key, true);
 }
 
 void insert_inode_hash(struct inode* inode, u64 key) {
@@ -140,6 +150,7 @@ void writeback_inodes(u64 before) {
             // iput() writes those that are about to go
             if (!(inode->state & I_FREEING)) {
                 found = ihold(inode);
+                found->writers++;
                 break;
             }
         }
@@ -149,11 +160,20 @@ void writeback_inodes(u64 before) {
         if (!found) return;
 
         write_inode_now(found);
-        iput(found);
+        iput_writer(found);
     }
 }
 
-void iput(struct inode* inode) {
+static bool is_being_deleted(struct super_block* sb, u64 key, struct inode* inode) {
+    u64 flags = lock_acquire_irqsave(&inode_lock);
+    bool result = find_locked(sb, key) == inode && !inode->nlink;
+
+    lock_release_irqrestore(&inode_lock, flags);
+
+    return result;
+}
+
+static void put(struct inode* inode, bool writer) {
     if (!inode) return;
 
     struct super_block* sb = inode->sb;
@@ -170,14 +190,24 @@ void iput(struct inode* inode) {
 
     // With the lock, as ilookup() can find it until the state says otherwise
     u64 flags = lock_acquire_irqsave(&inode_lock);
-    bool last = !__atomic_sub_fetch(&inode->count, 1, __ATOMIC_ACQ_REL);
+    u32 left = __atomic_sub_fetch(&inode->count, 1, __ATOMIC_ACQ_REL);
+    u64 key = inode->key;
 
-    if (last)
+    inode->writers -= writer;
+
+    // Whoever writes it back deletes it after that. Its room should be free when this
+    // returns. But the writer may need the journal, which waits for those who change it.
+    bool wait = left && left == inode->writers && !inode->nlink && !writer && !current->journal;
+
+    if (!left)
         inode->state |= I_FREEING;
 
     lock_release_irqrestore(&inode_lock, flags);
 
-    if (!last) return;
+    if (wait)
+        wait_event(inode_gone, !is_being_deleted(sb, key, inode));
+
+    if (left) return;
 
     if (inode->mapping && inode->nlink)
         filemap_write_and_wait(inode->mapping, 0, UINT64_MAX);
@@ -198,6 +228,14 @@ void iput(struct inode* inode) {
     lock_release_irqrestore(&inode_lock, flags);
     wake_up_all(&inode_gone);
     kfree(inode);
+}
+
+void iput(struct inode* inode) {
+    put(inode, false);
+}
+
+void iput_writer(struct inode* inode) {
+    put(inode, true);
 }
 
 bool has_deleted_inodes(struct super_block* sb) {

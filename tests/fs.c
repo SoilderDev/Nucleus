@@ -439,6 +439,31 @@ static void test_full(void) {
     free(block);
 }
 
+// The room of a deleted file is free at once, even if it is just being written back
+static void test_delete_during_sync(void) {
+    struct statfs before, s;
+    int late = 0;
+
+    CHECK(write_file(at("short"), 200 * KB, 1, 200 * KB) && !unlink(at("short")) && !statfs(root, &before));
+
+    pid_t pid = fork();
+
+    if (!pid) {
+        for (;;)
+            sync();
+    }
+
+    for (int i = 0; i < 100; i++) {
+        CHECK(write_file(at("short"), 200 * KB, i, 200 * KB));
+        usleep(i * 37 % 3000);
+        CHECK(!unlink(at("short")) && !statfs(root, &s));
+        late += s.f_bfree != before.f_bfree;
+    }
+
+    CHECK(late == 0);
+    CHECK(!kill(pid, SIGKILL) && waitpid(pid, NULL, 0) == pid);
+}
+
 // Several programs at once, that write, move and delete
 static void test_parallel(void) {
     pid_t pids[6];
@@ -721,6 +746,7 @@ static void run(const char* partition, const char* fs) {
     test_times();
     test_parallel();
     test_full();
+    test_delete_during_sync();
 
     if (is_ext) test_ext();
     else test_fat();

@@ -756,12 +756,12 @@ static int write_log(struct journal* j, struct transaction* t) {
 static void write_ordered(struct journal* j, struct transaction* t) {
     for (struct ordered_inode* o = t->ordered; o && !is_aborted(j); o = o->next) {
         // If it is not in memory any more, it has been written
-        struct inode* inode = ilookup(j->sb, o->ino);
+        struct inode* inode = ilookup_writer(j->sb, o->ino);
 
         if (inode && inode->mapping)
             filemap_write_and_wait(inode->mapping, 0, UINT64_MAX);
 
-        iput(inode);
+        iput_writer(inode);
     }
 }
 
