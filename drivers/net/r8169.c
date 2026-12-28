@@ -490,7 +490,7 @@ static int rtl_poll(struct nic* nic, int budget) {
     int work = 0;
 
     while (nic->tx_clean != next) {
-        if (__atomic_load_n(&tx[nic->tx_clean % nic->tx_count].status, __ATOMIC_ACQUIRE) & DESC_OWN) break;
+        if (__atomic_load_n(&tx[nic_tx_oldest(nic)].status, __ATOMIC_ACQUIRE) & DESC_OWN) break;
 
         nic_tx_done(nic);
     }
@@ -543,7 +543,7 @@ static netdev_tx_t rtl_xmit(struct nic* nic, struct sk_buff* skb) {
     u32 slot = nic->tx_next % nic->tx_count;
     struct rtl_desc* desc = &((struct rtl_desc*)nic->tx_ring)[slot];
     u64 dma;
-    u32 length = nic_tx_map(nic, skb, min_length(nic, skb), &dma);
+    u32 length = nic_tx_map(nic, skb, 0, min_length(nic, skb), &dma);
 
     if (!length) return NETDEV_TX_OK;
 

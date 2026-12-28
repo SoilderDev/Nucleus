@@ -163,6 +163,7 @@ static int peer(void) {
 
 static int lossy;
 static long mbytes = 32;
+static int mtu; // for cards that do not get it from the other end
 
 static long transfer(const char* to, unsigned long up, unsigned long down, unsigned seed) {
     union addr a = mk(to);
@@ -317,6 +318,8 @@ static void setup(void) {
     CHECK(!ioctl(fd, SIOCSIFFLAGS, &r));
     struct in6_ifreq_ r6 = { mk(OWN6).v6.sin6_addr, 64, if_nametoindex("eth0") };
     CHECK(!ioctl(fd6, SIOCSIFADDR, &r6));
+    // While it runs, so that it has to start again with other buffers
+    if (mtu) { r = (struct ifreq) { .ifr_name = "eth0", .ifr_mtu = mtu }; CHECK(!ioctl(fd, SIOCSIFMTU, &r)); }
     close(fd); close(fd6);
 
     // The address is ours after nobody has objected
@@ -386,6 +389,7 @@ int main(int argc, char** argv) {
     read(fd, line, sizeof(line) - 1);
     if ((p = strstr(line, "lossy="))) lossy = atoi(p + 6);
     if ((p = strstr(line, "mbytes="))) mbytes = atoi(p + 7);
+    if ((p = strstr(line, "mtu="))) mtu = atoi(p + 4);
     if ((p = strstr(line, "only="))) { argv[1] = strtok(p + 5, " \n"); argc = 2; run_tests(tests, 1, 1, argv); } else argc = 1;
     int bad = run_tests(tests, sizeof(tests) / sizeof(*tests), argc, argv);
     show("/proc/net/dev");

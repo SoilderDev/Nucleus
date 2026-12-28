@@ -2,3 +2,6 @@ obj-$(CONFIG_INET) += loopback.o
 obj-$(CONFIG_NIC_RINGS) += nic.o
 obj-$(CONFIG_VIRTIO_NET) += virtio_net.o
 obj-$(CONFIG_R8169) += r8169.o r8125.o
+obj-$(CONFIG_E1000_HW) += e1000_hw.o
+obj-$(CONFIG_E1000) += e1000.o
+obj-$(CONFIG_IGB) += igb.o

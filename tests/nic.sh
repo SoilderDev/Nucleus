@@ -22,7 +22,7 @@ if [ ! "$NIC_INSIDE" ]; then
 
     if [ ! "$ISO" ]; then
         [ "$NETEM" ] && lossy=1
-        make -j"$(nproc)" iso INITRAMFS="$OUT/root" CMDLINE="console=ttyS0 lossy=${lossy:-0} mbytes=${MBYTES:-32} $CMDLINE" \
+        make -j"$(nproc)" iso INITRAMFS="$OUT/root" CMDLINE="console=ttyS0 lossy=${lossy:-0} mbytes=${MBYTES:-32} mtu=${MTU:-0} $CMDLINE" \
             >"$OUT/make.log" 2>&1 || { tail -20 "$OUT/make.log"; exit 1; }
         cp build/kernel.iso "$OUT/kernel.iso"
         ISO=$OUT/kernel.iso

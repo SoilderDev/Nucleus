@@ -138,8 +138,8 @@ void nic_receive(struct nic* nic, const void* data, u32 length, bool checked) {
     netif_receive_skb(skb);
 }
 
-u32 nic_tx_map(struct nic* nic, struct sk_buff* skb, u32 min, u64* dma) {
-    u32 slot = nic->tx_next % nic->tx_count;
+u32 nic_tx_map(struct nic* nic, struct sk_buff* skb, u32 extra, u32 min, u64* dma) {
+    u32 slot = (nic->tx_next + extra) % nic->tx_count;
     u32 length = skb->len > min ? skb->len : min;
 
     // It can stay in the ring for long, and its socket must not wait for that
@@ -188,13 +188,15 @@ void nic_tx_advance(struct nic* nic, u32 slots, u32 need) {
 }
 
 void nic_tx_done(struct nic* nic) {
-    struct sk_buff** skb = &nic->tx_skbs[nic->tx_clean % nic->tx_count];
+    u32 slot = nic_tx_oldest(nic);
+    u32 slots = nic->tx_extra[nic->tx_clean % nic->tx_count] ? 2 : 1;
 
-    if (*skb)
-        kfree_skb(*skb);
+    if (nic->tx_skbs[slot])
+        kfree_skb(nic->tx_skbs[slot]);
 
-    *skb = NULL;
-    __atomic_store_n(&nic->tx_clean, nic->tx_clean + 1, __ATOMIC_RELEASE);
+    nic->tx_skbs[slot] = NULL;
+    nic->tx_extra[nic->tx_clean % nic->tx_count] = false;
+    __atomic_store_n(&nic->tx_clean, nic->tx_clean + slots, __ATOMIC_RELEASE);
 }
 
 void nic_tx_wake(struct nic* nic, u32 need) {
@@ -472,6 +474,7 @@ struct nic* nic_alloc(struct pci_dev* pdev, const struct nic_ops* ops, usize siz
     nic->pdev = pdev;
     nic->dev = dev;
     nic->dma_mask = DMA_BIT_MASK(64);
+    nic->irq_types = PCI_IRQ_ALL_TYPES;
     nic->speed = -1;
     nic->rx_max = NIC_RX_COUNT;
     nic->tx_count = NIC_TX_COUNT;
@@ -509,7 +512,7 @@ int nic_register(struct nic* nic) {
     struct pci_dev* pdev = nic->pdev;
     const u8* mac = nic->dev->dev_addr;
 
-    if (pci_alloc_irq_vectors(pdev, 1, 1, PCI_IRQ_ALL_TYPES) < 1) {
+    if (pci_alloc_irq_vectors(pdev, 1, 1, nic->irq_types) < 1) {
         pr_err("%s %s: it has no interrupt\n", nic->ops->name, pdev->dev.name);
         return -EIO;
     }

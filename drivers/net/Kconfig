@@ -22,4 +22,27 @@ config R8169
 	  or RTL8169 (1 Gbit/s), RTL810x or RTL8139C+ (100 Mbit/s). These are
 	  on most mainboards. The older RTL8139 without a C+ does not work.
 
+# What both drivers for cards from Intel share
+config E1000_HW
+	bool
+	select NIC_RINGS
+
+config E1000
+	bool "Intel network cards, 1 Gbit/s"
+	default y
+	select E1000_HW
+	help
+	  Cards with an 82540, 82541, 82545 to 82547, 82571 to 82574 or
+	  82583, and the network part of chipsets: 82567, 82577 to 82579 and
+	  I217 to I219. Virtual machines have often one of these: QEMU,
+	  VirtualBox and VMware.
+
+config IGB
+	bool "Intel network cards, 1 and 2.5 Gbit/s, newer"
+	default y
+	select E1000_HW
+	help
+	  Cards with an 82575, 82576, 82580, I350, I210 or I211 (1 Gbit/s),
+	  or with an I225 or I226 (2.5 Gbit/s).
+
 endmenu

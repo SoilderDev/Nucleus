@@ -56,6 +56,7 @@ struct nic {
     u16 port;
     cstr model;
     u64 dma_mask;
+    u32 irq_types;                  // PCI_IRQ_*
     struct napi_struct napi;
     struct work_struct reset_work;
     bool running, gone;
@@ -71,6 +72,7 @@ struct nic {
     u32 rx_max, tx_count;           // sizes of the rings, powers of two; a driver can make them smaller
 
     struct sk_buff* tx_skbs[NIC_TX_COUNT];
+    bool tx_extra[NIC_TX_COUNT];    // the slot says something about the packet in the next one
     struct nic_pool tx_copies;
     // These only grow. The first one belongs to xmit(), the other one to poll().
     u32 tx_next, tx_clean;
@@ -125,13 +127,20 @@ static inline u32 nic_tx_room(struct nic* nic) {
                             __atomic_load_n(&nic->tx_clean, __ATOMIC_ACQUIRE));
 }
 
-// Puts a packet into the slot `tx_next`, and returns how many bytes there are to send, at
-// least `min`. Returns 0 if it cannot be sent; it is freed then.
-u32 nic_tx_map(struct nic* nic, struct sk_buff* skb, u32 min, u64* dma);
+// Puts a packet into the slot `tx_next`, or behind `extra` others. Returns how many bytes there
+// are to send, at least `min`, or 0 if it cannot be sent; it is freed then.
+u32 nic_tx_map(struct nic* nic, struct sk_buff* skb, u32 extra, u32 min, u64* dma);
 // After the descriptors were written: moves on, and stops the queue if there may be less than
 // `need` slots for the next packet
 void nic_tx_advance(struct nic* nic, u32 slots, u32 need);
-// In poll(): the slot tx_clean was sent
+// In poll(): the slot whose descriptor says if the oldest packet was sent
+static inline u32 nic_tx_oldest(struct nic* nic) {
+    u32 slot = nic->tx_clean % nic->tx_count;
+
+    return nic->tx_extra[slot] ? (slot + 1) % nic->tx_count : slot;
+}
+
+// And it was sent
 void nic_tx_done(struct nic* nic);
 void nic_tx_wake(struct nic* nic, u32 need);
 
