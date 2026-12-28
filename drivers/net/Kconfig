@@ -9,4 +9,17 @@ config VIRTIO_NET
 	  The network card of virtual machines (virtio-net-pci in QEMU).
 	  It appears as eth0.
 
+# What the drivers of real cards share
+config NIC_RINGS
+	bool
+
+config R8169
+	bool "Realtek network cards"
+	default y
+	select NIC_RINGS
+	help
+	  Cards and mainboards with an RTL8125 (2.5 Gbit/s), RTL8111, RTL8168
+	  or RTL8169 (1 Gbit/s), RTL810x or RTL8139C+ (100 Mbit/s). These are
+	  on most mainboards. The older RTL8139 without a C+ does not work.
+
 endmenu

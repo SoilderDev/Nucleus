@@ -60,4 +60,4 @@ timeout "${TIMEOUT:-100}" qemu-system-x86_64 -machine q35 -m 512M -smp "${SMP:-4
     -device "${DEVICE:-virtio-net-pci,netdev=net}" "$@" </dev/null || true
 grep -v '^\[' "$OUT/log" || true
 grep -q '^TESTS PASSED' "$OUT/log"
-grep -q 'virtio.*: shut down' "$OUT/log" || { echo "the card was not stopped"; exit 1; }
+grep -q '\(virtio\|r8169\|e1000\|igb\).*: shut down' "$OUT/log" || { echo "the card was not stopped"; exit 1; }
