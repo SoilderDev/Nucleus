@@ -13,7 +13,8 @@ NAME  = Iris
 
 VER_STRING = "$(MAJOR).$(MINOR).$(PATCH)$(if $(EXTRA),-$(EXTRA))"
 VER_NAME   = "$(NAME)"
-VER_BUILD  = "$(shell date)"
+# With SOURCE_DATE_EPOCH, a time in seconds, the same sources always give the same kernel
+VER_BUILD  = "$(shell $(if $(SOURCE_DATE_EPOCH),LC_ALL=C date -u -d @$(SOURCE_DATE_EPOCH),date))"
 
 include build_scripts/config.mk
 include build_scripts/toolchain.mk
