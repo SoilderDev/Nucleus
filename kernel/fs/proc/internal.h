@@ -27,6 +27,10 @@ struct proc_entry {
 
     // For files that can be written. The text ends with a zero.
     int (*write)(struct task_struct* task, char* text, usize size);
+    // Or numbers, which are shown and changed without a function. Then changed() is called.
+    int* value;
+    int count, min, max;            // 0 numbers are one, and without a maximum there is no limit
+    void (*changed)(void);
     bool is_private;                // needs the right to debug the process
 };
 
@@ -71,6 +75,8 @@ extern const struct proc_entry proc_sys_table[];
 
 #define PROC_FILE(n, f) { .name = n, .mode = S_IFREG | 0444, .show = f }
 #define PROC_TEXT(n, t) { .name = n, .mode = S_IFREG | 0444, .text = t }
+#define PROC_INT(n, v, low, high) \
+    { .name = n, .mode = S_IFREG | 0644, .value = v, .min = low, .max = high }
 #define PROC_DIR(n, t)  { .name = n, .mode = S_IFDIR | 0555, .children = t }
 
 #endif // _PROC_FS_INTERNAL_H

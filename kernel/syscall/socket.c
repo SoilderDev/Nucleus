@@ -161,7 +161,7 @@ static usize buffer_size(usize left) {
 
 // Sends one message. Only streams accept what does not fit in the buffer.
 static i64 send_iter(int fd, struct iov_iter* iter, int flags, struct sockaddr* addr, socklen_t len,
-                     struct scm_cookie* scm) {
+                     struct scm_cookie* scm, const void* control, usize control_len) {
     usize size = buffer_size(iter->left);
     u8* buf = kvmalloc(size ? size : 1);
     if (!buf) return -ENOBUFS;
@@ -170,7 +170,8 @@ static i64 send_iter(int fd, struct iov_iter* iter, int flags, struct sockaddr* 
 
     do {
         usize chunk = buffer_size(iter->left);
-        struct socket_msg msg = { .name = addr, .name_len = len, .data = buf, .len = chunk, .flags = flags };
+        struct socket_msg msg = { .name = addr, .name_len = len, .data = buf, .len = chunk, .flags = flags,
+                                  .control = control, .control_len = control_len };
 
         if (scm)
             msg.scm = *scm;
@@ -208,12 +209,26 @@ static i64 recv_iter(int fd, struct iov_iter* iter, struct socket_msg* msg) {
     msg->len = size;
 
     i64 result = vfs_recvmsg(fd, msg);
+    i64 last = result;
+    i64 done = 0;
 
-    if (result > 0) {
-        usize count = (usize)result < size ? (usize)result : size;
+    while (last > 0) {
+        usize count = (usize)last < size ? (usize)last : size;
 
-        if (copy_to_iter(buf, count, iter) < count)
+        if (copy_to_iter(buf, count, iter) < count) {
             result = -EFAULT;
+            break;
+        }
+
+        // Only those who want all of it get more than one buffer
+        if ((msg->flags & (MSG_WAITALL | MSG_PEEK)) != MSG_WAITALL || (usize)last != MESSAGE_SIZE || !iter->left) break;
+
+        done += last;
+        msg->len = size = buffer_size(iter->left);
+        last = vfs_recvmsg(fd, msg);
+
+        if (last >= 0)
+            result = done + last;
     }
 
     kvfree(buf);
@@ -240,7 +255,7 @@ SYSCALL_DEFINE6(sendto, int, fd, const void*, buf, usize, count, int, flags, con
     if (!error && user)
         error = get_address(&address, user, len);
 
-    return error ? error : send_iter(fd, &iter, flags, user ? &address.addr : NULL, user ? len : 0, NULL);
+    return error ? error : send_iter(fd, &iter, flags, user ? &address.addr : NULL, user ? len : 0, NULL, NULL, 0);
 }
 
 SYSCALL_DEFINE6(recvfrom, int, fd, void*, buf, usize, count, int, flags, struct sockaddr*, user, int*, user_len) {
@@ -265,14 +280,6 @@ SYSCALL_DEFINE6(recvfrom, int, fd, void*, buf, usize, count, int, flags, struct 
 }
 
 // Control messages
-
-struct cmsghdr {
-    usize cmsg_len;
-    int cmsg_level;
-    int cmsg_type;
-};
-
-#define CMSG_ALIGN(size) (((size) + 7) & ~7ULL)
 
 static int add_files(struct scm_cookie* scm, const int* fds, usize count) {
     if (!count) return 0;
@@ -342,6 +349,9 @@ static int parse_control(const u8* control, usize size, struct scm_cookie* scm) 
                 memcpy(&scm->creds, data, sizeof(scm->creds));
                 error = check_creds(&scm->creds);
                 break;
+            case SO_TIMESTAMP:
+            case SO_MARK:
+                break;
             default:
                 return -EINVAL;
             }
@@ -362,6 +372,7 @@ static i64 do_sendmsg(int fd, const struct msghdr* user, int flags) {
     struct iovec* iov;
     struct iov_iter iter;
     struct scm_cookie scm = { .creds = current_ucred(), .group = -1 };
+    u8* control = NULL;
 
     if (copy_from_user(&msg, user, sizeof(msg))) return -EFAULT;
     if (msg.msg_iovlen > IOV_MAX) return -EMSGSIZE;
@@ -382,7 +393,7 @@ static i64 do_sendmsg(int fd, const struct msghdr* user, int flags) {
     if (error) return error;
 
     if (msg.msg_control && msg.msg_controllen) {
-        u8* control = kmalloc(msg.msg_controllen);
+        control = kmalloc(msg.msg_controllen);
 
         if (!control)
             error = -ENOBUFS;
@@ -390,12 +401,12 @@ static i64 do_sendmsg(int fd, const struct msghdr* user, int flags) {
             error = -EFAULT;
         else
             error = parse_control(control, msg.msg_controllen, &scm);
-
-        kfree(control);
     }
 
-    i64 result = error ? error : send_iter(fd, &iter, flags, named ? &address.addr : NULL, msg.msg_namelen, &scm);
+    i64 result = error ? error : send_iter(fd, &iter, flags, named ? &address.addr : NULL, msg.msg_namelen, &scm,
+                                          control, control ? msg.msg_controllen : 0);
 
+    kfree(control);
     scm_destroy(&scm);
     kfree(iov);
 
@@ -508,6 +519,11 @@ static i64 do_recvmsg(int fd, struct msghdr* user, int flags) {
 
     if (!error && in.scm.group >= 0)
         error = put_control(&control, SOL_NETLINK, 3 /* NETLINK_PKTINFO */, &in.scm.group, sizeof(in.scm.group));
+
+    const struct cmsghdr* cmsg = NULL;
+
+    while (!error && (cmsg = cmsg_next(in.cmsg, in.cmsg_len, cmsg)))
+        error = put_control(&control, cmsg->cmsg_level, cmsg->cmsg_type, cmsg + 1, cmsg->cmsg_len - sizeof(*cmsg));
 
     if (!error && in.scm.nr_files)
         error = put_files_control(&control, &in.scm, flags & MSG_CMSG_CLOEXEC);

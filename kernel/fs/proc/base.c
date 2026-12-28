@@ -1,6 +1,7 @@
 #include <nucleus/arch/process.h>
 #include <nucleus/mem/pmm.h>
 #include <nucleus/mem/vmalloc.h>
+#include <nucleus/net/inet_sock.h>
 #include <nucleus/net/socket.h>
 #include <nucleus/tty/tty.h>
 #include "internal.h"
@@ -784,6 +785,32 @@ static const struct inode_operations task_iops = { .lookup = task_lookup, .reval
 static const struct file_operations task_fops = { .iterate = task_iterate };
 
 static const struct proc_entry net_table[] = {
+#ifdef CONFIG_INET
+    PROC_FILE("arp", arp_seq_show),
+    PROC_FILE("dev", dev_seq_show),
+    PROC_FILE("dev_mcast", dev_mcast_seq_show),
+    PROC_FILE("icmp", icmp_seq_show),
+    PROC_FILE("igmp", igmp_seq_show),
+#ifdef CONFIG_PACKET
+    PROC_FILE("packet", packet_seq_show),
+#endif
+    PROC_FILE("raw", raw_seq_show),
+    PROC_FILE("route", route_seq_show),
+    PROC_FILE("snmp", snmp_seq_show),
+    PROC_FILE("tcp", tcp_seq_show),
+    PROC_FILE("udp", udp_seq_show),
+#ifdef CONFIG_IPV6
+    PROC_FILE("icmp6", icmp6_seq_show),
+    PROC_FILE("if_inet6", if_inet6_seq_show),
+    PROC_FILE("igmp6", igmp6_seq_show),
+    PROC_FILE("ipv6_route", ipv6_route_seq_show),
+    PROC_FILE("raw6", raw6_seq_show),
+    PROC_FILE("snmp6", snmp6_seq_show),
+    PROC_FILE("sockstat6", inet6_sockstat_show),
+    PROC_FILE("tcp6", tcp6_seq_show),
+    PROC_FILE("udp6", udp6_seq_show),
+#endif
+#endif
 #ifdef CONFIG_NETLINK
     { .name = "netlink", .mode = S_IFREG | 0444, .show = netlink_seq_show },
 #endif

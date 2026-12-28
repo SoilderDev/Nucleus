@@ -24,6 +24,7 @@
 #define MSG_OVERHEAD 512
 #define REPLY_START  4096
 #define REPLY_MAX    (1U << 20)
+#define DUMP_PART    4096           // some programs have no room for more
 
 struct nl_msg {
     struct list_head node;
@@ -300,6 +301,54 @@ static struct nl_msg* handle_request(struct netlink_sock* nl, const struct nlmsg
     return m;
 }
 
+// How much of a long list goes into one datagram: only whole messages
+static usize next_part(const struct nl_msg* m, usize start) {
+    usize end = start;
+
+    while (end < m->length) {
+        usize next = end + NLMSG_ALIGN(((const struct nlmsghdr*)(m->data + end))->nlmsg_len);
+
+        if (next >= m->length)
+            next = m->length;
+        if (next - start > DUMP_PART && end > start) break;
+
+        end = next;
+    }
+
+    return end - start;
+}
+
+// Gives an answer to the socket. The caller holds netlink_mutex. Owns the message.
+static void queue_reply(struct netlink_sock* nl, struct nl_msg* reply) {
+    usize part;
+
+    if (!has_room(nl)) {
+        overrun(nl);
+        kvfree(reply);
+        return;
+    }
+
+    if (reply->length <= DUMP_PART) {
+        enqueue(nl, reply);
+        return;
+    }
+
+    for (usize start = 0; start < reply->length; start += part) {
+        part = next_part(reply, start);
+
+        struct nl_msg* m = new_msg(reply->data + start, part);
+
+        if (!m) {
+            overrun(nl);
+            break;
+        }
+
+        enqueue(nl, m);
+    }
+
+    kvfree(reply);
+}
+
 // One datagram can have several requests
 static int send_to_kernel(struct netlink_sock* nl, const u8* data, usize length) {
     if (!nl->protocol->request) return -ECONNREFUSED;
@@ -331,15 +380,9 @@ static int send_to_kernel(struct netlink_sock* nl, const u8* data, usize length)
 
         if (reply && reply->length) {
             mutex_lock(&netlink_mutex);
-
-            if (has_room(nl)) {
-                enqueue(nl, reply);
-                reply = NULL;
-            } else {
-                overrun(nl);
-            }
-
+            queue_reply(nl, reply);
             mutex_unlock(&netlink_mutex);
+            reply = NULL;
         }
 
         kvfree(reply);

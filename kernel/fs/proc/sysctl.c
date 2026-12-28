@@ -1,3 +1,4 @@
+#include <nucleus/net/inet_sock.h>
 #include <nucleus/net/socket.h>
 #include <nucleus/random.h>
 #include <nucleus/syscall.h>
@@ -168,8 +169,69 @@ static const struct proc_entry net_unix_table[] = {
     { 0 },
 };
 
+#ifdef CONFIG_INET
+static const struct proc_entry net_ipv4_table[] = {
+    PROC_INT("icmp_echo_ignore_all", &net_sysctls.icmp_echo_ignore_all, 0, 1),
+    PROC_INT("icmp_echo_ignore_broadcasts", &net_sysctls.icmp_echo_ignore_broadcasts, 0, 1),
+    PROC_INT("ip_default_ttl", &net_sysctls.ip_default_ttl, 1, 255),
+    PROC_INT("ip_forward", &net_sysctls.ip_forward, 0, 1),
+    { .name = "ip_local_port_range", .mode = S_IFREG | 0644, .value = net_sysctls.local_port_range, .count = 2, .min = 1,
+      .max = 65535 },
+    PROC_INT("ip_unprivileged_port_start", &net_sysctls.unprivileged_port_start, 0, 65535),
+    { .name = "ping_group_range", .mode = S_IFREG | 0644, .value = net_sysctls.ping_group_range, .count = 2 },
+    PROC_TEXT("tcp_available_congestion_control", "cubic\n"),
+    PROC_TEXT("tcp_congestion_control", "cubic\n"),
+    PROC_INT("tcp_fin_timeout", &net_sysctls.tcp_fin_timeout, 1, 3600),
+    PROC_INT("tcp_keepalive_intvl", &net_sysctls.tcp_keepalive_intvl, 1, 32767),
+    PROC_INT("tcp_keepalive_probes", &net_sysctls.tcp_keepalive_probes, 1, 127),
+    PROC_INT("tcp_keepalive_time", &net_sysctls.tcp_keepalive_time, 1, 32767),
+    PROC_INT("tcp_max_syn_backlog", &net_sysctls.tcp_max_syn_backlog, 1, 65535),
+    PROC_INT("tcp_retries2", &net_sysctls.tcp_retries2, 1, 255),
+    PROC_INT("tcp_sack", &net_sysctls.tcp_sack, 0, 1),
+    PROC_INT("tcp_syn_retries", &net_sysctls.tcp_syn_retries, 1, 127),
+    PROC_INT("tcp_synack_retries", &net_sysctls.tcp_synack_retries, 1, 255),
+    PROC_INT("tcp_timestamps", &net_sysctls.tcp_timestamps, 0, 2),
+    PROC_INT("tcp_window_scaling", &net_sysctls.tcp_window_scaling, 0, 1),
+    { 0 },
+};
+
+#ifdef CONFIG_IPV6
+#define CONF6(field, high, func) \
+    { .name = #field, .mode = S_IFREG | 0644, .value = &CONF6_OF.field, .max = high, .changed = func }
+#define CONF6_TABLE(func) \
+    CONF6(accept_dad, 2, func), CONF6(accept_ra, 2, func), CONF6(accept_ra_defrtr, 1, func), \
+    CONF6(accept_ra_pinfo, 1, func), CONF6(addr_gen_mode, 3, func), CONF6(autoconf, 1, func), \
+    CONF6(disable_ipv6, 1, func), CONF6(forwarding, 1, func), CONF6(hop_limit, 255, func), { 0 }
+
+// "all" changes every interface at once, "default" is for those that come later
+#define CONF6_OF net_sysctls.all6
+static const struct proc_entry conf6_all_table[] = { CONF6_TABLE(addrconf_all_changed) };
+#undef CONF6_OF
+#define CONF6_OF net_sysctls.conf6
+static const struct proc_entry conf6_default_table[] = { CONF6_TABLE(NULL) };
+
+static const struct proc_entry net_ipv6_conf_table[] = {
+    PROC_DIR("all", conf6_all_table),
+    PROC_DIR("default", conf6_default_table),
+    { 0 },
+};
+
+static const struct proc_entry net_ipv6_table[] = {
+    PROC_INT("bindv6only", &net_sysctls.bindv6only, 0, 1),
+    PROC_DIR("conf", net_ipv6_conf_table),
+    { 0 },
+};
+#endif
+#endif
+
 static const struct proc_entry net_table[] = {
     PROC_DIR("core", net_core_table),
+#ifdef CONFIG_INET
+    PROC_DIR("ipv4", net_ipv4_table),
+#ifdef CONFIG_IPV6
+    PROC_DIR("ipv6", net_ipv6_table),
+#endif
+#endif
     PROC_DIR("unix", net_unix_table),
     { 0 },
 };

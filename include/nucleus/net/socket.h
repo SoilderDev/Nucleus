@@ -8,11 +8,13 @@
 #define AF_INET   2
 #define AF_INET6  10
 #define AF_NETLINK 16
+#define AF_PACKET  17
 
 #define SOCK_STREAM   1
 #define SOCK_DGRAM    2
 #define SOCK_RAW      3
 #define SOCK_SEQPACKET 5
+#define SOCK_PACKET   10
 #define SOCK_NONBLOCK O_NONBLOCK
 #define SOCK_CLOEXEC  O_CLOEXEC
 
@@ -22,12 +24,16 @@
 
 #define MSG_OOB          0x01
 #define MSG_PEEK         0x02
+#define MSG_DONTROUTE    0x04
 #define MSG_CTRUNC       0x08
 #define MSG_TRUNC        0x20
 #define MSG_DONTWAIT     0x40
 #define MSG_EOR          0x80
 #define MSG_WAITALL      0x100
+#define MSG_CONFIRM      0x800
+#define MSG_ERRQUEUE     0x2000
 #define MSG_NOSIGNAL     0x4000
+#define MSG_MORE         0x8000
 #define MSG_WAITFORONE   0x10000
 #define MSG_CMSG_CLOEXEC 0x40000000
 
@@ -44,6 +50,7 @@
 #define SO_RCVBUF      8
 #define SO_KEEPALIVE   9
 #define SO_OOBINLINE   10
+#define SO_NO_CHECK    11
 #define SO_PRIORITY    12
 #define SO_LINGER      13
 #define SO_REUSEPORT   15
@@ -53,13 +60,22 @@
 #define SO_SNDLOWAT    19
 #define SO_RCVTIMEO    20
 #define SO_SNDTIMEO    21
+#define SO_BINDTODEVICE 25
+#define SO_ATTACH_FILTER 26
+#define SO_DETACH_FILTER 27
 #define SO_TIMESTAMP   29
 #define SO_ACCEPTCONN  30
 #define SO_SNDBUFFORCE 32
 #define SO_RCVBUFFORCE 33
+#define SO_TIMESTAMPNS 35
+#define SO_MARK        36
 #define SO_PROTOCOL    38
 #define SO_DOMAIN      39
+#define SO_LOCK_FILTER 44
+#define SO_INCOMING_CPU 49
+#define SO_COOKIE      57
 #define SO_PEERGROUPS  59
+#define SO_BINDTOIFINDEX 62
 
 #define SCM_RIGHTS      1
 #define SCM_CREDENTIALS 2
@@ -93,6 +109,8 @@ struct scm_cookie {
     i32 group;                      // NETLINK_PKTINFO, or -1
 };
 
+#define SOCKET_CMSG_MAX 256
+
 // A message to send, or room for one to receive. All pointers are to the kernel.
 struct socket_msg {
     struct sockaddr* name;          // NULL: none given, or not wanted
@@ -102,7 +120,23 @@ struct socket_msg {
     int flags;                      // MSG_*
     int out_flags;                  // MSG_TRUNC and the like, for the receiver
     struct scm_cookie scm;
+    const void* control;            // all control messages of the sender, for the family
+    usize control_len;
+    // And those for the receiver, from put_cmsg()
+    usize cmsg_len;
+    u8 cmsg[SOCKET_CMSG_MAX] __attribute__((aligned(8)));
 };
+
+struct cmsghdr {
+    usize cmsg_len;
+    int cmsg_level;
+    int cmsg_type;
+};
+
+#define CMSG_ALIGN(size) (((size) + 7) & ~7ULL)
+// The next message in a buffer, or NULL. Start with NULL. Those with a wrong length end it.
+const struct cmsghdr* cmsg_next(const void* control, usize size, const struct cmsghdr* last);
+void put_cmsg(struct socket_msg* msg, int level, int type, const void* data, usize size);
 
 struct socket;
 
@@ -121,6 +155,7 @@ struct proto_ops {
     short   (*poll)(struct socket* sock, struct file* file, poll_table_t* table);
     int     (*socketpair)(struct socket* a, struct socket* b);
     int     (*ioctl)(struct socket* sock, u64 cmd, void* arg);
+    void    (*options_changed)(struct socket* sock, int name);  // one of those in struct socket
 };
 
 struct socket {
@@ -130,6 +165,7 @@ struct socket {
     const struct proto_ops* ops;
     void* sk;
     struct file* file;              // not counted
+    u64 ino;                        // of its inode
 
     // Options that all families share
     bool passcred;

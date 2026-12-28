@@ -59,6 +59,9 @@ MODULES := \
 	kernel/dev \
 	kernel/block \
 	kernel/net \
+	kernel/net/core \
+	kernel/net/inet \
+	kernel/net/packet \
 	kernel/input \
 	kernel/usb \
 	kernel/scsi \
@@ -67,12 +70,14 @@ MODULES := \
 	kernel/tty \
 	drivers/ata \
 	drivers/input \
+	drivers/net \
 	drivers/nvme \
 	drivers/scsi \
 	drivers/usb \
 	drivers/usb/host \
 	drivers/video \
-	drivers/tty
+	drivers/tty \
+	drivers/virtio
 
 MODULE_OBJS := $(foreach m,$(MODULES),$(BUILD_DIR)/$(m)/$(notdir $(m)).o)
 

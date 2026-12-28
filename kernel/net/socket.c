@@ -1,6 +1,7 @@
 #include <nucleus/kernel.h>
 #include <nucleus/fs/seq_file.h>
 #include <nucleus/mem/slab.h>
+#include <nucleus/net/inet_sock.h>
 #include <nucleus/net/socket.h>
 #include <nucleus/proc/sched.h>
 #include <nucleus/string.h>
@@ -110,6 +111,7 @@ static ssize_t do_recvmsg(struct socket* sock, struct socket_msg* msg) {
     if (!sock->ops->recvmsg) return -EOPNOTSUPP;
 
     msg->out_flags = 0;
+    msg->cmsg_len = 0;
     memset(&msg->scm, 0, sizeof(msg->scm));
     msg->scm.group = -1;
 
@@ -150,7 +152,19 @@ static short sock_poll(struct file* file, poll_table_t* table) {
 static int sock_ioctl(struct file* file, u64 cmd, void* arg) {
     struct socket* sock = file->private_data;
 
-    return sock->ops->ioctl ? sock->ops->ioctl(sock, cmd, arg) : -ENOTTY;
+    int result = sock->ops->ioctl ? sock->ops->ioctl(sock, cmd, arg) : -ENOTTY;
+
+#ifdef CONFIG_INET
+    // Questions about network interfaces can go to any socket
+    if (result == -ENOTTY) {
+        result = dev_ioctl(cmd, arg);
+
+        if (result == -ENOIOCTLCMD)
+            result = -ENOTTY;
+    }
+#endif
+
+    return result;
 }
 
 const struct file_operations socket_fops = {
@@ -182,7 +196,11 @@ static int sock_map(struct socket* sock, int flags) {
     }
 
     file->private_data = sock;
+    sock->ino = inode->ino;
     __atomic_store_n(&sock->file, file, __ATOMIC_RELEASE);
+
+    if (sock->sk && sock->ops->options_changed)
+        sock->ops->options_changed(sock, 0);
 
     int fd = fd_install(file, 0, flags & SOCK_CLOEXEC);
 
@@ -334,6 +352,27 @@ u64 sock_deadline(u64 timeout_ns) {
     return timeout_ns ? timer_ticks() + ns_to_ticks(timeout_ns) : 0;
 }
 
+const struct cmsghdr* cmsg_next(const void* control, usize size, const struct cmsghdr* last) {
+    usize pos = last ? (usize)((const u8*)last - (const u8*)control) + CMSG_ALIGN(last->cmsg_len) : 0;
+
+    if (!control || pos > size || size - pos < sizeof(*last)) return NULL;
+
+    const struct cmsghdr* next = (const struct cmsghdr*)((const u8*)control + pos);
+
+    return next->cmsg_len < sizeof(*next) || next->cmsg_len > size - pos ? NULL : next;
+}
+
+void put_cmsg(struct socket_msg* msg, int level, int type, const void* data, usize size) {
+    struct cmsghdr* header = (struct cmsghdr*)(msg->cmsg + msg->cmsg_len);
+    usize length = sizeof(*header) + size;
+
+    if (CMSG_ALIGN(length) > sizeof(msg->cmsg) - msg->cmsg_len) return;
+
+    *header = (struct cmsghdr) { length, level, type };
+    memcpy(header + 1, data, size);
+    msg->cmsg_len += CMSG_ALIGN(length);
+}
+
 int sock_wait_error(int result, u64 timeout_ns) {
     if (result == -ETIME) return -EAGAIN;
 
@@ -440,6 +479,10 @@ static int sock_setsockopt(struct socket* sock, int name, const void* value, soc
     int number = 0;
     i64 time[2];
 
+    // A name, which can be shorter than a number
+    if (name == SO_BINDTODEVICE && sock->ops->setsockopt)
+        return sock->ops->setsockopt(sock, SOL_SOCKET, name, value, len);
+
     if (len < sizeof(number)) return -EINVAL;
 
     memcpy(&number, value, sizeof(number));
@@ -533,6 +576,10 @@ int vfs_setsockopt(int fd, int level, int name, const void* value, socklen_t len
 
     result = level == SOL_SOCKET ? sock_setsockopt(sock, name, value, len) :
              sock->ops->setsockopt ? sock->ops->setsockopt(sock, level, name, value, len) : -EOPNOTSUPP;
+
+    if (!result && level == SOL_SOCKET && sock->ops->options_changed)
+        sock->ops->options_changed(sock, name);
+
     fput(file);
 
     return result;
@@ -593,4 +640,7 @@ int vfs_accept4(int fd, struct sockaddr* addr, socklen_t* len, int flags) {
 
 void sockstat_show(struct seq_file* m) {
     seq_printf(m, "sockets: used %u\n", __atomic_load_n(&sockets_used, __ATOMIC_RELAXED));
+#ifdef CONFIG_INET
+    inet_sockstat_show(m);
+#endif
 }

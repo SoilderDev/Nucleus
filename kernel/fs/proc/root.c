@@ -44,6 +44,14 @@ static int show_entry(struct seq_file* m, void* data) {
         return 0;
     }
 
+    if (entry->value) {
+        for (int i = 0; i < entry->count || !i; i++)
+            seq_printf(m, i ? "\t%d" : "%d", entry->value[i]);
+
+        seq_puts(m, "\n");
+        return 0;
+    }
+
     struct task_struct* task = proc_get_task(inode);
     if (!task) return -ESRCH;
 
@@ -71,10 +79,59 @@ static int proc_open(struct inode* inode, struct file* file) {
     return single_open(file, show_entry, inode);
 }
 
+static int write_numbers(const struct proc_entry* entry, const char* text) {
+    int numbers[4];
+    int count = 0, wanted = entry->count ? entry->count : 1;
+
+    if (!capable()) return -EPERM;
+
+    for (;;) {
+        bool negative = false;
+        i64 number = 0;
+
+        while (*text == ' ' || *text == '\t' || *text == '\n')
+            text++;
+
+        if (!*text) break;
+        if (count == wanted) return -EINVAL;
+
+        if (*text == '-') {
+            negative = true;
+            text++;
+        }
+
+        if (*text < '0' || *text > '9') return -EINVAL;
+
+        for (; *text >= '0' && *text <= '9'; text++) {
+            number = number * 10 + *text - '0';
+
+            if (number > 0x7FFFFFFF) return -EINVAL;
+        }
+
+        if (negative)
+            number = -number;
+        if (number < entry->min || (entry->max && number > entry->max)) return -EINVAL;
+
+        numbers[count++] = number;
+    }
+
+    if (!count) return -EINVAL;
+
+    // A range that ends before it starts
+    if (wanted == 2 && (count < 2 ? entry->value[1] : numbers[1]) < numbers[0]) return -EINVAL;
+
+    memcpy(entry->value, numbers, count * sizeof(int));
+
+    if (entry->changed)
+        entry->changed();
+
+    return 0;
+}
+
 static ssize_t proc_write(struct file* file, const void* buf, usize count, off_t* pos) {
     const struct proc_entry* entry = PROC_I(file->inode)->entry;
 
-    if (!entry->write) return -EIO;
+    if (!entry->write && !entry->value) return -EIO;
     if (count > MAX_WRITE) return -EINVAL;
 
     struct task_struct* task = proc_get_task(file->inode);
@@ -87,7 +144,7 @@ static ssize_t proc_write(struct file* file, const void* buf, usize count, off_t
     if (text) {
         memcpy(text, buf, count);
         text[count] = '\0';
-        result = entry->write(task, text, count);
+        result = entry->value ? write_numbers(entry, text) : entry->write(task, text, count);
         kfree(text);
     }
 

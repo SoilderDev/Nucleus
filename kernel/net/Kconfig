@@ -16,4 +16,29 @@ config NETLINK
 	  network configuration (NETLINK_ROUTE), device events
 	  (NETLINK_KOBJECT_UEVENT) and generic netlink.
 
+config INET
+	bool "Network interfaces and TCP/IP"
+	default y
+	depends on NETLINK
+	help
+	  Network interfaces with routes and addresses, IPv4, ICMP, UDP and
+	  TCP, and the loopback interface "lo". The drivers of network cards
+	  need it, and so do many programs that only talk to themselves.
+
+config IPV6
+	bool "IPv6"
+	default y
+	depends on INET
+	help
+	  The successor of IPv4, with addresses that an interface finds on its
+	  own.
+
+config PACKET
+	bool "Packet sockets"
+	default y
+	depends on INET
+	help
+	  Sockets for whole frames. DHCP clients and programs that watch the
+	  network need them.
+
 endmenu

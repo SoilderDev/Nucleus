@@ -31,6 +31,12 @@ struct nlmsghdr {
 #define NLM_F_ROOT     0x100
 #define NLM_F_MATCH    0x200
 #define NLM_F_DUMP     (NLM_F_ROOT | NLM_F_MATCH)
+// For requests that make something new
+#define NLM_F_REPLACE  0x100
+#define NLM_F_EXCL     0x200
+#define NLM_F_CREATE   0x400
+#define NLM_F_APPEND   0x800
+// For answers
 #define NLM_F_CAPPED   0x100
 #define NLM_F_ACK_TLVS 0x200
 
