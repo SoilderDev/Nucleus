@@ -7,3 +7,11 @@ hostname nucleus
 # From here on only warnings and errors on the screen. dmesg still shows everything.
 dmesg -n 5
 clear > /dev/tty1
+
+# The network, if there is any. The DHCP clients wait for their servers in the background.
+if [ -d /sys/class/net/lo ]; then
+    ip link set lo up
+    for card in /sys/class/net/eth*; do
+        [ -e "$card" ] && udhcpc -b -i "${card##*/}" >/dev/null 2>&1 &
+    done
+fi

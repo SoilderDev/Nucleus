@@ -3,3 +3,11 @@
 /bin/busybox --install -s
 mount -a
 hostname nucleus
+
+# The network, if there is any. The DHCP clients wait for their servers in the background.
+if [ -d /sys/class/net/lo ]; then
+    ip link set lo up
+    for card in /sys/class/net/eth*; do
+        [ -e "$card" ] && udhcpc -b -i "${card##*/}" >/dev/null 2>&1 &
+    done
+fi

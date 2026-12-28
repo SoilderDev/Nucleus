@@ -12,12 +12,14 @@ IN A VIRTUAL MACHINE (easiest)
 
 With QEMU:
 
-    qemu-system-x86_64 -machine q35 -cpu max -m 1G -smp 4 -cdrom nucleus.iso
+    qemu-system-x86_64 -machine q35 -cpu max -m 1G -smp 4 \
+        -nic user,model=virtio-net-pci -cdrom nucleus.iso
 
 On Linux, add  -accel kvm  to make it much faster.
 
 In other programs, create a 64-bit machine of the type "Other" with 1 GB of
-memory, and insert nucleus.iso as its CD.
+memory, and insert nucleus.iso as its CD. If you can choose the type of the
+network card, take "virtio".
 
 
 ON A REAL COMPUTER
@@ -77,7 +79,10 @@ GOOD TO KNOW
 - Before you pull out a stick or disk:  umount /mnt
 - A PS/2 or USB mouse works, but only programs that read /dev/input/mice see
   it. Try:  hexdump -C /dev/input/mice
-- There is no network or sound yet.
+- There is a network, but only in a virtual machine with a virtio network
+  card: there are no drivers for real ones yet. It is set up by itself. Try:
+  ip addr ; ping 10.0.2.2 ; wget -O - http://example.org
+- There is no sound yet.
 - If it stops with a "kernel panic", take a photo of the screen. The lines
   above that message are the important ones.
 

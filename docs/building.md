@@ -82,7 +82,7 @@ make test
 
 This boots with [BusyBox](https://busybox.net) as init, shell and tools. There is a shell in the QEMU window, a second one there on Alt+F2, and one in your terminal, where Ctrl-A X quits QEMU. The window types on a [USB keyboard](usb.md) if its drivers are enabled, and on a PS/2 keyboard otherwise. `poweroff` shuts down cleanly. The kernel log is in `build/test/kernel.log`.
 
-An ATA disk with a FAT32 partition on `/mnt/fat` and an ext2 partition on `/mnt/ext2` is attached. It is the file `build/test/disk.img` and keeps its contents until `make clean`.
+A virtio [network card](networking.md) gets its addresses by itself, and reaches the internet through your computer. An ATA disk with a FAT32 partition on `/mnt/fat` and an ext2 partition on `/mnt/ext2` is attached. It is the file `build/test/disk.img` and keeps its contents until `make clean`.
 
 - The first run downloads a static BusyBox to `toolchain/`, with `wget`. Use your own with `BUSYBOX=file`.
 - Creating the disk needs `sfdisk`, `mkfs.fat` (dosfstools 4.2 or newer) and `mkfs.ext2`; the image needs `cpio`.

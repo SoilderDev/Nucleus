@@ -12,7 +12,7 @@ RELEASE_ROOT = $(RELEASE_DIR)/root
 release: $(BUSYBOX)
 	@rm -rf $(RELEASE_DIR)
 	@mkdir -p $(RELEASE_ROOT)
-	@cp -r release/rootfs/. $(RELEASE_ROOT)
+	@cp -r release/rootfs/. tests/rootfs/usr $(RELEASE_ROOT)
 	@cp release/README.txt $(RELEASE_ROOT)
 	$(call add_busybox,$(RELEASE_ROOT))
 	@$(MAKE) --no-print-directory iso INITRAMFS=$(RELEASE_ROOT) ISO_DIR=$(RELEASE_DIR)/iso \
