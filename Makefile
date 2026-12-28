@@ -5,8 +5,8 @@ all: version modules kernel
 ARCH ?= x86_64
 
 MAJOR = 1
-MINOR = 1
-PATCH = 1
+MINOR = 2
+PATCH = 0
 EXTRA =
 NAME  = Kris
 

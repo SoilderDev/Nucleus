@@ -1,12 +1,16 @@
 # Disk filesystems
 
-`kernel/fs/ext2/`, `kernel/fs/fat/`, `kernel/fs/isofs/`
+`kernel/fs/ext4/`, `kernel/fs/ext1/`, `kernel/fs/fat/`, `kernel/fs/exfat/`, `kernel/fs/isofs/`
 
 | Type | Option | For |
 |---|---|---|
-| `ext2` | `EXT2_FS` | ext2, and ext3 that was unmounted cleanly |
+| `ext4` | `EXT4_FS` | ext4, and also ext2 and ext3 |
+| `ext3` | `EXT3_FS` | ext3 |
+| `ext2` | `EXT2_FS` | ext2 |
+| `ext` | `EXT_FS` | The original ext of 1992 |
 | `vfat` | `VFAT_FS` | FAT12, FAT16 and FAT32 with long names |
 | `msdos` | `MSDOS_FS`, off by default | The same with names of 8 and 3 characters only |
+| `exfat` | `EXFAT_FS` | exFAT, on large memory cards and many USB sticks |
 | `iso9660` | `ISO9660_FS` | CDs and DVDs, read-only |
 
 All use the formats and mount options of Linux.
@@ -16,25 +20,31 @@ All use the formats and mount options of Linux.
 Format a partition of a [disk image](block.md#trying-it) on your Linux, or in Nucleus if your initramfs has the tools:
 
 ```sh
-mkfs.ext2 /dev/sda1
+mkfs.ext4 /dev/sda1
 mkfs.vfat -F 32 /dev/sda2
 
 mount /dev/sda1 /mnt
 mount -t vfat -o umask=022 /dev/sda2 /media
 ```
 
-Without `-t`, the `mount` program finds out the type. For ext3, give `-t ext2`.
+Without `-t`, the `mount` program finds out the type.
 
 Unmount before you turn the machine off, or at least call `sync`. Changes are otherwise written after about 30 seconds.
 
-## ext2
+## ext2, ext3 and ext4
+
+`kernel/fs/ext4/` is one driver for all three, as they differ only in features. The type limits what is accepted: `ext2` has no journal, `ext3` has one, and `ext4` takes everything.
 
 | File | Contents |
 |---|---|
 | `super.c` | Mounting, options, `statfs` |
 | `inode.c` | Reading and writing inodes, finding the blocks of a file |
+| `extents.c` | The same for files of ext4, which store ranges of blocks |
 | `balloc.c`, `ialloc.c` | Allocating blocks and inodes |
-| `dir.c`, `namei.c` | Directories, and the operations on them |
+| `dir.c`, `htree.c`, `namei.c` | Directories, their index, and the operations on them |
+| `journal.c` | Changing metadata through the journal |
+| `recovery.c`, `orphan.c` | Repairing after a crash: replaying the journal, then finishing what was being deleted |
+| `checksum.c` | Checksums of metadata |
 | `ioctl.c` | Attributes, for `lsattr` and `chattr` |
 
 - Blocks can have 1, 2 or 4 KiB, inodes 128 bytes or more.
@@ -43,7 +53,35 @@ Unmount before you turn the machine off, or at least call `sync`. Changes are ot
 - `errors=` chooses what happens when the filesystem turns out to be damaged: `continue`, `remount-ro` or `panic`.
 - The superblock is marked while it is mounted for writing, so `e2fsck` notices a crash.
 
-Mounting fails if the filesystem has features that the driver does not know, as ext4 does. The log then shows their bits. Extended attributes, ACLs and quotas are kept but have no effect. Hashed directories work, but are searched from the start, and lose their index when they change.
+Extended attributes and ACLs are kept but have no effect.
+
+### The journal
+
+Changes of metadata are collected in a transaction, which is written to the journal as a whole every 5 seconds (`commit=`), or on `fsync` and `sync`. After a crash, mounting replays the complete transactions, so the filesystem is as it was at the last one. This also happens with a read-only mount, unless you add `noload`.
+
+The contents of files are not in the journal. They are written before the transaction that makes them visible (`data=ordered`), so a file never shows old contents of the disk. `data=writeback` does not wait for them. `data=journal` is treated as `data=ordered`.
+
+Code that changes metadata does so between `ext4_start` and `ext4_stop`, and calls `ext4_dirty` for each block it changes. Everything in between gets to the disk together or not at all. Do not wait for pages of files there, as whoever writes them may be waiting for the journal.
+
+### What is not supported
+
+Mounting fails if the filesystem has one of these, and the log shows the bits of the unknown features:
+
+- Encryption, names that ignore case, data inside inodes (`inline_data`), values of attributes in inodes (`ea_inode`) or protection against multiple mounts (`mmp`)
+- A journal on another device
+- Changes in a fast-commit area that would have to be replayed. Run `e2fsck` first, or mount it on Linux once
+
+With `bigalloc`, quotas, project IDs or `verity`, only a read-only mount works.
+
+## The original ext
+
+`kernel/fs/ext1/` is for disks of 1992 and 1993, before there was ext2. Its type is `ext`, as it was in Linux until version 2.1.21. It has no mount options except `ro`.
+
+- Each file has one time for everything, and there are no types in directories.
+- Files can have up to 2 GiB, and names 255 characters. User and group IDs must fit into 16 bits.
+- Free blocks and inodes are in lists instead of bitmaps, so files become fragmented quickly.
+
+No current Linux can mount or check it. `tests/ext1.c` makes and checks such filesystems. It follows the headers of Linux 1.0, but nothing here was compared with a disk that an original Linux wrote, so work on a copy.
 
 ## FAT
 
@@ -62,6 +100,25 @@ FAT stores no owners or permissions. All files belong to `uid=` and `gid=`, and 
 - `codepage=` is the character set of short names: 437 (the default) or 850.
 - Files can have up to 4 GiB - 1 byte, without holes. There are no links, device files or FIFOs.
 - Times are stored in steps of 2 seconds, as UTC unless you set `time_offset=`.
+
+## exFAT
+
+| File | Contents |
+|---|---|
+| `super.c` | Mounting, options, `statfs` |
+| `balloc.c` | The table and the bitmap of clusters |
+| `dir.c`, `inode.c` | Directory entries, files and their attributes |
+| `upcase.c` | Comparing names, with the table of the disk |
+
+The options `uid=`, `gid=`, `umask=`, `fmask=`, `dmask=` and `time_offset=` and the read-only attribute work as with FAT. What differs:
+
+- Files can have more than 4 GiB. A file that is made longer without writing takes up its space at once, but reads as zeros.
+- Times are exact to 10 milliseconds and stored with their time zone.
+- Dots at the end of a name are dropped, unless you mount with `keep_last_dots`.
+- `errors=` works as with ext4.
+- There is no journal. If it was not unmounted, the log tells you to run `fsck.exfat`.
+
+Filesystems that use the second table (TexFAT) cannot be mounted.
 
 ## ISO 9660
 
@@ -93,8 +150,7 @@ A disc can have up to three kinds of names. The driver takes the first of these 
 
 - No UDF, which Blu-ray discs, some DVDs and the installation images of Windows use.
 - No compressed files (zisofs) on CDs.
-
-- ext4, ext3 with a journal that has to be replayed, and exFAT are not supported.
+- Labels cannot be changed while a filesystem is mounted.
 - The root filesystem is always the initramfs. A program there can mount a disk and `chroot` to it.
 - No `O_DIRECT`, `fallocate`, `FITRIM` or quotas.
 

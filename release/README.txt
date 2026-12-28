@@ -70,7 +70,7 @@ GOOD TO KNOW
 
 - Your disks are not touched unless you mount them yourself. If you do, use
   read-only mode:  mount -o ro /dev/sda1 /mnt
-  FAT and ext2 work. SATA disks and USB sticks appear as /dev/sda and so on,
+  FAT, exFAT, ext2, ext3 and ext4 work. SATA disks and USB sticks appear as /dev/sda and so on,
   also when you plug them in later. NVMe SSDs are /dev/nvme0n1, and their
   partitions /dev/nvme0n1p1. "cat /proc/partitions" lists them all.
 - To read a CD:  mount -t iso9660 -o ro /dev/sr0 /mnt

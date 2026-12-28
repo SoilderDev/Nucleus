@@ -23,7 +23,7 @@ The first build creates `.config` from the defaults. `make menuconfig` edits it.
 | Menu | Options |
 |---|---|
 | Top level | [System call tracing](syscalls.md#tracing), and whether a missing init program is a panic |
-| File systems | [`/proc`](procfs.md), [`/sys`](sysfs.md), [ext2, vfat, msdos](filesystems.md) |
+| File systems | [`/proc`](procfs.md), [`/sys`](sysfs.md), [ext2, ext3, ext4, vfat, exfat and others](filesystems.md) |
 | The others | Partition tables, sockets, fonts, terminals and the hardware drivers |
 
 If you turn off a file system, `mount` reports it as unknown.

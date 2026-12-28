@@ -86,14 +86,14 @@ file->pos_lock → mmap_lock → inode->lock
 tasklist_lock → siglock → wait queue and mutex internals → pi_lock → run queue lock
 mount_mutex → disk->open_mutex → block_lock → vfs_lock → sysfs_lock
 disk->open_mutex, mmap_lock or inode->lock → mapping->write_lock
-mapping->write_lock → ext2 or FAT inode lock → ext2 or FAT superblock lock
+mapping->write_lock → page lock → ext4 handle → orphan_lock → inode lock of a filesystem → its superblock lock
 tty_mutex → vfs_lock
 lock of a USB device → lock of its interface → input_mutex → evdev_mutex
 event_lock of an input device → lock of its driver → lock of the USB controller → urb_list_lock
 pty slave->lock → pty master->lock → terminal driver → tasklist_lock
 ```
 
-`vfs_lock`, `inode->lock`, `pos_lock`, `mmap_lock`, `tty_mutex`, `mount_mutex`, `open_mutex`, `block_lock`, `write_lock`, `input_mutex`, `evdev_mutex` and the locks of ext2, FAT and devices are sleeping mutexes, the others spinlocks. A mutex cannot be taken with a spinlock held. Copying to or from user memory can take `mmap_lock` and `inode->lock`, so never do it with a spinlock, `mmap_lock` or `vfs_lock` held.
+`vfs_lock`, `inode->lock`, `pos_lock`, `mmap_lock`, `tty_mutex`, `mount_mutex`, `open_mutex`, `block_lock`, `write_lock`, `input_mutex`, `evdev_mutex` and the locks of disk filesystems and devices are sleeping mutexes, the others spinlocks. A mutex cannot be taken with a spinlock held. Copying to or from user memory can take `mmap_lock` and `inode->lock`, so never do it with a spinlock, `mmap_lock` or `vfs_lock` held.
 
 `tasklist_lock` protects the relations between tasks and `task->mm`, `siglock` the signal state of a process. Adding or removing a thread takes both, so either is enough to walk the list.
 

@@ -2,9 +2,9 @@
 
 Nucleus is a 64-bit hobby operating system kernel for x86_64, written in C99 and NASM assembly. It boots through the [Limine](https://github.com/limine-bootloader/limine) protocol from BIOS or UEFI firmware, and has been tested in QEMU and on some real hardware.
 
-It runs unmodified x86_64 Linux programs, static or dynamically linked, through a Linux-compatible system call interface. It has a text console with a keyboard, pseudo terminals, `/proc` and `/sys`, so shells and tools such as `ps`, `lsblk` and `gdb` work. It starts from an initramfs and can mount disks with ext2 or FAT. There are no internet protocols yet.
+It runs unmodified x86_64 Linux programs, static or dynamically linked, through a Linux-compatible system call interface. It has a text console with a keyboard, pseudo terminals, `/proc` and `/sys`, so shells and tools such as `ps`, `lsblk` and `gdb` work. It starts from an initramfs and can mount disks with ext2, ext3, ext4, FAT or exFAT. There are no internet protocols yet.
 
-The current version is **1.1.1 (Kris)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
+The current version is **1.2.0 (Kris)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
 
 ## Status
 
@@ -20,7 +20,7 @@ The current version is **1.1.1 (Kris)**. [Versions](CONTRIBUTING.md#versions) ex
 | Executables | ELF64, PIE and non-PIE, static or with an interpreter; `#!` scripts |
 | System calls | 209, with the numbers and structures of x86_64 Linux; see [the list](docs/syscalls.md) |
 | Debugging | `ptrace` for debuggers and tracers, without hardware breakpoints |
-| Filesystems | VFS with mounts, symlinks, permissions, `poll` and `epoll`; `ext2`, `vfat`, `msdos`, `iso9660`, `ramfs`, `devtmpfs`, `devpts`, `proc` and `sysfs` |
+| Filesystems | VFS with mounts, symlinks, permissions, `poll` and `epoll`; `ext4`, `ext3`, `ext2`, `ext`, `vfat`, `msdos`, `exfat`, `iso9660`, `ramfs`, `devtmpfs`, `devpts`, `proc` and `sysfs` |
 | Disks | NVMe SSDs, SATA disks on AHCI controllers with NCQ and hotplug, ATA disks on IDE controllers, USB sticks and disks; GPT and MBR partitions, page cache |
 | CD drives | On SATA, IDE and USB, for reading |
 | Devices | Bus/driver model with PCI, character and misc devices; `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom` |
@@ -79,7 +79,7 @@ The `./run` script starts the first VM. To add a disk, see [Block devices](docs/
 | `kernel/mem/` | Physical, slab and virtual allocators, user address spaces |
 | `kernel/fs/` | VFS, ramfs, devtmpfs, pipes, poll, epoll, eventfd, timerfd |
 | `kernel/fs/proc/`, `kernel/fs/sysfs/` | `/proc` and `/sys` |
-| `kernel/fs/ext2/`, `kernel/fs/fat/`, `kernel/fs/isofs/` | Disk filesystems |
+| `kernel/fs/ext4/`, `kernel/fs/ext1/`, `kernel/fs/fat/`, `kernel/fs/exfat/`, `kernel/fs/isofs/` | Disk filesystems |
 | `kernel/net/` | Sockets: UNIX and netlink |
 | `kernel/tty/` | Terminals, virtual terminals, the system console |
 | `kernel/input/` | Input framework and `/dev/input` |

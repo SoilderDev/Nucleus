@@ -8,7 +8,7 @@
 | [Interrupts, time and ACPI](interrupts.md) | Vectors, IRQ registration, timers, ACPI tables |
 | [SMP](smp.md) | Starting CPUs, running work on them, TLB shootdown |
 | [Virtual filesystem](vfs.md) | Files, paths, mounts, `poll` and `epoll`, writing a filesystem |
-| [Disk filesystems](filesystems.md) | ext2, FAT and ISO 9660: mounting, options, limits |
+| [Disk filesystems](filesystems.md) | ext2, ext3, ext4, FAT, exFAT and ISO 9660: mounting, options, limits |
 | [/proc](procfs.md) | What it contains, adding files |
 | [/sys](sysfs.md) | Devices and their attributes as files, adding files |
 | [Sockets](sockets.md) | UNIX and netlink sockets, adding a protocol family |

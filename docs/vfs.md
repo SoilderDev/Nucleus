@@ -17,7 +17,7 @@ The VFS follows the Linux design, with similar names and numeric constants.
 | `eventpoll.c`, `eventfd.c`, `timerfd.c` | `epoll` and descriptors for events and timers |
 | `seq_file.c` | Files whose text is generated when they are read |
 | `proc/`, `sysfs/` | [`/proc`](procfs.md) and [`/sys`](sysfs.md) |
-| `ext2/`, `fat/` | [Disk filesystems](filesystems.md) |
+| `ext4/`, `ext1/`, `fat/`, `exfat/`, `isofs/` | [Disk filesystems](filesystems.md) |
 
 `vfs_init` mounts a `ramfs` as the root and a `devtmpfs` on `/dev`.
 
@@ -78,7 +78,7 @@ All `inode_operations` and `iterate` are normally called with `vfs_lock` held, `
 
 ### On a disk
 
-`ext2/` and `fat/` are examples. These functions do most of the work:
+`ext1/` is the smallest example. These functions do most of the work:
 
 | Function | Use |
 |---|---|
@@ -91,6 +91,8 @@ All `inode_operations` and `iterate` are normally called with `vfs_lock` held, `
 | `generic_file_fops`, `generic_mapping_ops` | Regular files, through the [page cache](block.md#the-page-cache). You only translate positions in the file to blocks |
 
 `evict_inode` is called for an inode that is no longer used. If its `nlink` is 0, free its blocks there. It can run in any thread, without `vfs_lock`.
+
+`sync_fs` is for a filesystem with a journal: it writes what is not on the disk yet. If freed blocks can be used again only after that, `reclaim_space` does the same when the disk is full, and says whether to try once more.
 
 ## ramfs and devtmpfs
 
