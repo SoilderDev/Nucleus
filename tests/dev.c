@@ -647,6 +647,14 @@ static void test_fb(void) {
     var.xres = 100000;
     n = ioctl(fd, FBIOPUT_VSCREENINFO, &var);
     CHECK(n ? errno == EINVAL : var.xres == width);     // or the only mode that there is
+    // A palette can be set, even if it changes nothing
+    unsigned short red[2] = { 1, 2 }, green[2] = { 3, 4 }, blue[2] = { 5, 6 }, back[2] = { 0 };
+    struct fb_cmap cmap = { 20, 2, red, green, blue, NULL };
+    CHECK(!ioctl(fd, FBIOPUTCMAP, &cmap));
+    cmap.green = back;
+    CHECK(!ioctl(fd, FBIOGETCMAP, &cmap) && back[0] == 3 && back[1] == 4 && red[1] == 2);
+    cmap.red = NULL;
+    CHECK(ioctl(fd, FBIOPUTCMAP, &cmap) && errno == EFAULT);
     close(fd);
     CHECK(slurp("/proc/fb") && !strncmp(buf, "0 ", 2));
 }

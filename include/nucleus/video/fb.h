@@ -69,10 +69,18 @@ struct fb_var_screeninfo {
     u32 reserved[4];
 };
 
+// A palette in the memory of a program
+struct fb_cmap_user {
+    u32 start, len;
+    u16 *red, *green, *blue, *transp;   // the last one can be NULL
+};
+
 _Static_assert(sizeof(struct fb_fix_screeninfo) == 80, "bad fb_fix_screeninfo layout");
 _Static_assert(sizeof(struct fb_var_screeninfo) == 160, "bad fb_var_screeninfo layout");
 
 struct fb_info;
+
+#define FB_CMAP_SIZE 256
 
 // Everything here is optional. A driver without check_var() has a fixed mode.
 struct fb_ops {
@@ -97,6 +105,8 @@ struct fb_info {
     void* par;                      // for the driver
     struct device* parent;          // the hardware, or NULL
 
+    // Only kept for programs that ask for it, as all colors are direct
+    u16 cmap[4][FB_CMAP_SIZE];
     int node;
     bool registered;
     u32 count;

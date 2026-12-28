@@ -328,6 +328,35 @@ static off_t fb_llseek(struct file* file, off_t offset, int whence) {
     return file->pos = base + offset;
 }
 
+// Entries that the palette does not have are ignored, as in Linux
+static int copy_cmap(struct fb_info* info, void* arg, bool put) {
+    struct fb_cmap_user cmap;
+    int result = 0;
+
+    if (copy_from_user(&cmap, arg, sizeof(cmap))) return -EFAULT;
+    if (cmap.len > 0x7FFFFFFF / sizeof(u16)) return -E2BIG;
+    if (cmap.start > 0x7FFFFFFF || (!put && cmap.start >= FB_CMAP_SIZE)) return -EINVAL;
+    if (cmap.start >= FB_CMAP_SIZE) return 0;
+
+    u16* colors[4] = { cmap.red, cmap.green, cmap.blue, cmap.transp };
+    u32 count = cmap.len < FB_CMAP_SIZE - cmap.start ? cmap.len : FB_CMAP_SIZE - cmap.start;
+    usize size = count * sizeof(u16);
+
+    mutex_lock(&info->lock);
+
+    for (int i = 0; i < 4 && !result; i++) {
+        u16* own = &info->cmap[i][cmap.start];
+
+        if (i == 3 && !colors[i]) break;
+        if (put ? copy_from_user(own, colors[i], size) : copy_to_user(colors[i], own, size))
+            result = -EFAULT;
+    }
+
+    mutex_unlock(&info->lock);
+
+    return result;
+}
+
 static int fb_ioctl(struct file* file, u64 cmd, void* arg) {
     struct fb_info* info = file->private_data;
     struct fb_var_screeninfo var;
@@ -373,7 +402,7 @@ static int fb_ioctl(struct file* file, u64 cmd, void* arg) {
         return (u64)arg > 0x7FFFFFFF ? -EINVAL : fb_blank(info, (int)(u64)arg);
     case FBIOGETCMAP:
     case FBIOPUTCMAP:
-        return -EINVAL; // no palettes, all colors are direct
+        return copy_cmap(info, arg, cmd == FBIOPUTCMAP);
     default:
         return -ENOTTY;
     }
