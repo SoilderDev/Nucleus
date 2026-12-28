@@ -24,7 +24,7 @@
 static const char* device;
 static const char* type;
 static char root[64];
-static int is_ext, is_msdos, is_exfat;
+static int is_ext, is_ext1, is_msdos, is_exfat;
 static struct statfs empty;         // the file system before the tests
 
 static const char* at(const char* name) {
@@ -151,7 +151,7 @@ static void test_mount(void) {
     char other[80];
     const char* other_type = is_ext ? "vfat" : "ext2";
 
-    CHECK(!statfs(root, &s) && s.f_type == (is_ext ? 0xEF53 : is_exfat ? 0x2011BAB0 : 0x4D44));
+    CHECK(!statfs(root, &s) && s.f_type == (is_ext1 ? 0x137D : is_ext ? 0xEF53 : is_exfat ? 0x2011BAB0 : 0x4D44));
     CHECK(s.f_bfree && s.f_bfree <= s.f_blocks && s.f_bavail <= s.f_bfree && s.f_bsize >= 512);
     CHECK(!stat(root, &a) && !stat("/", &b) && a.st_dev != b.st_dev && S_ISDIR(a.st_mode) && a.st_nlink >= 2);
     CHECK(!stat(device, &b) && a.st_dev == b.st_rdev);
@@ -273,16 +273,17 @@ static void test_truncate(void) {
     if (is_ext) {
         // Holes, up to where three levels of tables are necessary
         static const off_t places[] = { 13 * KB, 300 * KB, 5 * MB, 70 * MB, 1000 * MB, 5000 * MB };
+        int count = is_ext1 ? 5 : 6;
 
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < count; i++)
             CHECK(pwrite(fd, "hole", 4, places[i]) == 4);
 
-        CHECK(!fstat(fd, &st) && st.st_size == 5000 * MB + 4 && st.st_blocks < 400);
+        CHECK(!fstat(fd, &st) && st.st_size == places[count - 1] + 4 && st.st_blocks < 400);
         close(fd);
         mount_again();
         fd = open(at("cut"), O_RDWR);
 
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < count; i++) {
             char text[4];
             CHECK(pread(fd, text, 4, places[i]) == 4 && !memcmp(text, "hole", 4) && all_zero(fd, places[i] - 100, 100));
         }
@@ -356,7 +357,7 @@ static void test_directories(void) {
         if (entry->d_name[0] == '.') continue;
 
         snprintf(name, sizeof(name), "dir/a/%s", entry->d_name);
-        CHECK(entry->d_type == DT_REG && !unlink(at(name)));
+        CHECK(entry->d_type == (is_ext1 ? DT_UNKNOWN : DT_REG) && !unlink(at(name)));
         seen++;
     }
 
@@ -410,7 +411,7 @@ static void test_times(void) {
     CHECK(!utimensat(AT_FDCWD, at("times"), times, 0) && !stat(at("times"), &a) && a.st_mtime == 1234567890);
     mount_again();
     CHECK(!stat(at("times"), &b) && b.st_mtime == a.st_mtime && b.st_mtim.tv_nsec == a.st_mtim.tv_nsec);
-    CHECK(!is_ext || b.st_atime == 1000000000);
+    CHECK(!is_ext || is_ext1 || b.st_atime == 1000000000);
     CHECK(!unlink(at("times")));
 }
 
@@ -476,36 +477,10 @@ static void test_parallel(void) {
     }
 }
 
-static void test_ext(void) {
-    char target[700], text[1024];
-    struct stat st, other;
-    int flags = 0;
+// The attributes of chattr
+static void test_flags(void) {
+    int fd = open(at("hard"), O_RDONLY), flags = 0;
 
-    // Links
-    CHECK(write_file(at("file"), 100, 1, 100) && !link(at("file"), at("hard")));
-    CHECK(!stat(at("file"), &st) && !stat(at("hard"), &other) && st.st_ino == other.st_ino && st.st_nlink == 2);
-    CHECK(!unlink(at("file")) && has_data(at("hard"), 100, 1) && !stat(at("hard"), &st) && st.st_nlink == 1);
-    memset(target, 't', sizeof(target));
-    target[699] = 0;
-    CHECK(!symlink("hard", at("short")) && !symlink(target, at("long")));
-    CHECK(!mknod(at("fifo"), S_IFIFO | 0600, 0) && !mknod(at("null"), S_IFCHR | 0666, makedev(1, 3)));
-    CHECK(!mknod(at("big"), S_IFBLK | 0600, makedev(259, 70000)));
-    CHECK(!chmod(at("hard"), 04751) && !chown(at("hard"), 70000, 80000) && !chmod(at("hard"), 02751));
-    mount_again();
-    CHECK(has_data(at("short"), 100, 1) && readlink(at("long"), text, sizeof(text)) == 699 && !memcmp(text, target, 699));
-    CHECK(!lstat(at("short"), &st) && S_ISLNK(st.st_mode) && st.st_size == 4);
-    CHECK(!stat(at("fifo"), &st) && S_ISFIFO(st.st_mode));
-    CHECK(!stat(at("null"), &st) && S_ISCHR(st.st_mode) && st.st_rdev == makedev(1, 3));
-    CHECK(!stat(at("big"), &st) && S_ISBLK(st.st_mode) && st.st_rdev == makedev(259, 70000));
-    CHECK(!stat(at("hard"), &st) && st.st_mode == (S_IFREG | 02751) && st.st_uid == 70000 && st.st_gid == 80000);
-
-    // A FIFO keeps its data in memory, also when its inode comes from a disk
-    int fd = open(at("fifo"), O_RDWR);
-    CHECK(write(fd, "pipe", 4) == 4 && read(fd, text, 10) == 4 && !memcmp(text, "pipe", 4));
-    close(fd);
-
-    // Flags
-    fd = open(at("hard"), O_RDONLY);
     CHECK(!ioctl(fd, FS_IOC_GETFLAGS, &flags) && !(flags & FS_IMMUTABLE_FL));
     flags |= FS_IMMUTABLE_FL;
     CHECK(!ioctl(fd, FS_IOC_SETFLAGS, &flags));
@@ -524,6 +499,44 @@ static void test_ext(void) {
     flags ^= FS_APPEND_FL;
     CHECK(!ioctl(fd, FS_IOC_SETFLAGS, &flags));
     close(fd);
+}
+
+static void test_ext(void) {
+    char target[700], text[1024];
+    struct stat st, other;
+    // The first ext has only 16 bits for owners, and 8 for each half of a device number
+    int owner = is_ext1 ? 7000 : 70000, minor = is_ext1 ? 70 : 70000, major = is_ext1 ? 25 : 259;
+
+    // Links
+    CHECK(write_file(at("file"), 100, 1, 100) && !link(at("file"), at("hard")));
+    CHECK(!stat(at("file"), &st) && !stat(at("hard"), &other) && st.st_ino == other.st_ino && st.st_nlink == 2);
+    CHECK(!unlink(at("file")) && has_data(at("hard"), 100, 1) && !stat(at("hard"), &st) && st.st_nlink == 1);
+    memset(target, 't', sizeof(target));
+    target[699] = 0;
+    CHECK(!symlink("hard", at("short")) && !symlink(target, at("long")));
+    CHECK(!mknod(at("fifo"), S_IFIFO | 0600, 0) && !mknod(at("null"), S_IFCHR | 0666, makedev(1, 3)));
+    CHECK(!mknod(at("big"), S_IFBLK | 0600, makedev(major, minor)));
+    CHECK(!chmod(at("hard"), 04751) && !chown(at("hard"), owner, owner + 1) && !chmod(at("hard"), 02751));
+    mount_again();
+    CHECK(has_data(at("short"), 100, 1) && readlink(at("long"), text, sizeof(text)) == 699 && !memcmp(text, target, 699));
+    CHECK(!lstat(at("short"), &st) && S_ISLNK(st.st_mode) && st.st_size == 4);
+    CHECK(!stat(at("fifo"), &st) && S_ISFIFO(st.st_mode));
+    CHECK(!stat(at("null"), &st) && S_ISCHR(st.st_mode) && st.st_rdev == makedev(1, 3));
+    CHECK(!stat(at("big"), &st) && S_ISBLK(st.st_mode) && st.st_rdev == makedev(major, minor));
+    CHECK(!stat(at("hard"), &st) && st.st_mode == (S_IFREG | 02751) && st.st_uid == owner);
+    CHECK(st.st_gid == owner + 1);
+
+    // A FIFO keeps its data in memory, also when its inode comes from a disk
+    int fd = open(at("fifo"), O_RDWR);
+    CHECK(write(fd, "pipe", 4) == 4 && read(fd, text, 10) == 4 && !memcmp(text, "pipe", 4));
+    close(fd);
+
+    if (is_ext1) {
+        FAILS(chown(at("hard"), 70000, 0), EOVERFLOW);
+        FAILS(mknod(at("bigger"), S_IFBLK | 0600, makedev(259, 70000)), EINVAL);
+    } else {
+        test_flags();
+    }
 
     // Directories pass on their group
     CHECK(!mkdir(at("group"), 0755) && !chown(at("group"), 0, 1234) && !chmod(at("group"), 02775));
@@ -688,6 +701,7 @@ static void run(const char* partition, const char* fs) {
     device = partition;
     type = fs;
     is_ext = !strncmp(fs, "ext", 3);
+    is_ext1 = !strcmp(fs, "ext");
     is_msdos = !strcmp(fs, "msdos");
     is_exfat = !strcmp(fs, "exfat");
     snprintf(root, sizeof(root), "/tmp/fs-%s-%s", strrchr(partition, '/') + 1, fs);
@@ -730,7 +744,7 @@ int main(void) {
     } runs[] = {
         { DISK "1", "ext2" }, { DISK "2", "ext2" }, { DISK "3", "vfat" }, { DISK "4", "vfat" }, { DISK "5", "vfat" },
         { DISK "6", "msdos" }, { DISK "7", "ext3" }, { DISK "8", "ext4" }, { DISK "9", "ext4" },
-        { DISK "10", "exfat" }, { DISK "11", "exfat" },
+        { DISK "10", "exfat" }, { DISK "11", "exfat" }, { DISK "12", "ext" },
     };
     char marker[sizeof(MARKER)] = { 0 };
     int fd = open(DISK, O_RDONLY);

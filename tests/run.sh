@@ -23,6 +23,7 @@ rm -rf "$OUT"
 mkdir -p "$ROOT/tests"
 
 cc $CFLAGS -static -no-pie -o "$ROOT/init" tests/init.c &
+cc $CFLAGS -o "$OUT/ext1" tests/ext1.c &
 cc $CFLAGS -static -no-pie -o "$ROOT/tests/static" tests/syscalls.c &
 cc $CFLAGS -static-pie -fPIE -o "$ROOT/tests/static-pie" tests/syscalls.c &
 cc $CFLAGS -pie -fPIE -o "$ROOT/tests/dynamic" tests/syscalls.c &
@@ -72,7 +73,8 @@ PARTITIONS="24 mkfs.ext2 -q -b 1024
 96 mkfs.ext4 -q -b 4096
 48 mkfs.ext4 -q -b 1024
 24 mkfs.exfat -q -c 512
-48 mkfs.exfat -q -c 32K"
+48 mkfs.exfat -q -c 32K
+24 $OUT/ext1 mkfs"
 FS_DISK=
 DISKS=${DISKS:-ahci ide}
 PATH=$PATH:/usr/sbin:/sbin
@@ -150,6 +152,7 @@ if [ "$FS_DISK" ]; then
         dd if="$FS_DISK" of="$FS_DISK.$number" bs=1M skip="$start" count="$size" status=none
 
         case $format in
+        *ext1*) check="$OUT/ext1 fsck" ;;
         *ext*) check="e2fsck -fn" ;;
         *exfat*) check="fsck.exfat -n" ;;
         *) check="fsck.fat -n" ;;
