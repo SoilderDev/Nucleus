@@ -1,3 +1,4 @@
+#include <nucleus/util/utf.h>
 #include "fat.h"
 
 // The upper halves of the DOS code pages: which characters they are, and which
@@ -90,38 +91,14 @@ u8 fat_lower(const struct fat_codepage* page, u8 c) {
 // Names of programs in UTF-16, as they are on the disk. Returns the length, or
 // an error for what is no valid text.
 int fat_name_to_utf16(struct fat_sb* sbi, cstr name, u16* out, usize max) {
-    const u8* in = (const u8*)name;
     usize length = 0;
 
-    while (*in) {
-        u32 c = *in++;
+    if (sbi->utf8) return utf8_to_utf16(name, out, max);
 
-        if (sbi->utf8 && c >= 0x80) {
-            int more = c >= 0xF0 && c < 0xF8 ? 3 : c >= 0xE0 ? 2 : 1;
+    for (; *name; name++) {
+        if (length == max) return -ENAMETOOLONG;
 
-            if (c < 0xC2 || c >= 0xF5) return -EINVAL;
-
-            c &= 0x3F >> more;
-
-            for (int i = 0; i < more; i++) {
-                if ((*in & 0xC0) != 0x80) return -EINVAL;
-
-                c = c << 6 | (*in++ & 0x3F);
-            }
-
-            // Longer than necessary, a surrogate, or not a character
-            if ((more == 2 && c < 0x800) || (more == 3 && c < 0x10000) || (c >= 0xD800 && c < 0xE000) || c > 0x10FFFF)
-                return -EINVAL;
-        }
-
-        if (length + (c >= 0x10000 ? 2 : 1) > max) return -ENAMETOOLONG;
-
-        if (c >= 0x10000) {
-            out[length++] = 0xD800 | (c - 0x10000) >> 10;
-            out[length++] = 0xDC00 | ((c - 0x10000) & 0x3FF);
-        } else {
-            out[length++] = c;
-        }
+        out[length++] = (u8)*name;
     }
 
     return length;
@@ -131,33 +108,15 @@ int fat_name_to_utf16(struct fat_sb* sbi, cstr name, u16* out, usize max) {
 usize fat_utf16_to_name(struct fat_sb* sbi, const u16* in, usize count, char* out, usize size) {
     usize length = 0;
 
+    if (sbi->utf8) return utf16_to_utf8(in, count, out, size);
+
     for (usize i = 0; i < count; i++) {
-        u32 c = in[i];
-        char text[4];
-        usize bytes = 1;
+        bool pair = in[i] >= 0xD800 && in[i] < 0xDC00 && i + 1 < count && in[i + 1] >= 0xDC00 && in[i + 1] < 0xE000;
 
-        if (c >= 0xD800 && c < 0xDC00 && i + 1 < count && in[i + 1] >= 0xDC00 && in[i + 1] < 0xE000)
-            c = 0x10000 + ((c & 0x3FF) << 10 | (in[++i] & 0x3FF));
-        else if (c >= 0xD800 && c < 0xE000)
-            c = 0xFFFD;
+        if (length + 1 >= size) return 0;
 
-        if (c < 0x80) {
-            text[0] = c;
-        } else if (!sbi->utf8) {
-            text[0] = c < 0x100 ? c : '?';
-        } else {
-            bytes = c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
-
-            for (usize j = bytes; j-- > 1; c >>= 6)
-                text[j] = 0x80 | (c & 0x3F);
-
-            text[0] = (bytes == 2 ? 0xC0 : bytes == 3 ? 0xE0 : 0xF0) | c;
-        }
-
-        if (length + bytes >= size) return 0;
-
-        memcpy(out + length, text, bytes);
-        length += bytes;
+        out[length++] = in[i] < 0x100 ? in[i] : '?';
+        i += pair;
     }
 
     out[length] = '\0';
