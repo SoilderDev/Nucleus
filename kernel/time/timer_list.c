@@ -19,9 +19,10 @@ bool timer_pending(struct timer_list* timer) {
 }
 
 // Starts a timer, or moves one that is already pending
-void mod_timer(struct timer_list* timer, u64 expires) {
+bool mod_timer(struct timer_list* timer, u64 expires) {
     u64 flags = lock_acquire_irqsave(&timers_lock);
     struct timer_list* entry;
+    bool pending = timer_pending(timer);
 
     list_del(&timer->node);
     timer->expires = expires;
@@ -33,6 +34,8 @@ void mod_timer(struct timer_list* timer, u64 expires) {
 
     list_add_tail(&timer->node, &entry->node);
     lock_release_irqrestore(&timers_lock, flags);
+
+    return pending;
 }
 
 bool del_timer(struct timer_list* timer) {

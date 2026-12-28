@@ -120,6 +120,7 @@ void device_initialize(struct device* dev);
 int device_add(struct device* dev);
 int device_register(struct device* dev);
 void device_unregister(struct device* dev);
+int device_rename(struct device* dev, cstr name);       // only for those without a file in /dev
 struct device* get_device(struct device* dev);
 void put_device(struct device* dev);
 

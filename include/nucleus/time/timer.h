@@ -28,7 +28,7 @@ struct timer_list {
 };
 
 void timer_setup(struct timer_list* timer, void (*function)(struct timer_list*));
-void mod_timer(struct timer_list* timer, u64 expires);
+bool mod_timer(struct timer_list* timer, u64 expires);  // returns whether it was pending
 bool timer_pending(struct timer_list* timer);
 
 // Stops a timer. Returns whether it was pending. The _sync version also waits

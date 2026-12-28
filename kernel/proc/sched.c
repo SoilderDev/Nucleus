@@ -2,6 +2,7 @@
 #include <nucleus/arch/cpu.h>
 #include <nucleus/arch/io.h>
 #include <nucleus/proc/sched.h>
+#include <nucleus/proc/softirq.h>
 #include <nucleus/smp/smp.h>
 #include <nucleus/stdio.h>
 #include <nucleus/string.h>
@@ -518,6 +519,7 @@ static void init_idle(struct task_struct* task, u32 cpu) {
 void sched_init(void) {
     init_idle(&init_task, 0);
     fork_init();
+    softirq_prepare();
     __atomic_store_n(&running, true, __ATOMIC_RELEASE);
     pr_notice("sched: ready\n");
 }

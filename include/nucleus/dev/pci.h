@@ -10,6 +10,7 @@
 #define PCI_BARS  6
 #define PCI_ROM   6
 #define PCI_AREAS 7
+#define PCI_MAX_VECTORS 8
 
 #define PCI_ANY_ID 0xFFFFFFFF
 
@@ -35,7 +36,7 @@ struct pci_dev {
     u8 revision;
     u8 header;                      // 1 for a bridge
     u8 irq;                         // of the line, or 0
-    u8 msi_irq;                     // of the message, or 0
+    u8 msi_irqs[PCI_MAX_VECTORS];   // of the messages, or 0
     u8 msi_cap;                     // the capability it uses
     volatile u32* msix_table;       // NULL with plain MSI
     struct pci_area areas[PCI_AREAS];
@@ -70,9 +71,9 @@ u8 pci_find_capability(struct pci_dev* dev, u8 id);
 #define PCI_CAP_ID_MSIX 0x11
 
 // Interrupts. The best kind of those in `flags` is taken: messages do not depend on
-// what the firmware says about lines, and are never shared. Returns how many there are,
-// which is always 1 for now, or -ENOSPC. The number for irq_register() comes from
-// pci_irq_vector().
+// what the firmware says about lines, and are never shared. Returns how many there are, or
+// -ENOSPC if there are less than `min`. Only MSI-X has more than one, and at most
+// PCI_MAX_VECTORS. The number for irq_register() comes from pci_irq_vector().
 #define PCI_IRQ_INTX 0x1
 #define PCI_IRQ_MSI  0x2
 #define PCI_IRQ_MSIX 0x4

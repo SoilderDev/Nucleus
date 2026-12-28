@@ -46,7 +46,7 @@ PCI_ATTR(subsystem_vendor, "0x%04x", pdev->subsystem_vendor);
 PCI_ATTR(subsystem_device, "0x%04x", pdev->subsystem_device);
 PCI_ATTR(class, "0x%06x", pdev->class);
 PCI_ATTR(revision, "0x%02x", pdev->revision);
-PCI_ATTR(irq, "%u", pdev->msi_irq ? pdev->msi_irq : pdev->irq);
+PCI_ATTR(irq, "%u", pci_irq_vector(pdev, 0));
 PCI_ATTR(enable, "%u", !!(pci_read32(pdev->address, PCI_COMMAND) & (PCI_COMMAND_IO | PCI_COMMAND_MEMORY)));
 
 static int print_modalias(struct pci_dev* pdev, char* buf, usize size) {

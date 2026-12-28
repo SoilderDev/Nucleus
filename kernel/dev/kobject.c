@@ -6,6 +6,7 @@
 #include <nucleus/dev/kobject.h>
 #include <nucleus/mem/pmm.h>
 #include <nucleus/mem/slab.h>
+#include <nucleus/util/rcu.h>
 
 struct kobject* devices_kobj;
 struct kobject* kernel_kobj;
@@ -66,6 +67,26 @@ int kobject_add(struct kobject* kobj, struct kobject* parent, cstr fmt, ...) {
     va_end(args);
 
     return error;
+}
+
+int kobject_rename(struct kobject* kobj, cstr name) {
+    char* copy = kstrdup(name);
+    char* old = kobj->name;
+
+    if (!copy) return -ENOMEM;
+
+    int error = sysfs_rename_dir(kobj, name);
+
+    if (error) {
+        kfree(copy);
+        return error;
+    }
+
+    rcu_assign_pointer(kobj->name, copy);
+    synchronize_rcu();          // somebody may be building a path of it
+    kfree(old);
+
+    return 0;
 }
 
 void kobject_del(struct kobject* kobj) {

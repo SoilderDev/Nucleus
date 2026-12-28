@@ -613,6 +613,27 @@ void device_unregister(struct device* dev) {
     put_device(dev);
 }
 
+int device_rename(struct device* dev, cstr name) {
+    char old[DEVICE_NAME_MAX];
+    int error = kobject_rename(&dev->kobj, name);
+
+    if (error) return error;
+
+    strncpy(old, dev->name, sizeof(old));
+    strncpy(dev->name, name, sizeof(dev->name) - 1);
+
+    if (dev->cls && dev->cls->dir) {
+        sysfs_remove_link(dev->cls->dir, old);
+        sysfs_create_link(dev->cls->dir, &dev->kobj, name);
+    }
+
+#ifdef CONFIG_NETLINK
+    kobject_uevent(dev, "move");
+#endif
+
+    return 0;
+}
+
 static void release_created(struct device* dev) {
     kfree(dev);
 }

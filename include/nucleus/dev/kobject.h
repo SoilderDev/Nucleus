@@ -22,6 +22,7 @@ struct kobject {
 
 void kobject_init(struct kobject* kobj, const struct kobj_type* ktype);     // with one reference
 int kobject_add(struct kobject* kobj, struct kobject* parent, cstr fmt, ...);
+int kobject_rename(struct kobject* kobj, cstr name);
 void kobject_del(struct kobject* kobj);
 struct kobject* kobject_get(struct kobject* kobj);
 void kobject_put(struct kobject* kobj);

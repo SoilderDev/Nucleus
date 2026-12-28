@@ -1,4 +1,5 @@
 #include <nucleus/time/timer.h>
+#include <nucleus/util/rcu.h>
 #include "sysfs.h"
 
 mutex_t sysfs_lock = MUTEX_INIT;
@@ -161,6 +162,34 @@ static void remove_name(struct kobject* kobj, cstr name) {
 
     remove_node(node);
     node_put(node);
+}
+
+int sysfs_rename_dir(struct kobject* kobj, cstr name) {
+    struct sysfs_node* node = kobj->sd;
+    char* copy = kstrdup(name);
+    int error = 0;
+
+    if (!copy) return -ENOMEM;
+
+    mutex_lock(&sysfs_lock);
+
+    if (!node || node->dead)
+        error = -ENOENT;
+    else if (node_find(node->parent, name))
+        error = -EEXIST;
+
+    if (!error) {
+        char* old = node->name;
+
+        node->name = copy;
+        copy = old;
+    }
+
+    mutex_unlock(&sysfs_lock);
+    synchronize_rcu();
+    kfree(copy);
+
+    return error;
 }
 
 int sysfs_create_dir(struct kobject* kobj) {

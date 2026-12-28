@@ -43,8 +43,8 @@ static void write_msi(void* ctx, u32 address, u32 data) {
     change_register(pdev, cap, MSI_COUNT, MSI_ENABLE);
 }
 
-static void write_msix(void* ctx, u32 address, u32 data) {
-    volatile u32* entry = ((struct pci_dev*)ctx)->msix_table;
+static void write_msix(struct pci_dev* pdev, u32 number, u32 address, u32 data) {
+    volatile u32* entry = pdev->msix_table + number * ENTRY_WORDS;
 
     if (!address) {
         entry[3] = ENTRY_MASKED;
@@ -58,27 +58,65 @@ static void write_msix(void* ctx, u32 address, u32 data) {
     entry[3] = 0;
 }
 
-static bool enable_msix(struct pci_dev* pdev) {
+// One function for each message, as they only get the device
+#define WRITE_MSIX(n) \
+    static void write_msix##n(void* ctx, u32 address, u32 data) { write_msix(ctx, n, address, data); }
+
+WRITE_MSIX(0)
+WRITE_MSIX(1)
+WRITE_MSIX(2)
+WRITE_MSIX(3)
+WRITE_MSIX(4)
+WRITE_MSIX(5)
+WRITE_MSIX(6)
+WRITE_MSIX(7)
+
+static const msi_write_t msix_writers[PCI_MAX_VECTORS] = {
+    write_msix0, write_msix1, write_msix2, write_msix3, write_msix4, write_msix5, write_msix6, write_msix7,
+};
+
+static void free_messages(struct pci_dev* pdev) {
+    for (u32 i = 0; i < PCI_MAX_VECTORS; i++) {
+        if (pdev->msi_irqs[i])
+            irq_free_msi(pdev->msi_irqs[i]);
+
+        pdev->msi_irqs[i] = 0;
+    }
+
+    if (pdev->msix_table) {
+        iounmap((void*)pdev->msix_table);
+        pdev->msix_table = NULL;
+    }
+}
+
+// Returns the number of messages
+static u32 enable_msix(struct pci_dev* pdev, u32 min, u32 max) {
     u8 cap = pci_find_capability(pdev, PCI_CAP_ID_MSIX);
-    if (!cap) return false;
+    if (!cap) return 0;
 
     u32 table = pci_read32(pdev->address, cap + MSIX_TABLE);
     u32 count = MSIX_COUNT(pci_read32(pdev->address, cap));
-    u32 index = table & 7, offset = table & ~7U;
+    u32 index = table & 7, offset = table & ~7U, wanted = max < count ? max : count;
 
-    if (index >= PCI_BARS || !(pdev->areas[index].flags & IORESOURCE_MEM)) return false;
+    if (wanted > PCI_MAX_VECTORS)
+        wanted = PCI_MAX_VECTORS;
+
+    if (wanted < min || index >= PCI_BARS || !(pdev->areas[index].flags & IORESOURCE_MEM)) return 0;
 
     pdev->msix_table = ioremap(pdev->areas[index].start + offset, count * ENTRY_WORDS * sizeof(u32));
-    if (!pdev->msix_table) return false;
+    if (!pdev->msix_table) return 0;
+
+    u32 got = 0;
+
+    while (got < wanted && (pdev->msi_irqs[got] = irq_alloc_msi(msix_writers[got], pdev)))
+        got++;
+
+    if (got < min) {
+        free_messages(pdev);
+        return 0;
+    }
 
     pdev->msi_cap = cap;
-    pdev->msi_irq = irq_alloc_msi(write_msix, pdev);
-
-    if (!pdev->msi_irq) {
-        iounmap((void*)pdev->msix_table);
-        pdev->msix_table = NULL;
-        return false;
-    }
 
     // The firmware may have left something in the table
     change_register(pdev, cap, 0, MSIX_ENABLE | MSIX_MASK_ALL);
@@ -88,47 +126,49 @@ static bool enable_msix(struct pci_dev* pdev) {
 
     change_register(pdev, cap, MSIX_MASK_ALL, 0);
 
-    return true;
+    return got;
 }
 
-static bool enable_msi(struct pci_dev* pdev) {
+static u32 enable_msi(struct pci_dev* pdev) {
     pdev->msi_cap = pci_find_capability(pdev, PCI_CAP_ID_MSI);
 
     // It is switched on together with the interrupt
     if (pdev->msi_cap)
-        pdev->msi_irq = irq_alloc_msi(write_msi, pdev);
+        pdev->msi_irqs[0] = irq_alloc_msi(write_msi, pdev);
 
-    return pdev->msi_irq;
+    return pdev->msi_irqs[0] ? 1 : 0;
 }
 
 int pci_alloc_irq_vectors(struct pci_dev* pdev, u32 min, u32 max, u32 flags) {
     if (!min || max < min) return -EINVAL;
-    if (min > 1) return -ENOSPC;
 
-    if (((flags & PCI_IRQ_MSIX) && enable_msix(pdev)) || ((flags & PCI_IRQ_MSI) && enable_msi(pdev))) {
+    u32 count = flags & PCI_IRQ_MSIX ? enable_msix(pdev, min, max) : 0;
+
+    if (!count && min == 1 && (flags & PCI_IRQ_MSI))
+        count = enable_msi(pdev);
+
+    if (count) {
         change_register(pdev, PCI_COMMAND, 0xFFFF0000, PCI_COMMAND_INTX_DISABLE);
-        return 1;
+        return count;
     }
 
-    return (flags & PCI_IRQ_INTX) && pdev->irq ? 1 : -ENOSPC;
+    return min == 1 && (flags & PCI_IRQ_INTX) && pdev->irq ? 1 : -ENOSPC;
 }
 
 u32 pci_irq_vector(struct pci_dev* pdev, u32 number) {
-    return number ? 0 : pdev->msi_irq ? pdev->msi_irq : pdev->irq;
+    if (number >= PCI_MAX_VECTORS) return 0;
+    if (pdev->msi_irqs[0]) return pdev->msi_irqs[number];
+
+    return number ? 0 : pdev->irq;
 }
 
 // After irq_unregister()
 void pci_free_irq_vectors(struct pci_dev* pdev) {
-    if (!pdev->msi_irq) return;
+    if (!pdev->msi_irqs[0]) return;
 
-    irq_free_msi(pdev->msi_irq);
-    pdev->msi_irq = 0;
-
-    if (pdev->msix_table) {
+    if (pdev->msix_table)
         change_register(pdev, pdev->msi_cap, MSIX_ENABLE, 0);
-        iounmap((void*)pdev->msix_table);
-        pdev->msix_table = NULL;
-    }
 
+    free_messages(pdev);
     change_register(pdev, PCI_COMMAND, 0xFFFF0000 | PCI_COMMAND_INTX_DISABLE, 0);
 }

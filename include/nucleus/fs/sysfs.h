@@ -62,6 +62,7 @@ int sysfs_emit_at(char* buf, int at, cstr fmt, ...);
 #ifdef CONFIG_SYSFS
 
 int sysfs_create_dir(struct kobject* kobj);
+int sysfs_rename_dir(struct kobject* kobj, cstr name);
 void sysfs_remove_dir(struct kobject* kobj);        // with everything in it
 int sysfs_create_file(struct kobject* kobj, const struct attribute* attr);
 void sysfs_remove_file(struct kobject* kobj, const struct attribute* attr);
@@ -92,6 +93,12 @@ static inline struct sysfs_node* sysfs_break_active_protection(struct kobject* k
 
 static inline void sysfs_unbreak_active_protection(struct sysfs_node* node) {
     (void)node;
+}
+
+static inline int sysfs_rename_dir(struct kobject* kobj, cstr name) {
+    (void)kobj;
+    (void)name;
+    return 0;
 }
 
 static inline int sysfs_create_dir(struct kobject* kobj) {
