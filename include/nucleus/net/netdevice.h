@@ -9,7 +9,7 @@
 #include <nucleus/util/workqueue.h>
 
 // Network interfaces. A driver fills in a net_device with the functions of its card and
-// calls register_netdev(). It gives packets that arrive to napi_gro_receive() or
+// calls register_netdev(). It gives packets that arrive to netif_receive_skb() or
 // netif_rx(), and gets those that leave in ndo_start_xmit().
 
 #define IFNAMSIZ 16
