@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 OUT=$PWD/build/tests
 ROOT=$OUT/root
 CFLAGS="-O1 -w -pthread"
-KINDS="static static-pie dynamic dynamic-nopie io debug dev block fs sysfs usb media"
+KINDS="static static-pie dynamic dynamic-nopie io debug dev block fs sysfs usb media net"
 
 rm -rf "$OUT"
 mkdir -p "$ROOT/tests"
@@ -28,7 +28,7 @@ cc $CFLAGS -static -no-pie -o "$ROOT/tests/static" tests/syscalls.c &
 cc $CFLAGS -static-pie -fPIE -o "$ROOT/tests/static-pie" tests/syscalls.c &
 cc $CFLAGS -pie -fPIE -o "$ROOT/tests/dynamic" tests/syscalls.c &
 cc $CFLAGS -no-pie -fno-pie -o "$ROOT/tests/dynamic-nopie" tests/syscalls.c &
-for name in io debug dev block fs sysfs usb media; do
+for name in io debug dev block fs sysfs usb media net; do
     cc $CFLAGS -static -no-pie -o "$ROOT/tests/$name" "tests/$name.c" &
 done
 wait
