@@ -8,6 +8,7 @@
 # MTU=1500          of both ends
 # MBYTES=32         for each transfer
 # DEVICE=...        the network card for QEMU
+# MODEL=8125b       a card from Realtek that QEMU does not have, see tests/rtl8168.c
 # OUT=dir           for all files, so that several can run at the same time
 # ISO=file          a finished image instead of building one
 
@@ -28,6 +29,7 @@ if [ ! "$NIC_INSIDE" ]; then
         ISO=$OUT/kernel.iso
     fi
 
+    [ "$MODEL" ] && cc -O2 -w -o "$OUT/model" tests/rtl8168.c
     export OUT ISO NIC_INSIDE=1
     exec unshare -Urn "$0" "$@"
 fi
@@ -55,9 +57,29 @@ peer=$!
 trap 'kill $peer' EXIT
 rm -f "$OUT/log"
 
+if [ "$MODEL" ]; then
+    # The path of a socket has to be short
+    dir=$(mktemp -d)
+    trap 'kill $peer; rm -r "$dir"' EXIT
+    "$OUT/model" "$MODEL" "$dir/socket" tap0 $TRACE >"$OUT/model.log" 2>&1 &
+    model=$!
+    while [ ! -S "$dir/socket" ] && kill -0 $model; do sleep 0.1; done
+    set -- -nic none -object memory-backend-memfd,id=ram,size=512M,share=on -machine memory-backend=ram \
+        -device "{\"driver\":\"vfio-user-pci\",\"socket\":{\"type\":\"unix\",\"path\":\"$dir/socket\"}}" "$@"
+else
+    set -- -netdev tap,id=net,ifname=tap0,script=,downscript= -device "${DEVICE:-virtio-net-pci,netdev=net}" "$@"
+fi
+
 timeout "${TIMEOUT:-100}" qemu-system-x86_64 -machine q35 -m 512M -smp "${SMP:-4}" -display none -no-reboot \
-    -serial "file:$OUT/log" -cdrom "$ISO" -boot d -netdev tap,id=net,ifname=tap0,script=,downscript= \
-    -device "${DEVICE:-virtio-net-pci,netdev=net}" "$@" </dev/null || true
+    -serial "file:$OUT/log" -cdrom "$ISO" -boot d ${KERNEL:+-kernel "$KERNEL" -initrd "$INITRD" -append "$APPEND"} \
+    "$@" </dev/null || true
 grep -v '^\[' "$OUT/log" || true
+
+if [ "$MODEL" ]; then
+    wait $model
+    cat "$OUT/model.log" | grep '^rtl8168'
+    grep -q ' 0 complaints; at the end off' "$OUT/model.log" || exit 1
+fi
+
 grep -q '^TESTS PASSED' "$OUT/log"
 grep -q '\(virtio\|r8169\|e1000\|igb\).*: shut down' "$OUT/log" || { echo "the card was not stopped"; exit 1; }

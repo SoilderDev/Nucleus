@@ -335,7 +335,10 @@ static void set_ring(struct nic* nic, u32 reg, u64 address) {
 }
 
 static u32 rx_status(struct nic* nic, u32 i) {
-    return DESC_OWN | (i == nic->rx.count - 1 ? DESC_END : 0) | nic->rx.size;
+    // 16 KB are one more than fits
+    u32 size = nic->rx.size > DESC_LENGTH ? DESC_LENGTH : nic->rx.size;
+
+    return DESC_OWN | (i == nic->rx.count - 1 ? DESC_END : 0) | size;
 }
 
 static void fill_rx_ring(struct nic* nic) {

@@ -438,7 +438,7 @@ int rtl8125_start(struct r8169* rtl) {
     sleep_off(nic);
     nic_outb(nic, EE_CMD, EE_UNLOCK);
     change_byte(nic, 0xF1, 0x80, 0);
-    nic_outw(nic, EEE_TX_IDLE, nic->rx.size + 32);
+    nic_outw(nic, EEE_TX_IDLE, nic->dev->mtu + ETH_HLEN + 32);
     set_ring(nic, RX_RING, nic->rx_dma);
     set_ring(nic, TX_RING, nic->tx_dma);
     nic_outl(nic, RX_CONFIG, first ? RX_CONFIG_8125A : RX_CONFIG_8125B);
