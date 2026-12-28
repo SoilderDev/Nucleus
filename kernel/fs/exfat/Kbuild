@@ -1,0 +1,1 @@
+obj-$(CONFIG_EXFAT_FS) += super.o inode.o balloc.o dir.o upcase.o

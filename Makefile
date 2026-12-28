@@ -53,6 +53,7 @@ MODULES := \
 	kernel/fs/sysfs \
 	kernel/fs/ext4 \
 	kernel/fs/fat \
+	kernel/fs/exfat \
 	kernel/fs/isofs \
 	kernel/dev \
 	kernel/block \

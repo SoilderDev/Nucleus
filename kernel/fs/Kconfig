@@ -67,6 +67,13 @@ config FAT_DEFAULT_UTF8
 	  Without it, names are in ISO 8859-1 unless the mount option "utf8"
 	  is given.
 
+config EXFAT_FS
+	bool "exFAT file system"
+	default y
+	help
+	  What large memory cards (SDXC) and many USB sticks use. Files can be
+	  larger than 4 GiB.
+
 config ISO9660_FS
 	bool "ISO 9660 file system (CDs)"
 	default y
