@@ -289,6 +289,11 @@ static void test_devices(void) {
     if (!access("/sys/class/graphics/fb0", F_OK)) {
         unsigned x = 0, y = 0;
         CHECK(sscanf(text("/sys/class/graphics/fb0/virtual_size"), "%u,%u", &x, &y) == 2 && x && y);
+
+        // The bus of the graphics card, or "platform" for a screen from the bootloader
+        char bus[256] = "";
+        CHECK(readlink("/sys/class/graphics/fb0/device/subsystem", bus, sizeof(bus) - 1) > 0);
+        CHECK(strstr(bus, "/bus/pci") || strstr(bus, "/bus/platform"));
     }
 
     if (!access("/sys/class/input/input0", F_OK)) {

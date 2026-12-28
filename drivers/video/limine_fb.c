@@ -1,8 +1,10 @@
 #include <nucleus/kernel.h>
 #include <nucleus/errno.h>
 #include <nucleus/init.h>
+#include <nucleus/stdio.h>
 #include <nucleus/string.h>
 #include <nucleus/arch/vmm.h>
+#include <nucleus/dev/device.h>
 #include <nucleus/boot/limine_req.h>
 #include <nucleus/mem/slab.h>
 #include <nucleus/mem/vmalloc.h>
@@ -10,7 +12,32 @@
 
 // The screens that the bootloader has set up. Their mode is fixed.
 
+static void release_device(struct device* dev) {
+    kfree(dev);
+}
+
+// Programs such as Xorg look here for the bus of a screen. The graphics card that
+// it belongs to is not known, so it is a device of its own, as in Linux.
+static int add_device(struct fb_info* info, u64 number) {
+    struct device* dev = kzalloc(sizeof(*dev));
+    if (!dev) return -ENOMEM;
+
+    snprintf(dev->name, sizeof(dev->name), "simple-framebuffer.%lu", number);
+    dev->bus = &platform_bus;
+    dev->release = release_device;
+
+    int result = device_register(dev);
+
+    if (result < 0)
+        put_device(dev);
+    else
+        info->parent = dev;
+
+    return result;
+}
+
 static void limine_fb_destroy(struct fb_info* info) {
+    device_unregister(info->parent);
     iounmap(info->screen);
     kfree(info);
 }
@@ -19,7 +46,7 @@ static const struct fb_ops limine_fb_ops = {
     .destroy = limine_fb_destroy,
 };
 
-static int add_screen(struct limine_framebuffer* fb) {
+static int add_screen(struct limine_framebuffer* fb, u64 number) {
     if (fb->memory_model != LIMINE_FRAMEBUFFER_RGB) return -EINVAL;
 
     struct fb_info* info = kzalloc(sizeof(*info));
@@ -43,7 +70,10 @@ static int add_screen(struct limine_framebuffer* fb) {
     info->var.height = info->var.width = -1;
     info->screen = ioremap_wc(phys, info->fix.smem_len);
 
-    int result = info->screen ? register_framebuffer(info) : -ENOMEM;
+    int result = info->screen ? add_device(info, number) : -ENOMEM;
+
+    if (!result)
+        result = register_framebuffer(info);
 
     if (result < 0)
         limine_fb_destroy(info);
@@ -57,7 +87,7 @@ static int limine_fb_init(void) {
     if (!response || !response->framebuffer_count) return -ENODEV;
 
     for (u64 i = 0; i < response->framebuffer_count; i++)
-        add_screen(response->framebuffers[i]);
+        add_screen(response->framebuffers[i], i);
 
     return 0;
 }
