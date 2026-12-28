@@ -1,0 +1,1 @@
+obj-$(CONFIG_EXT_FS) += super.o balloc.o inode.o dir.o namei.o

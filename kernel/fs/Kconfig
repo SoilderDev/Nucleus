@@ -14,6 +14,13 @@ config SYSFS
 	  Shows devices, drivers and their attributes as files. lsblk, lspci,
 	  lscpu and udev need it.
 
+config EXT_FS
+	bool "Original ext file system (1992)"
+	default y
+	help
+	  The first file system that was made for Linux. It was replaced by
+	  ext2 within a year, so you only need it for very old disks.
+
 config EXT4_COMMON
 	bool
 
