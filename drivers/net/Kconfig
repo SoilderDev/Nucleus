@@ -1,0 +1,12 @@
+menu "Network cards"
+	depends on INET
+
+config VIRTIO_NET
+	bool "Virtio network card"
+	default y
+	depends on VIRTIO_PCI
+	help
+	  The network card of virtual machines (virtio-net-pci in QEMU).
+	  It appears as eth0.
+
+endmenu

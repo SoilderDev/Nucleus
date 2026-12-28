@@ -1,0 +1,16 @@
+menu "Virtio"
+
+config VIRTIO
+	bool
+
+config VIRTIO_PCI
+	bool "Virtio devices on the PCI bus"
+	default y
+	select VIRTIO
+	help
+	  Devices that a virtual machine such as QEMU offers instead of
+	  imitating real ones. Needs the interface of version 1.0 or later,
+	  which QEMU has had since 2015. They need drivers of their own, such
+	  as the one for the network card.
+
+endmenu
