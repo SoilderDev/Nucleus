@@ -23,7 +23,7 @@ Header changes are tracked, a compile error stops the build, and `make -j` works
 | No APIC | `-cpu qemu64,-apic -smp 1` | Legacy PIC and PIT tick |
 | UEFI | add `-bios /path/to/OVMF.fd` | UEFI boot path |
 
-The last line must be `TESTS PASSED`. Add a check to the matching file in `tests/` for every system call or behaviour you change. Races show up more often with `-enable-kvm -cpu host` and several CPUs, so use that too.
+The last line must be `TESTS PASSED`, or `all clean` if the file systems were tested as well. For changes to the network, also run [`tests/nic.sh`](docs/networking.md#testing). Add a check to the matching file in `tests/` for every system call or behaviour you change. Races show up more often with `-enable-kvm -cpu host` and several CPUs, so use that too.
 
 Without an initramfs, check that the log reaches `dev: ready` with no `ERROR`, `CRIT`, `ALERT` or `EMERG` lines. With several CPUs, also check that it reports all of them started and the bootloader memory reclaimed.
 
@@ -80,7 +80,7 @@ Follow the file you are editing. Most of the code uses these conventions:
 
 ## Versions
 
-Versions look like `MAJOR.MINOR.PATCH[-EXTRA](NAME)`, for example `1.0.0-rc1(Kris)`. They are set at the top of the `Makefile`:
+Versions look like `MAJOR.MINOR.PATCH[-EXTRA](NAME)`, for example `2.0.0-rc1(Iris)`. They are set at the top of the `Makefile`:
 
 | Part | Changes with |
 |---|---|

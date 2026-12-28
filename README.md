@@ -2,9 +2,9 @@
 
 Nucleus is a 64-bit hobby operating system kernel for x86_64, written in C99 and NASM assembly. It boots through the [Limine](https://github.com/limine-bootloader/limine) protocol from BIOS or UEFI firmware, and has been tested in QEMU and on some real hardware.
 
-It runs unmodified x86_64 Linux programs, static or dynamically linked, through a Linux-compatible system call interface. It has a text console with a keyboard, pseudo terminals, `/proc` and `/sys`, so shells and tools such as `ps`, `lsblk` and `gdb` work. It starts from an initramfs and can mount disks with ext2, ext3, ext4, FAT or exFAT. There are no internet protocols yet.
+It runs unmodified x86_64 Linux programs, static or dynamically linked, through a Linux-compatible system call interface. It has a text console with a keyboard, pseudo terminals, `/proc` and `/sys`, so shells and tools such as `ps`, `lsblk` and `gdb` work. It starts from an initramfs and can mount disks with ext2, ext3, ext4, FAT or exFAT. It speaks IPv4 and IPv6, over the network card of virtual machines.
 
-The current version is **1.3.0 (Kris)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
+The current version is **2.0.0-rc1 (Iris)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
 
 ## Status
 
@@ -28,8 +28,9 @@ The current version is **1.3.0 (Kris)**. [Versions](CONTRIBUTING.md#versions) ex
 | Graphics | `/dev/fb0` from the bootloader or a driver for QEMU's VGA; BDF, PSF and TrueType fonts |
 | Input | Keyboards for the console, mice in `/dev/input/mice`, and `/dev/input/eventN` for both; PS/2 and USB |
 | USB | Framework for all controller types, hubs, hotplug; drivers for xHCI (USB 3), EHCI (USB 2), UHCI, keyboards, mice, tablets and mass storage |
-| Sockets | UNIX and netlink |
-| Not started | Network drivers, internet protocols |
+| Network | IPv4 and IPv6 with TCP, UDP and ICMP; routes, ARP, neighbour discovery, address autoconfiguration, multicast; set up with `ip`, `ifconfig` and DHCP clients |
+| Network cards | `virtio-net` in virtual machines, none for real computers yet |
+| Sockets | Internet, packet, UNIX and netlink |
 
 ## Quick start
 
@@ -81,6 +82,7 @@ The `./run` script starts the first VM. To add a disk, see [Block devices](docs/
 | `kernel/fs/proc/`, `kernel/fs/sysfs/` | `/proc` and `/sys` |
 | `kernel/fs/ext4/`, `kernel/fs/ext1/`, `kernel/fs/fat/`, `kernel/fs/exfat/`, `kernel/fs/isofs/` | Disk filesystems |
 | `kernel/net/` | Sockets: UNIX and netlink |
+| `kernel/net/core/`, `kernel/net/inet/`, `kernel/net/packet/` | Network interfaces, IPv4 and IPv6, packet sockets |
 | `kernel/tty/` | Terminals, virtual terminals, the system console |
 | `kernel/input/` | Input framework and `/dev/input` |
 | `kernel/usb/` | USB framework and hubs |

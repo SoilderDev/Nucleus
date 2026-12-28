@@ -4,11 +4,11 @@ all: version modules kernel
 
 ARCH ?= x86_64
 
-MAJOR = 1
-MINOR = 3
+MAJOR = 2
+MINOR = 0
 PATCH = 0
-EXTRA =
-NAME  = Kris
+EXTRA = rc1
+NAME  = Iris
 
 
 VER_STRING = "$(MAJOR).$(MINOR).$(PATCH)$(if $(EXTRA),-$(EXTRA))"
