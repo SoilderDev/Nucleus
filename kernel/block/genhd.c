@@ -311,9 +311,7 @@ void put_disk(struct gendisk* disk) {
     put_device(&disk->part0->dev);
 }
 
-// Calls a function for all devices, disks with their partitions, without holding
-// the lock
-static void for_each_bdev(void (*fn)(struct block_device* bdev, void* arg), void* arg) {
+void for_each_bdev(void (*fn)(struct block_device* bdev, void* arg), void* arg) {
     struct block_device* last = NULL;
 
     for (;;) {
@@ -352,6 +350,51 @@ static void flush_one(struct block_device* bdev, void* arg) {
 
     if (!bdev->partno)
         blkdev_issue_flush(bdev);
+}
+
+struct search {
+    cstr which;
+    char* name;
+    usize size;
+    bool found;
+};
+
+static bool same_text(cstr a, cstr b, bool ignore_case) {
+    for (; *a && *b; a++, b++) {
+        if (*a != *b && !(ignore_case && (*a | 0x20) == (*b | 0x20))) return false;
+    }
+
+    return *a == *b;
+}
+
+static void compare(struct block_device* bdev, void* arg) {
+    struct search* search = arg;
+    cstr which = search->which;
+    char number[24];
+
+    if (search->found) return;
+
+    snprintf(number, sizeof(number), "%u:%u", MAJOR(bdev->dev.devt), MINOR(bdev->dev.devt));
+
+    if (!strncmp(which, "PARTUUID=", 9))
+        search->found = bdev->info.uuid[0] && same_text(which + 9, bdev->info.uuid, true);
+    else if (!strncmp(which, "PARTLABEL=", 10))
+        search->found = bdev->info.name[0] && same_text(which + 10, bdev->info.name, false);
+    else if (!strncmp(which, "/dev/", 5))
+        search->found = same_text(which + 5, bdev->dev.name, false);
+    else
+        search->found = same_text(which, number, false);
+
+    if (search->found)
+        snprintf(search->name, search->size, "%s", bdev->dev.name);
+}
+
+bool blkdev_find(cstr which, char* name, usize size) {
+    struct search search = { .which = which, .name = name, .size = size };
+
+    for_each_bdev(compare, &search);
+
+    return search.found;
 }
 
 void sync_blockdevs(void) {

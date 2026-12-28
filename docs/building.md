@@ -114,6 +114,11 @@ The `cmdline` entry in `iso/limine.conf` accepts:
 | Option | Effect |
 |---|---|
 | `init=PATH` | Program to run as pid 1 |
+| `root=DEVICE` | [Use a disk as the root filesystem](filesystems.md#the-root-filesystem) |
+| `rootfstype=ext4,ext2` | Types to try for it, instead of all |
+| `rootflags=OPTIONS` | Mount options for it |
+| `rootwait` | Wait for it as long as it takes, instead of 10 seconds |
+| `ro`, `rw` | Mount it read-only, which is the default, or writable |
 | `console=NAME` | Where kernel messages go: `tty0` or `ttyS0`; see [Terminals](terminals.md#the-system-console) |
 | `video=1280x720` | Resolution, if the framebuffer driver can change it |
 | `font=NAME`, `fontsize=N` | [Font](graphics.md#fonts) of the console, and its line height in pixels if it is TrueType |

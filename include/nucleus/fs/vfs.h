@@ -512,6 +512,8 @@ bool file_seekable(struct file* file);
 struct file* anon_shared_file(u64 size);
 
 int vfs_mount(cstr source, cstr target, cstr fstype, u32 flags, void* data);
+// Replaces the root file system that the kernel starts with. Without a type, it tries all.
+int vfs_mount_root(cstr source, cstr fstype, u32 flags, void* data);
 int vfs_remount(cstr target, u32 flags, void* data);
 int vfs_umount(cstr target);
 int vfs_pipe(int fds[2], u32 flags);

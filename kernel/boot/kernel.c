@@ -3,6 +3,7 @@
 #include <nucleus/init.h>
 #include <nucleus/boot/initramfs.h>
 #include <nucleus/boot/limine_req.h>
+#include <nucleus/boot/mount_root.h>
 #include <nucleus/fs/vfs.h>
 #include <nucleus/dev/device.h>
 #include <nucleus/proc/sched.h>
@@ -57,6 +58,7 @@ static int kernel_init(void* arg)
     // Here and not in kmain(), so that drivers can sleep and start threads
     do_initcalls();
     unpack_files();
+    mount_root();
 
     if (vfs_open("/dev/console", O_RDWR, 0) != 0 || vfs_dup(0) != 1 || vfs_dup(0) != 2)
     { pr_err("boot/init: unable to open /dev/console\n"); }

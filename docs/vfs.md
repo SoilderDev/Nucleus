@@ -19,7 +19,7 @@ The VFS follows the Linux design, with similar names and numeric constants.
 | `proc/`, `sysfs/` | [`/proc`](procfs.md) and [`/sys`](sysfs.md) |
 | `ext4/`, `ext1/`, `fat/`, `exfat/`, `isofs/` | [Disk filesystems](filesystems.md) |
 
-`vfs_init` mounts a `ramfs` as the root and a `devtmpfs` on `/dev`.
+`vfs_init` mounts a `ramfs` as the root and a `devtmpfs` on `/dev`. `vfs_mount_root` replaces both when the system boots [from a disk](filesystems.md#the-root-filesystem).
 
 ## Using files in the kernel
 

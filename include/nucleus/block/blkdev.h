@@ -183,6 +183,11 @@ static inline bool bdev_read_only(struct block_device* bdev) {
 
 // /proc
 void block_devices_show(struct seq_file* m);
+// Calls a function for all devices, disks with their partitions, without holding a lock
+void for_each_bdev(void (*fn)(struct block_device* bdev, void* arg), void* arg);
+// Finds a device as the option root= names it, such as /dev/sda2 or PARTUUID=..., and
+// writes its name without /dev/
+bool blkdev_find(cstr which, char* name, usize size);
 void partitions_show(struct seq_file* m);
 void diskstats_show(struct seq_file* m);
 

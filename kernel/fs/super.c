@@ -531,7 +531,24 @@ int vfs_umount(cstr target) {
     struct path path;
     int result = path_lookup(&current->fs->pwd, target, true, &path);
 
-    if (!result && (path.dentry != path.mnt->root || !path.mnt->parent))
+    if (!result && path.dentry != path.mnt->root)
+        result = -EINVAL;
+
+    // The root cannot go away, but at shutdown it has to be closed, too. As on Linux, this
+    // makes it read-only.
+    if (!result && path.mnt == current->fs->root.mnt) {
+        vfs_lock_release();
+        result = remount_sb(path.mnt->sb, MS_RDONLY, NULL);
+
+        if (!result)
+            path.mnt->flags |= MS_RDONLY;
+
+        mutex_unlock(&mount_mutex);
+
+        return result;
+    }
+
+    if (!result && !path.mnt->parent)
         result = -EINVAL;
 
     if (!result && __atomic_load_n(&path.mnt->count, __ATOMIC_ACQUIRE))
@@ -596,6 +613,51 @@ int vfs_init(void) {
 
     pr_notice("vfs: ready\n");
     return 0;
+}
+
+static int try_types(cstr source, u32 flags, void* data, struct mount** out) {
+    struct file_system_type* type;
+
+    // Types are never removed
+    list_for_each_entry(type, &filesystems, node) {
+        if (type->nodev) continue;
+
+        int result = do_mount(source, NULL, type->name, flags | MS_SILENT, data, out);
+
+        if (result != -EINVAL) return result;
+    }
+
+    return -EINVAL;
+}
+
+int vfs_mount_root(cstr source, cstr fstype, u32 flags, void* data) {
+    struct mount* root;
+    struct mount* mnt;
+    struct mount* next;
+    int result = fstype ? do_mount(source, NULL, fstype, flags, data, &root) : try_types(source, flags, data, &root);
+
+    if (result < 0) return result;
+
+    vfs_lock_acquire();
+
+    // Nobody can reach the old ones any more. They stay in memory, as they are nearly empty.
+    list_for_each_entry_safe(mnt, next, &mounts, node) {
+        if (mnt != root)
+            list_del(&mnt->node);
+    }
+
+    struct path old[] = { init_fs.root, init_fs.pwd };
+    struct path path = { root, root->root };
+
+    init_fs.root = path;
+    init_fs.pwd = path;
+    path_get(&init_fs.root);
+    path_get(&init_fs.pwd);
+    vfs_lock_release();
+    path_put(&old[0]);
+    path_put(&old[1]);
+
+    return vfs_mount(NULL, "/dev", "devtmpfs", 0, NULL);
 }
 
 // The mounts that can be reached from the root directory of the caller

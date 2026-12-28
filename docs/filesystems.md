@@ -146,12 +146,29 @@ A disc can have up to three kinds of names. The driver takes the first of these 
 - Files can have more than 4 GiB.
 - It also works on a USB stick with the image of a CD, such as the release image.
 
+## The root filesystem
+
+The first root filesystem is the initramfs. With `root=` on the [kernel command line](building.md#kernel-command-line), `mount_root` (`kernel/boot/mount_root.c`) replaces it with a disk before it starts pid 1. An initramfs with an `/init` takes precedence, as on Linux. The device can be:
+
+| `root=` | |
+|---|---|
+| `/dev/sda2` | The name, which can change when disks are added |
+| `PARTUUID=...` | The unique id of the partition, as in `/sys` and `blkid`; also works with MBR disks |
+| `PARTLABEL=...` | The name of a GPT partition |
+| `8:2` | The device number |
+
+`UUID=` is not possible, as on Linux: the id of a filesystem is only known to programs. Drivers find disks in the background, so the kernel waits up to 10 seconds for the device. If it does not appear, or cannot be mounted, the kernel lists all partitions and panics.
+
+The new root gets a `devtmpfs` on its `/dev`, so that directory has to exist. Everything else is up to init. The root is read-only without `rw`; `mount -o remount,rw /` changes that later.
+
+`umount /` makes the root read-only instead of removing it, as on Linux. Init does this before `poweroff`, once no program has files open for writing. Otherwise it fails with `EBUSY`, and the journal has to be replayed at the next start.
+
 ## Limitations
 
 - No UDF, which Blu-ray discs, some DVDs and the installation images of Windows use.
 - No compressed files (zisofs) on CDs.
 - Labels cannot be changed while a filesystem is mounted.
-- The root filesystem is always the initramfs. A program there can mount a disk and `chroot` to it.
+- No bind mounts and no `pivot_root`. `root=` is the only way to change the root of the whole system.
 - No `O_DIRECT`, `fallocate`, `FITRIM` or quotas.
 
 [Virtual filesystem](vfs.md#adding-a-filesystem) explains how to write another one.

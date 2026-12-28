@@ -23,7 +23,7 @@ Without an init program the kernel has nothing to run and idles. Pack a director
 make iso INITRAMFS=path/to/root
 ```
 
-The archive (cpio, "newc" format) is unpacked into the root `ramfs`. The kernel then starts pid 1, with `/dev/console` as descriptors 0 to 2, from the first of these that exists: the `init=` option of the kernel command line, `/init`, `/sbin/init`, `/etc/init`, `/bin/init`, `/bin/sh`. Pid 1 must not exit; the kernel panics if it does.
+The archive (cpio, "newc" format) is unpacked into the root `ramfs`. With `root=`, [a disk](filesystems.md#the-root-filesystem) becomes the root instead. The kernel then starts pid 1, with `/dev/console` as descriptors 0 to 2, from the first of these that exists: the `init=` option of the kernel command line, `/init`, `/sbin/init`, `/etc/init`, `/bin/init`, `/bin/sh`. Pid 1 must not exit; the kernel panics if it does.
 
 Programs built for x86_64 Linux run unchanged, within the [limits below](#limitations). A static one needs only itself:
 

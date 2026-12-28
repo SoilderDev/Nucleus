@@ -7,7 +7,7 @@ Nucleus is a monolithic kernel. Everything links into one image and runs in ring
 1. **Limine** loads `/Image` as described in `iso/limine.conf`, switches to 64-bit mode with paging enabled, answers the requests in the `.limine_requests` section, and jumps to `start`.
 2. **`start`** (`arch/x86_64/entry.asm`) disables interrupts, switches to a 16 KiB stack, clears `.bss`, enables SSE and calls `arch_main`.
 3. **`arch_main`** (`arch/x86_64/arch.c`) initialises the subsystems, in the order below.
-4. **`kmain`** (`kernel/boot/kernel.c`) initialises the VFS and the device layer and starts pid 1. That runs the [init functions](devices.md#adding-a-driver) of frameworks, file systems and drivers, unpacks the initramfs and then [runs the init program](processes.md#running-a-program).
+4. **`kmain`** (`kernel/boot/kernel.c`) initialises the VFS and the device layer and starts pid 1. That runs the [init functions](devices.md#adding-a-driver) of frameworks, file systems and drivers, unpacks the initramfs, mounts the disk that `root=` names, and then [runs the init program](processes.md#running-a-program).
 5. `arch_main` becomes the idle task of the boot CPU.
 
 | Step | Purpose | Depends on |
