@@ -14,7 +14,9 @@
 #define SND_MAJOR      116
 #define SNDRV_CARDS    8
 #define SNDRV_MINORS   256
-#define SNDRV_PCM_DEVICES 8         // of a card
+#define SNDRV_MINOR_DEVICES 32      // numbers that belong to a card
+#define SNDRV_FIXED_DEVICES 8       // of a kind, that always have the same number
+#define SNDRV_PCM_DEVICES 32        // of a card
 
 enum snd_device_type { SNDRV_DEV_CONTROL, SNDRV_DEV_PCM, SNDRV_DEV_TIMER };
 

@@ -3,7 +3,7 @@
 
 // Cards, their files in /dev/snd, and /proc/asound
 
-#define CARD_MINORS 32
+#define SNDRV_MINOR_DEVICES 32
 #define SLOTS_USED ((struct snd_card*)1)    // taken, but not registered yet
 
 static mutex_t cards_lock = MUTEX_INIT;
@@ -289,16 +289,26 @@ void snd_card_free(struct snd_card* card) {
 
 // Files --------------------------------------------------------------------------------------
 
-static int minor_number(int type, struct snd_card* card, int device) {
-    if (type == SNDRV_MINOR_TIMER) return SNDRV_MINOR_TIMER;
+// The usual number, or any other one if it is taken or there is none for this device
+static int find_minor(int type, struct snd_card* card, int device) {
+    if (type == SNDRV_MINOR_TIMER) return minors[type] ? -EBUSY : type;
 
-    return card->number * CARD_MINORS + type + device;
+    int minor = card->number * SNDRV_MINOR_DEVICES + type + device;
+
+    if (device < SNDRV_FIXED_DEVICES && !minors[minor]) return minor;
+    if (type == SNDRV_MINOR_CONTROL) return -EBUSY;
+
+    for (minor = SNDRV_MINORS - 1; minor > SNDRV_MINOR_TIMER; minor--) {
+        // Those for controls are kept
+        if (!minors[minor] && minor % SNDRV_MINOR_DEVICES) return minor;
+    }
+
+    return -EBUSY;
 }
 
 int snd_register_device(int type, struct snd_card* card, int device, const struct file_operations* fops,
                         void* private_data, cstr name, struct device** out) {
     struct snd_minor* entry = kzalloc(sizeof(*entry));
-    int minor = minor_number(type, card, device);
 
     if (!entry) return -ENOMEM;
 
@@ -306,10 +316,12 @@ int snd_register_device(int type, struct snd_card* card, int device, const struc
 
     mutex_lock(&minors_lock);
 
-    if (minors[minor]) {
+    int minor = find_minor(type, card, device);
+
+    if (minor < 0) {
         mutex_unlock(&minors_lock);
         kfree(entry);
-        return -EBUSY;
+        return minor;
     }
 
     minors[minor] = entry;

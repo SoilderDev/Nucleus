@@ -386,6 +386,7 @@ static void use_params(struct snd_pcm_substream* substream, struct snd_pcm_hw_pa
     runtime->rate_den = params->rate_den;
     runtime->no_period_wakeup = (params->info & SNDRV_PCM_INFO_NO_PERIOD_WAKEUP) &&
                                 (params->flags & SNDRV_PCM_HW_PARAMS_NO_PERIOD_WAKEUP);
+    runtime->no_drain_silence = params->flags & SNDRV_PCM_HW_PARAMS_NO_DRAIN_SILENCE;
     runtime->sample_bits = snd_pcm_format_physical_width(runtime->format);
     runtime->frame_bits = runtime->sample_bits * runtime->channels;
     runtime->min_align = 1;
@@ -675,6 +676,8 @@ static int begin_drain(struct snd_pcm_substream* substream) {
         if (playback && runtime->state == SNDRV_PCM_STATE_DRAINING) {
             if (runtime->info & SNDRV_PCM_INFO_DRAIN_TRIGGER)
                 s->ops->trigger(s, SNDRV_PCM_TRIGGER_DRAIN);
+            else
+                snd_pcm_playback_silence(s, runtime->hw_ptr);
 
             snd_pcm_update_hw_ptr(s, false);
         }

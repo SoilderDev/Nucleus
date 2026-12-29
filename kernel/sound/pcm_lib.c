@@ -26,6 +26,12 @@ static snd_pcm_uframes_t distance(const struct snd_pcm_runtime* runtime, snd_pcm
     return to >= from ? to - from : to + runtime->boundary - from;
 }
 
+// The hardware goes on until the end of the period, so it must not find old samples there
+static bool needs_drain_silence(const struct snd_pcm_runtime* runtime) {
+    return runtime->state == SNDRV_PCM_STATE_DRAINING && !(runtime->info & SNDRV_PCM_INFO_DRAIN_TRIGGER) &&
+           !runtime->no_drain_silence;
+}
+
 // Writes silence in front of the hardware, for programs that are too slow. Either there is
 // always at least silence_threshold with data or silence, or (with silence_size equal to
 // the boundary) everything that was played becomes silence. `new_hw_ptr` is where the
@@ -33,7 +39,16 @@ static snd_pcm_uframes_t distance(const struct snd_pcm_runtime* runtime, snd_pcm
 void snd_pcm_playback_silence(struct snd_pcm_substream* substream, snd_pcm_uframes_t new_hw_ptr) {
     struct snd_pcm_runtime* runtime = substream->runtime;
     bool starts = new_hw_ptr == (snd_pcm_uframes_t)-1;
-    snd_pcm_uframes_t frames;
+    snd_pcm_uframes_t threshold = runtime->silence_threshold, limit = runtime->silence_size, frames;
+
+    if (needs_drain_silence(runtime) && limit < runtime->boundary) {
+        // Some hardware reads ahead
+        threshold = runtime->period_size * 2 + runtime->rate / 100;
+        limit = runtime->buffer_size;
+
+        if (threshold > limit)
+            threshold = limit;
+    }
 
     if (runtime->silence_size < runtime->boundary) {
         snd_pcm_uframes_t appl_ptr = runtime->control->appl_ptr % runtime->boundary;
@@ -51,13 +66,13 @@ void snd_pcm_playback_silence(struct snd_pcm_substream* substream, snd_pcm_ufram
 
         ahead += runtime->silence_filled;
 
-        if (ahead >= (snd_pcm_sframes_t)runtime->silence_threshold || runtime->silence_filled >= runtime->buffer_size)
+        if (ahead >= (snd_pcm_sframes_t)threshold || runtime->silence_filled >= runtime->buffer_size)
             return;
 
-        frames = runtime->silence_threshold - ahead;
+        frames = threshold - ahead;
 
-        if (frames > runtime->silence_size)
-            frames = runtime->silence_size;
+        if (frames > limit)
+            frames = limit;
     } else {
         if (starts) {
             snd_pcm_sframes_t ahead = snd_pcm_hw_avail(substream);
@@ -161,7 +176,8 @@ int snd_pcm_update_hw_ptr(struct snd_pcm_substream* substream, bool in_interrupt
     if (runtime->tstamp_mode == SNDRV_PCM_TSTAMP_ENABLE)
         runtime->tstamp = snd_pcm_now(runtime);
 
-    if (new != old && substream->stream == SNDRV_PCM_STREAM_PLAYBACK && runtime->silence_size)
+    if (new != old && substream->stream == SNDRV_PCM_STREAM_PLAYBACK &&
+        (runtime->silence_size || needs_drain_silence(runtime)))
         snd_pcm_playback_silence(substream, new);
 
     runtime->hw_ptr_base = base;

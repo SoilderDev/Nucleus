@@ -118,7 +118,7 @@ struct snd_pcm_runtime {
     snd_pcm_uframes_t period_size, buffer_size, min_align;
     u32 periods, sample_bits, frame_bits;
     u32 info, rate_num, rate_den;
-    bool no_period_wakeup;
+    bool no_period_wakeup, no_drain_silence;
 
     int tstamp_mode, tstamp_type;
     u32 period_step;
