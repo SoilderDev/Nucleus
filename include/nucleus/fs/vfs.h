@@ -219,6 +219,10 @@ struct file_operations {
     // Page number `index` of the contents, with a reference added by
     // pmm_get_page(). All mappings then share it. -EIO beyond the end.
     int     (*get_page)(struct file* file, u64 index, u64* phys);
+    // Whether so many bytes can be mapped there. Optional: without it, or for what it does
+    // not notice, only the access to a missing page fails. Without VM_MAYWRITE in `flags`,
+    // the mapping is read-only.
+    int     (*mmap_check)(struct file* file, off_t offset, u64 length, u64* flags);
     int     (*flush)(struct file* file);
     // Writes back what is cached. Files that are only in memory do not need it.
     int     (*fsync)(struct file* file);

@@ -374,6 +374,14 @@ static i64 do_mmap(struct mm_struct* mm, struct file* file, u64 address, u64 len
         if (allowed < 0) return allowed;
 
         vm_flags = allowed;
+
+        if (file->f_op->mmap_check) {
+            int error = file->f_op->mmap_check(file, offset, length, &vm_flags);
+            if (error) return error;
+
+            if (!(vm_flags & VM_MAYWRITE))
+                prot &= ~PROT_WRITE;
+        }
     }
 
     // /dev/zero is another way to ask for anonymous memory
