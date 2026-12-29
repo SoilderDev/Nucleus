@@ -40,6 +40,7 @@ struct proc_inode {
     pid_t pid;                      // 0 outside of /proc/PID
     u64 start_time;                 // so that a reused pid is noticed
     int fd;
+    struct proc_dir_entry* pde;     // for entries made with the functions in proc_fs.h
 };
 
 #define FD_NONE (-1)
@@ -58,6 +59,13 @@ int proc_table_iterate(struct file* file, struct dirent* out);
 bool proc_task_revalidate(struct inode* dir, cstr name, struct inode* inode);
 bool proc_dirent(struct file* file, struct dirent* out, cstr name, mode_t mode, off_t next);
 bool proc_dot_entries(struct file* file, struct dirent* out);
+
+// generic.c. A directory without `pde` is the root.
+void pde_put(struct proc_dir_entry* pde);
+bool pde_removed(struct proc_dir_entry* pde);
+int pde_show(struct proc_dir_entry* pde, struct seq_file* m);
+int pde_lookup(struct inode* dir, cstr name, struct inode** out);
+int pde_dirent(struct file* file, struct dirent* out, u32 index);
 
 // base.c
 extern const struct proc_entry proc_pid_entry;

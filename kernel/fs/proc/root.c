@@ -3,6 +3,7 @@
 
 #define PROC_SUPER_MAGIC 0x9FA0
 #define MAX_WRITE 4096
+#define PROCESSES 1024              // position of the first one in the root
 
 // Files that show the state of the kernel and of processes. Nothing is stored:
 // entries are looked up in tables and tasks, and thrown away when a process is
@@ -33,6 +34,8 @@ void proc_update_owner(struct inode* inode, struct task_struct* task) {
 static int show_entry(struct seq_file* m, void* data) {
     struct inode* inode = data;
     const struct proc_entry* entry = PROC_I(inode)->entry;
+
+    if (PROC_I(inode)->pde) return pde_show(PROC_I(inode)->pde, m);
 
     if (entry->text) {
         seq_puts(m, entry->text);
@@ -320,6 +323,7 @@ bool proc_task_revalidate(struct inode* dir, cstr name, struct inode* inode) {
     (void)dir;
     (void)name;
 
+    if (PROC_I(inode)->pde) return !pde_removed(PROC_I(inode)->pde);
     if (!PROC_I(inode)->pid) return true;
 
     struct task_struct* task = proc_get_task(inode);
@@ -360,7 +364,7 @@ int proc_table_iterate(struct file* file, struct dirent* out) {
     return proc_dirent(file, out, entry->name, entry->mode, file->pos + 1);
 }
 
-// The root: a table, and then all processes
+// The root: a table, what was added later, and then all processes
 
 static void forget_dead(struct dentry* root) {
     struct dentry* child;
@@ -380,7 +384,9 @@ static int root_lookup(struct inode* dir, cstr name, struct inode** out) {
         return *out ? 0 : -ENOENT;
     }
 
-    return proc_table_lookup(dir, name, out);
+    int result = proc_table_lookup(dir, name, out);
+
+    return result == -ENOENT ? pde_lookup(dir, name, out) : result;
 }
 
 static int root_iterate(struct file* file, struct dirent* out) {
@@ -390,6 +396,13 @@ static int root_iterate(struct file* file, struct dirent* out) {
         count++;
 
     if (file->pos < count) return proc_table_iterate(file, out);
+    if (file->pos < PROCESSES && pde_dirent(file, out, file->pos - count)) return 1;
+
+    // Entries can come and go meanwhile, so processes always start at the same position
+    count = PROCESSES;
+
+    if (file->pos < count)
+        file->pos = count;
 
     pid_t pid = proc_next_pid(file->pos - count);
     char name[16];
@@ -414,6 +427,9 @@ static const struct proc_entry root_entry = {
 };
 
 static void proc_evict(struct inode* inode) {
+    if (PROC_I(inode))
+        pde_put(PROC_I(inode)->pde);
+
     kfree(inode->private_data);
 }
 
