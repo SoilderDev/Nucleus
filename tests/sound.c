@@ -440,10 +440,14 @@ static void test_params(void) {
     CHECK(interval(&hw, SNDRV_PCM_HW_PARAM_FRAME_BITS)->min == 32 && interval(&hw, SNDRV_PCM_HW_PARAM_FRAME_BITS)->max == 32);
     CHECK(hw.msbits == 16 && (hw.cmask & 1U << SNDRV_PCM_HW_PARAM_FRAME_BITS) && !hw.rmask);
 
-    // A rate in between becomes the possible ones
+    // A rate in between becomes the possible ones, unless all are
     *interval(&hw, SNDRV_PCM_HW_PARAM_RATE) = (struct snd_interval) { .min = 40000, .max = 47000 };
     hw.rmask = 1U << SNDRV_PCM_HW_PARAM_RATE;
     CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_HW_REFINE, &hw));
+    if (interval(&hw, SNDRV_PCM_HW_PARAM_RATE)->max == 47000) {
+        set_interval(&hw, SNDRV_PCM_HW_PARAM_RATE, 44100);
+        CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_HW_REFINE, &hw));
+    }
     CHECK(interval(&hw, SNDRV_PCM_HW_PARAM_RATE)->min == 44100 && interval(&hw, SNDRV_PCM_HW_PARAM_RATE)->max == 44100);
     CHECK(hw.rate_num == 44100 && hw.rate_den == 1);
 

@@ -16,4 +16,11 @@ config SND_HDA_INTEL
 	  and others, with the codecs of any vendor, and sound through HDMI
 	  and DisplayPort. In QEMU, it is -device intel-hda -device hda-duplex.
 
+config SND_INTEL8X0
+	bool "AC'97 (Intel, NVIDIA and AMD until about 2005)"
+	default y
+	help
+	  The sound of boards from about 1998 to 2005, and of VirtualBox. In
+	  QEMU, it is -device AC97.
+
 endmenu
