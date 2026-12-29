@@ -169,7 +169,7 @@ for message in 'ata.*stopping the disk' 'sd.: stopping' 'nvme0: shut down' 'xhci
 done
 
 # Each virtio device that was used says so
-used=$(grep -c 'drm: card' "$OUT/log" || true)
+used=$(grep -c 'drm: card.*virtio_gpu' "$OUT/log" || true)
 test "$SOUND_DRIVER" != virtio-snd || used=$((used + $(grep -c 'snd: card' "$OUT/log" || true)))
 stopped=$(grep -c 'virtio.: shut down' "$OUT/log" || true)
 test "$stopped" -ge "$used" || { echo "not stopped: a virtio device"; exit 1; }

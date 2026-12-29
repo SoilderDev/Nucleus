@@ -20,7 +20,9 @@
 // Graphics cards, with the system calls that libdrm makes. Only the virtio card of a virtual
 // machine is used, never a real one. What is on the screen can be seen with
 //
-//   drm --show SECONDS
+//   drm --show SECONDS [MODE]
+//
+// On other cards, that and trying all modes with "drm --modes" need DRM_ANY=1.
 
 #define PTR(p) ((uint64_t)(uintptr_t)(p))
 #define CHECK_OK(call) CHECK((call) == 0)
@@ -28,10 +30,12 @@
 
 static char card_path[64], render_path[64], card_name[32];
 static uint32_t crtc, connector, encoder, primary, cursor_plane;
-static struct drm_mode_modeinfo mode;
+static struct drm_mode_modeinfo mode, modes[128];
+static uint32_t mode_count;
 
 // DRM_ON_LINUX=1 leaves out what its virtio driver does not check
 static int on_linux;
+static int is_virtio = 1;
 
 // Helpers ---------------------------------------------------------------------------------
 
@@ -40,10 +44,12 @@ static void find_card(void) {
     for (int i = 0; i < 16; i++) {
         char path[128], line[128];
         snprintf(path, sizeof(path), "/sys/class/drm/card%d/device/uevent", i);
-        FILE* f = fopen(path, "r");
+        FILE* f = fopen(is_virtio ? path : "/proc/self/comm", "r");
 
+        // Any card will do if it is there
+        if (!is_virtio) snprintf(path, sizeof(path), "/dev/dri/card%d", i);
         while (f && fgets(line, sizeof(line), f)) {
-            if (strcmp(line, "PCI_ID=1AF4:1050\n") || card_path[0]) continue;
+            if (card_path[0] || (is_virtio ? strcmp(line, "PCI_ID=1AF4:1050\n") : access(path, F_OK))) continue;
             snprintf(card_name, sizeof(card_name), "card%d", i);
             snprintf(card_path, sizeof(card_path), "/dev/dri/card%d", i);
             snprintf(render_path, sizeof(render_path), "/dev/dri/renderD%d", 128 + i);
@@ -205,7 +211,6 @@ static int open_card(void) {
     connector = connectors[0];
     encoder = encoders[0];
 
-    static struct drm_mode_modeinfo modes[128];
     struct drm_mode_get_connector get = { .connector_id = connector };
     CHECK_OK(ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &get));
     CHECK(get.count_modes > 0 && get.count_modes <= 128);
@@ -213,6 +218,7 @@ static int open_card(void) {
     get.count_props = get.count_encoders = 0;
     CHECK_OK(ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &get));
     mode = modes[0];
+    mode_count = get.count_modes;
 
     uint32_t planes[32];
     struct drm_mode_get_plane_res plane_res = { PTR(planes), 32 };
@@ -228,7 +234,7 @@ static int open_card(void) {
         if (type == 2) cursor_plane = planes[i];
     }
 
-    CHECK(primary && cursor_plane);
+    CHECK(primary && (cursor_plane || !is_virtio));
     return fd;
 }
 
@@ -1459,11 +1465,12 @@ static void test_stress(void) {
 }
 
 // A picture to look at from outside: four colors, a border of one white pixel, and a cursor
-static int show(int seconds) {
+static int show(int seconds, uint32_t number) {
     int fd = open_card();
     struct buffer b, c;
+    if (number < mode_count) mode = modes[number];
     make_buffer(fd, &b, mode.hdisplay, mode.vdisplay, DRM_FORMAT_XRGB8888);
-    make_buffer(fd, &c, 64, 64, DRM_FORMAT_ARGB8888);
+    if (cursor_plane) make_buffer(fd, &c, 64, 64, DRM_FORMAT_ARGB8888);
 
     for (uint32_t y = 0; y < b.height; y++)
         for (uint32_t x = 0; x < b.width; x++) {
@@ -1472,10 +1479,12 @@ static int show(int seconds) {
             b.map[y * b.pitch / 4 + x] = color;
         }
 
-    fill(&c, 0xFFFFFF00);
     if (set_crtc(fd, b.fb, &mode)) return 1;
-    struct drm_mode_cursor cur = { DRM_MODE_CURSOR_BO | DRM_MODE_CURSOR_MOVE, crtc, 100, 100, 64, 64, c.handle };
-    ioctl(fd, DRM_IOCTL_MODE_CURSOR, &cur);
+    if (cursor_plane) {
+        fill(&c, 0xFFFFFF00);
+        struct drm_mode_cursor cur = { DRM_MODE_CURSOR_BO | DRM_MODE_CURSOR_MOVE, crtc, 100, 100, 64, 64, c.handle };
+        ioctl(fd, DRM_IOCTL_MODE_CURSOR, &cur);
+    }
 
     // And a part that changes later
     for (int y = 300; y < 310; y++)
@@ -1488,6 +1497,34 @@ static int show(int seconds) {
     return 0;
 }
 
+// Sets every mode, and shows some pictures with it
+static int try_modes(void) {
+    int fd = open_card(), bad = 0;
+
+    for (uint32_t i = 0; i < mode_count; i++) {
+        struct drm_event_vblank event;
+        struct buffer b[2];
+        for (int j = 0; j < 2; j++) {
+            make_buffer(fd, &b[j], modes[i].hdisplay, modes[i].vdisplay, DRM_FORMAT_XRGB8888);
+            fill(&b[j], j ? 0x202020 : 0x404040);
+        }
+
+        int error = set_crtc(fd, b[0].fb, &modes[i]) ? errno : 0;
+        uint64_t start = now_ns();
+        for (int j = 1; j <= 10 && !error; j++) {
+            if (page_flip(fd, b[j % 2].fb, j)) error = errno;
+            else if (!read_event(fd, &event, 1000) || event.user_data != (uint64_t)j) error = ETIME;
+        }
+
+        printf("%ux%u at %u Hz: %s, %d pictures/s\n", modes[i].hdisplay, modes[i].vdisplay, modes[i].vrefresh,
+               error ? strerror(error) : "good", (int)(10000000000ULL / (now_ns() - start)));
+        bad |= error;
+        for (int j = 0; j < 2; j++) free_buffer(fd, &b[j]);
+    }
+
+    return bad != 0;
+}
+
 int main(int argc, char** argv) {
     static const struct test all[] = {
         { "basics", test_basics }, { "files", test_files }, { "master", test_master }, { "buffers", test_buffers },
@@ -1498,6 +1535,7 @@ int main(int argc, char** argv) {
     };
 
     on_linux = getenv("DRM_ON_LINUX") != NULL;
+    is_virtio = !getenv("DRM_ANY");
     find_card();
 
     if (!card_path[0]) {
@@ -1505,7 +1543,11 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    if (argc == 3 && !strcmp(argv[1], "--show")) return show(atoi(argv[2]));
+    if (argc >= 3 && !strcmp(argv[1], "--show")) return show(atoi(argv[2]), argc > 3 ? atoi(argv[3]) : 0);
+    if (argc == 2 && !strcmp(argv[1], "--modes")) return try_modes();
+
+    // The tests know what the virtio card can do
+    if (!is_virtio) return 0;
 
     return run_tests(all, sizeof(all) / sizeof(all[0]), argc, argv);
 }
