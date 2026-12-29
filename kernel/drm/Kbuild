@@ -1,0 +1,3 @@
+obj-$(CONFIG_DRM) += drm_drv.o drm_ioctl.o drm_gem.o drm_syncobj.o drm_mode_object.o drm_mode_config.o
+obj-$(CONFIG_DRM) += drm_connector.o drm_modes.o drm_framebuffer.o drm_vblank.o drm_atomic.o
+obj-$(CONFIG_DRM) += drm_atomic_uapi.o drm_legacy.o

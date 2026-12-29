@@ -19,6 +19,7 @@ source "kernel/scsi/Kconfig"
 source "kernel/net/Kconfig"
 source "kernel/sound/Kconfig"
 source "kernel/dma-buf/Kconfig"
+source "kernel/drm/Kconfig"
 source "kernel/font/Kconfig"
 source "kernel/tty/Kconfig"
 

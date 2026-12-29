@@ -1,0 +1,9 @@
+config DRM
+	bool "Graphics cards (DRM)"
+	default y
+	select DMA_BUF
+	help
+	  Graphics cards with the interface of Linux: programs such as X,
+	  Wayland compositors and Mesa find them in /dev/dri. They can set
+	  modes, show pictures without tearing, and draw with the card. The
+	  drivers are in the menu "Drivers".
