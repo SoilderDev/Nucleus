@@ -8,6 +8,8 @@
 
 struct task_struct;
 
+u64 timer_ticks(void);
+
 typedef struct {
     spinlock_t lock;
     struct list_head entries;
@@ -53,6 +55,22 @@ int wait_sleep_interruptible(bool* woken, u64 deadline);
             remove_wait_queue(&(wq), &wait_);       \
         }                                           \
     } while (0)
+
+// The same with a tick to give up at. Evaluates to whether the condition is true.
+#define wait_event_deadline(wq, condition, deadline) \
+    ({                                              \
+        bool result_;                               \
+        u64 deadline_ = (deadline);                 \
+        while (!(result_ = (condition)) && (i64)(deadline_ - timer_ticks()) > 0) { \
+            wait_entry_t wait_;                     \
+            init_wait_entry(&wait_);                \
+            add_wait_queue(&(wq), &wait_);          \
+            if (!(condition))                       \
+                wait_sleep(&wait_.woken, deadline_); \
+            remove_wait_queue(&(wq), &wait_);       \
+        }                                           \
+        result_;                                    \
+    })
 
 // Evaluates to 0, or -ERESTARTSYS if a signal arrived. Return that value from
 // the file operation: the system call is then restarted or fails with -EINTR.

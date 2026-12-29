@@ -149,4 +149,9 @@
 #define ENOIOCTLCMD           515 // not known here, ask the next one
 #define ERESTART_RESTARTBLOCK 516 // as above, through restart_syscall()
 
+// Functions that return a pointer can have an error in it instead
+#define IS_ERR(pointer)  ((unsigned long)(pointer) >= (unsigned long)-4095)
+#define PTR_ERR(pointer) ((int)(long)(pointer))
+#define ERR_PTR(error)   ((void*)(long)(error))
+
 #endif // _ERRNO_H

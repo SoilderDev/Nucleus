@@ -210,6 +210,46 @@ void iounmap(void* ptr) {
         area_free((void*)((u64)ptr & PAGE_MASK), true);
 }
 
+void* vmap(const u64* pages, usize count) {
+    if (!count || !area_cache) return NULL;
+
+    vm_area_t* area = kmem_cache_alloc(area_cache);
+    if (!area) return NULL;
+
+    area->pages = count;
+    area->io = true;
+
+    u64 flags = lock_acquire_irqsave(&vmalloc_lock);
+    bool ok = area_insert(area);
+
+    if (ok) {
+        usize done = 0;
+
+        while (done < count &&
+               vmm_map(NULL, (void*)(area->addr + (u64)done * PAGE_SIZE), (void*)pages[done], VMALLOC_FLAGS))
+            done++;
+
+        if (done < count) {
+            vmm_release_range(NULL, (void*)area->addr, done, false);
+            *area_find((void*)area->addr) = area->next;
+            ok = false;
+        }
+    }
+
+    lock_release_irqrestore(&vmalloc_lock, flags);
+
+    if (!ok) {
+        kmem_cache_free(area_cache, area);
+        return NULL;
+    }
+
+    return (void*)area->addr;
+}
+
+void vunmap(void* ptr) {
+    iounmap(ptr);
+}
+
 usize vsize(const void* ptr) {
     u64 flags = lock_acquire_irqsave(&vmalloc_lock);
     vm_area_t** link = area_find(ptr);

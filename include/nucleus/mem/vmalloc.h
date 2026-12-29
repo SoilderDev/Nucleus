@@ -19,6 +19,10 @@ void* ioremap_cache(u64 phys, usize size);
 void* ioremap_wc(u64 phys, usize size);  // write combining, for video memory
 void iounmap(void* ptr);
 
+// Shows pages that somebody else owns in one piece, at the given physical addresses
+void* vmap(const u64* pages, usize count);
+void vunmap(void* ptr);
+
 void* kvmalloc(usize size);
 void* kvzalloc(usize size);
 void kvfree(void* ptr);

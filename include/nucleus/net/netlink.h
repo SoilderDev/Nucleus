@@ -101,6 +101,8 @@ const void* nl_find(const struct nl_request* request, usize header, u16 type, us
 
 struct device;
 void kobject_uevent(struct device* dev, cstr action);
+// With more lines like "KEY=VALUE", each with a zero byte at the end
+void kobject_uevent_env(struct device* dev, cstr action, const char* lines, usize size);
 
 // The same as asked for by a program: "ACTION [UUID [KEY=VALUE ...]]"
 int kobject_synth_uevent(struct device* dev, cstr text);

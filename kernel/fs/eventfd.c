@@ -17,6 +17,18 @@ static u64 load(struct eventfd* ctx) {
     return __atomic_load_n(&ctx->count, __ATOMIC_ACQUIRE);
 }
 
+// Interrupts add too, without the lock
+static bool add(struct eventfd* ctx, u64 value) {
+    u64 count = load(ctx);
+
+    do {
+        if (value > EFD_MAX - count) return false;
+    } while (!__atomic_compare_exchange_n(&ctx->count, &count, count + value, false, __ATOMIC_ACQ_REL,
+                                          __ATOMIC_ACQUIRE));
+
+    return true;
+}
+
 static ssize_t eventfd_read(struct file* file, void* buf, usize size, off_t* pos) {
     (void)pos;
 
@@ -62,18 +74,11 @@ static ssize_t eventfd_write(struct file* file, const void* buf, usize size, off
     if (value == ~0ULL) return -EINVAL;
 
     for (;;) {
-        mutex_lock(&ctx->lock);
-
-        if (value <= EFD_MAX - ctx->count) {
-            __atomic_add_fetch(&ctx->count, value, __ATOMIC_ACQ_REL);
-            mutex_unlock(&ctx->lock);
-
+        if (add(ctx, value)) {
             // Even adding 0 is an event, as in Linux
             wake_up_poll(&ctx->wait, POLLIN | POLLRDNORM);
             return sizeof(value);
         }
-
-        mutex_unlock(&ctx->lock);
 
         if (file->flags & O_NONBLOCK) return -EAGAIN;
 
@@ -116,6 +121,17 @@ static const struct file_operations eventfd_fops = {
     .release = eventfd_release,
     .show_fdinfo = eventfd_show,
 };
+
+bool is_eventfd(const struct file* file) {
+    return file->f_op == &eventfd_fops;
+}
+
+void eventfd_signal(struct file* file, u64 value) {
+    struct eventfd* ctx = file->private_data;
+
+    add(ctx, value);
+    wake_up_poll(&ctx->wait, POLLIN | POLLRDNORM);
+}
 
 int do_eventfd(u32 count, int flags) {
     if (flags & ~(EFD_SEMAPHORE | O_CLOEXEC | O_NONBLOCK)) return -EINVAL;

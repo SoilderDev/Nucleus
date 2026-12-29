@@ -3,7 +3,13 @@
 
 #include <nucleus/kernel.h>
 
+struct file;
+
 int do_eventfd(u32 count, int flags);
+
+// For the kernel, to tell a program about something. Also works in interrupts.
+bool is_eventfd(const struct file* file);
+void eventfd_signal(struct file* file, u64 value);
 
 struct itimer_ns {
     u64 interval;

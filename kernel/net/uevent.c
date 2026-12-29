@@ -51,6 +51,10 @@ void kobject_uevent(struct device* dev, cstr action) {
     send(dev, action, "", 0);
 }
 
+void kobject_uevent_env(struct device* dev, cstr action, const char* lines, usize size) {
+    send(dev, action, lines, size);
+}
+
 static cstr find_action(cstr text, usize length) {
     static const cstr actions[] = { "add", "remove", "change", "move", "online", "offline", "bind", "unbind" };
 
