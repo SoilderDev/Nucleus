@@ -7,7 +7,7 @@ ARCH ?= x86_64
 MAJOR = 2
 MINOR = 0
 PATCH = 0
-EXTRA = rc4
+EXTRA =
 NAME  = Iris
 
 
