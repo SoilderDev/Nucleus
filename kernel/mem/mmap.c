@@ -315,7 +315,7 @@ static i64 file_vm_flags(struct file* file, u32 type, u32 prot) {
 
     if (!(file->mode & FMODE_READ)) return -EACCES;
     if (S_ISDIR(file->inode->mode) || !file->f_op) return -ENODEV;
-    if (!file->f_op->mmap && !file->f_op->get_page && !is_dev_zero(file)) return -ENODEV;
+    if (!file->f_op->mmap && !file->f_op->get_page && !file->f_op->mmap_file && !is_dev_zero(file)) return -ENODEV;
 
     if (type != MAP_PRIVATE) {
         flags |= VM_SHARED;
@@ -345,6 +345,7 @@ static i64 do_mmap(struct mm_struct* mm, struct file* file, u64 address, u64 len
                    u32 prot, u32 flags, u64 offset) {
     u32 type = flags & MAP_TYPE;
     u64 vm_flags = VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC;
+    bool owned = false;     // there is a reference to `file` already
 
     if (!length) return -EINVAL;
     if (type != MAP_SHARED && type != MAP_PRIVATE && type != MAP_SHARED_VALIDATE) return -EINVAL;
@@ -382,11 +383,25 @@ static i64 do_mmap(struct mm_struct* mm, struct file* file, u64 address, u64 len
             if (!(vm_flags & VM_MAYWRITE))
                 prot &= ~PROT_WRITE;
         }
+
+        if (file->f_op->mmap_file) {
+            struct file* other = NULL;
+            off_t inside = offset;
+            int error = file->f_op->mmap_file(file, &inside, length, vm_flags, &other);
+            if (error) return error;
+
+            if (other) {
+                file = other;
+                offset = inside;
+                owned = true;
+            }
+        }
     }
 
     // /dev/zero is another way to ask for anonymous memory
     if (file && !is_dev_zero(file)) {
-        get_file(file);
+        if (!owned)
+            get_file(file);
     } else if (type != MAP_PRIVATE) {
         // Shared anonymous memory is a file without a name
         file = anon_shared_file(length);

@@ -56,20 +56,26 @@ struct file* alloc_file_pseudo(struct inode* inode, const struct file_operations
 
 static struct super_block anon_sb = { .next_ino = 1, .magic = 0x09041934, .dev = MKDEV(0, 0xFFFF1) };
 
-int anon_inode_getfd(cstr name, const struct file_operations* fops, void* private_data, u32 flags) {
+struct file* anon_inode_getfile(cstr name, const struct file_operations* fops, void* private_data, u32 flags) {
     char full[64];
     struct inode* inode = new_inode(&anon_sb, 0600);
-    if (!inode) return -ENOMEM;
+    if (!inode) return NULL;
 
-    snprintf(full, sizeof(full), "anon_inode:[%s]", name);
+    snprintf(full, sizeof(full), strchr(name, '/') ? "%s" : "anon_inode:[%s]", name);
 
     struct file* file = alloc_file_pseudo(inode, fops, flags & (O_ACCMODE | O_NONBLOCK), full);
 
     iput(inode);
 
-    if (!file) return -ENOMEM;
+    if (file)
+        file->private_data = private_data;
 
-    file->private_data = private_data;
+    return file;
+}
+
+int anon_inode_getfd(cstr name, const struct file_operations* fops, void* private_data, u32 flags) {
+    struct file* file = anon_inode_getfile(name, fops, private_data, flags);
+    if (!file) return -ENOMEM;
 
     int fd = fd_install(file, 0, flags & O_CLOEXEC);
 

@@ -223,6 +223,11 @@ struct file_operations {
     // not notice, only the access to a missing page fails. Without VM_MAYWRITE in `flags`,
     // the mapping is read-only.
     int     (*mmap_check)(struct file* file, off_t offset, u64 length, u64* flags);
+    // For files that give access to many objects, such as buffers of a graphics card: returns
+    // the file of the one at this offset, with a reference, and the offset in it. That file
+    // is mapped instead, so the object lives as long as the mapping. Without a file, this one
+    // is mapped after all. Or an error. Optional.
+    int     (*mmap_file)(struct file* file, off_t* offset, u64 length, u64 flags, struct file** out);
     int     (*flush)(struct file* file);
     // Writes back what is cached. Files that are only in memory do not need it.
     int     (*fsync)(struct file* file);
@@ -502,7 +507,9 @@ struct file* get_file(struct file* file);
 // as the name itself if that has a colon or slash.
 struct file* alloc_file_pseudo(struct inode* inode, const struct file_operations* fops, u32 flags, cstr name);
 
-// Makes a descriptor for a kernel object: "anon_inode:[name]"
+// A file for a kernel object: "anon_inode:[name]", or the name itself if it has a slash
+struct file* anon_inode_getfile(cstr name, const struct file_operations* fops, void* private_data, u32 flags);
+// The same with a descriptor. If it fails, the object still belongs to the caller.
 int anon_inode_getfd(cstr name, const struct file_operations* fops, void* private_data, u32 flags);
 
 void path_get(struct path* path);
