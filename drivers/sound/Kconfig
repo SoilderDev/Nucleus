@@ -23,4 +23,14 @@ config SND_INTEL8X0
 	  The sound of boards from about 1998 to 2005, and of VirtualBox. In
 	  QEMU, it is -device AC97.
 
+config SND_USB_AUDIO
+	bool "USB sound cards"
+	default y
+	depends on USB
+	help
+	  Headsets, microphones, DACs and other sound cards for USB that follow
+	  the USB Audio Class 1 or 2. They need a port at an xHCI controller,
+	  because the drivers for older ones have no isochronous transfers. In
+	  QEMU, it is -device usb-audio.
+
 endmenu

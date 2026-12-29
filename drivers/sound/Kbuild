@@ -1,3 +1,4 @@
 obj-$(CONFIG_SND_VIRTIO) += virtio_snd.o
 obj-$(CONFIG_SND_HDA_INTEL) += hda_controller.o hda_codec.o hda_generic.o hda_hdmi.o
 obj-$(CONFIG_SND_INTEL8X0) += ac97.o
+obj-$(CONFIG_SND_USB_AUDIO) += usb_audio.o usb_stream.o usb_mixer.o
