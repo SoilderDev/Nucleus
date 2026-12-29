@@ -1,1 +1,4 @@
 obj-$(CONFIG_DRM_VIRTIO_GPU) += virtgpu_drv.o virtgpu_vq.o virtgpu_object.o virtgpu_display.o virtgpu_3d.o
+obj-$(CONFIG_DRM_SIMPLE) += simpledrm.o shadow.o
+obj-$(CONFIG_DRM_BOCHS) += bochs.o shadow.o
+obj-$(CONFIG_DRM_VMSVGA) += vmsvga.o shadow.o

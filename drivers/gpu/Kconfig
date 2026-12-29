@@ -10,4 +10,26 @@ config DRM_VIRTIO_GPU
 	  virtio-vga in QEMU). With virtio-gpu-gl-pci, programs can also use
 	  the graphics card of the host for 3D.
 
+config DRM_SIMPLE
+	bool "Any card, with the mode of the firmware"
+	default y
+	help
+	  For graphics cards of all vendors that have no other driver: shows
+	  the picture in the mode that the firmware has set. It cannot be
+	  changed, but Xorg and Wayland work.
+
+config DRM_BOCHS
+	bool "Bochs, QEMU standard VGA and VirtualBox"
+	default y
+	help
+	  The card of "qemu -vga std" and Bochs, and "VBoxVGA" and "VBoxSVGA"
+	  of VirtualBox.
+
+config DRM_VMSVGA
+	bool "VMware SVGA II"
+	default y
+	help
+	  The card of VMware, "VMSVGA" of VirtualBox and "qemu -vga vmware".
+	  Without 3D.
+
 endmenu

@@ -24,8 +24,9 @@ Graphics cards work like the DRM and KMS of Linux: the same files, structures an
 | Driver | Option | Cards |
 |---|---|---|
 | `drivers/gpu/virtgpu_*.c` | `DRM_VIRTIO_GPU` | Virtual machines (`virtio-gpu-pci`, `virtio-vga` and their `-gl` variants in QEMU) |
-
-There is no driver for real graphics cards yet. They show the [framebuffer](graphics.md) of the firmware, as before.
+| `drivers/gpu/simpledrm.c` | `DRM_SIMPLE` | All others, by any vendor, in the mode that the firmware has set |
+| `drivers/gpu/bochs.c` | `DRM_BOCHS` | QEMU's standard card, Bochs, and `VBoxVGA` and `VBoxSVGA` of VirtualBox |
+| `drivers/gpu/vmsvga.c` | `DRM_VMSVGA` | VMware, and `VMSVGA` of VirtualBox |
 
 ## Trying it
 
@@ -167,6 +168,8 @@ drm_fbdev_setup(&card->drm);
 - `panic_flush` makes the last messages of a [panic](library.md#panic) visible. It may not wait, allocate memory or take locks.
 - Own ioctls for drawing are in a table made with `DRM_IOCTL_DEF_DRV`. `DRM_RENDER_ALLOW` allows them on the render node.
 
+Many cards only show a part of their own memory. `drivers/gpu/shadow.h` is for them: programs draw into normal memory, and what has changed is copied. A driver only has to set modes, as `bochs.c` does in about 200 lines.
+
 `drivers/gpu/virtgpu_display.c` is a complete example with several screens and mouse pointers.
 
 ## The virtio card
@@ -184,11 +187,12 @@ The host does not see what programs write into a buffer. They have to say what t
 
 ## Testing
 
-`tests/drm.c` makes the calls of libdrm on a virtio card and never touches a real one. It is a part of `tests/run.sh`, which skips it on your own system. To compare with Linux, run it in a virtual machine there, with `DRM_ON_LINUX=1`. `drm --show 10` shows a picture with four colors for ten seconds.
+`tests/drm.c` makes the calls of libdrm on a virtio card and never touches a real one. It is a part of `tests/run.sh`, which skips it on your own system. To compare with Linux, run it in a virtual machine there, with `DRM_ON_LINUX=1`. `drm --show 10` shows a picture with four colors for ten seconds. With `DRM_ANY=1` that works on any card, and so does `drm --modes`, which tries all modes.
 
 ## Limitations
 
-- No drivers for real cards.
+- `simpledrm` cannot change the mode, or tell what is plugged in.
+- No mouse pointers in hardware except for virtio, and pictures can tear on the cards that `shadow.c` is for.
 - Planes cannot be scaled or rotated, and are linear unless a driver has other modifiers.
 - No leases, writeback connectors, connectors that come and go (DisplayPort MST), content protection, variable refresh rates or tiled monitors.
 - Of the modes in an EDID, interlaced ones, those with 59.94 instead of 60 Hz that are not listed themselves, and established timings of the third kind above 60 Hz are left out.

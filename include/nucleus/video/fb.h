@@ -124,8 +124,17 @@ int register_framebuffer(struct fb_info* info);
 void unregister_framebuffer(struct fb_info* info);
 
 // Removes firmware framebuffers in a range of physical memory. A driver calls
-// this before it touches the device.
-void fb_remove_conflicting(u64 start, u64 size);
+// this before it touches the device. True if there were any.
+bool fb_remove_conflicting(u64 start, u64 size);
+
+// The same for other users of the memory of a device. remove() is called once, in a task.
+struct fb_aperture {
+    u64 start, size;
+    void (*remove)(struct fb_aperture* aperture);
+    struct list_head node;
+};
+
+void fb_aperture_add(struct fb_aperture* aperture);
 
 // Returns a reference to a framebuffer, or NULL
 struct fb_info* fb_get(int node);

@@ -11,6 +11,7 @@
 static mutex_t fb_lock = MUTEX_INIT;    // the table and the clients; taken before info->lock
 static struct fb_info* framebuffers[FB_MAX];
 static LIST_HEAD(clients);
+static LIST_HEAD(apertures);
 
 // Files in /sys. Without fb_lock, as that is held while they are removed.
 
@@ -161,7 +162,40 @@ void unregister_framebuffer(struct fb_info* info) {
         fb_put(info);
 }
 
-void fb_remove_conflicting(u64 start, u64 size) {
+void fb_aperture_add(struct fb_aperture* aperture) {
+    mutex_lock(&fb_lock);
+    list_add_tail(&aperture->node, &apertures);
+    mutex_unlock(&fb_lock);
+}
+
+static struct fb_aperture* take_aperture(u64 start, u64 size) {
+    struct fb_aperture* aperture;
+
+    mutex_lock(&fb_lock);
+
+    list_for_each_entry(aperture, &apertures, node) {
+        if (aperture->start >= start + size || start >= aperture->start + aperture->size) continue;
+
+        list_del(&aperture->node);
+        mutex_unlock(&fb_lock);
+        return aperture;
+    }
+
+    mutex_unlock(&fb_lock);
+
+    return NULL;
+}
+
+bool fb_remove_conflicting(u64 start, u64 size) {
+    struct fb_aperture* aperture;
+    bool found = false;
+
+    // Without the lock, because they remove their framebuffers, too
+    while ((aperture = take_aperture(start, size))) {
+        found = true;
+        aperture->remove(aperture);
+    }
+
     for (int i = 0; i < FB_MAX; i++) {
         mutex_lock(&fb_lock);
 
@@ -176,9 +210,13 @@ void fb_remove_conflicting(u64 start, u64 size) {
 
         mutex_unlock(&fb_lock);
 
-        if (conflict)
+        if (conflict) {
             fb_put(info);
+            found = true;
+        }
     }
+
+    return found;
 }
 
 void fb_register_client(struct fb_client* client) {

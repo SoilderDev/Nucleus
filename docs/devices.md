@@ -9,7 +9,7 @@
 | [Block devices](block.md) | `drivers/ata/ahci.c`, `ata_ide.c` |
 | [Input](input.md) | `drivers/input/ps2kbd.c`, `ps2mouse.c` |
 | [Framebuffer](graphics.md) | `drivers/video/limine_fb.c`, `bochs_fb.c`, `virtual_fb.c` |
-| [Graphics cards](drm.md) | `drivers/gpu/virtgpu_drv.c` |
+| [Graphics cards](drm.md) | `drivers/gpu/virtgpu_drv.c`, `simpledrm.c`, `bochs.c` |
 | [Terminals](terminals.md) | `drivers/tty/serial8250.c` |
 | [Sound](sound.md): HDA, AC'97, USB, virtio | `drivers/sound/` |
 | [USB](usb.md) | `drivers/usb/host/xhci.c` for controllers, `drivers/usb/usbkbd.c`, `usbmouse.c` for devices |

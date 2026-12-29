@@ -10,7 +10,9 @@ config FB_LIMINE
 config FB_BOCHS
 	bool "Bochs and QEMU standard VGA"
 	default y
+	depends on !DRM_BOCHS
 	help
+	  For kernels without DRM.
 	  The display adapter of "qemu -vga std" and Bochs. Replaces the
 	  framebuffer of the bootloader and can change the resolution.
 
