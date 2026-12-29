@@ -152,6 +152,11 @@ int sk_detach_filter(struct sock* sk);
 // Returns how many bytes to keep. 0: drop it.
 u32 sk_run_filter(struct sock* sk, const struct sk_buff* skb);
 
+// The same for sockets without a struct sock. The value is that of SO_ATTACH_FILTER.
+int filter_create(const void* fprog, socklen_t len, struct sk_filter** out);
+void filter_replace(struct sk_filter** slot, struct sk_filter* filter);
+u32 filter_run(const struct sk_filter* filter, const struct sk_buff* skb);
+
 // ioctl() that all these sockets know
 int sock_net_ioctl(struct sock* sk, u64 cmd, void* arg);
 

@@ -6,6 +6,7 @@
 #include <nucleus/mem/slab.h>
 #include <nucleus/mem/vmalloc.h>
 #include <nucleus/net/netlink.h>
+#include <nucleus/net/sock.h>
 #include <nucleus/proc/sched.h>
 #include <nucleus/uaccess.h>
 
@@ -50,6 +51,8 @@ struct netlink_sock {
     bool congested;
     u32 options;                // bit per NETLINK_* option
     wait_queue_head_t wait;
+    struct sk_filter* filter;   // chooses messages
+    bool filter_locked;
     struct list_head node;
 };
 
@@ -199,6 +202,14 @@ static void enqueue(struct netlink_sock* nl, struct nl_msg* m) {
     wake_up_poll(&nl->wait, POLLIN | POLLRDNORM);
 }
 
+// How much of a message the program of the socket wants to have, or 0
+static usize wanted_length(const struct netlink_sock* nl, const void* data, usize length) {
+    struct sk_buff skb = { .len = length, .head = (u8*)data, .data = (u8*)data, .tail = (u8*)data + length };
+    usize keep = nl->filter ? filter_run(nl->filter, &skb) : length;
+
+    return keep < length ? keep : length;
+}
+
 // The caller holds netlink_mutex. Returns whether anybody listens.
 static bool broadcast_locked(struct netlink_protocol* protocol, u32 group, const void* data, usize length,
                              const struct ucred* creds, u32 portid) {
@@ -209,7 +220,11 @@ static bool broadcast_locked(struct netlink_protocol* protocol, u32 group, const
         if (nl->protocol != protocol || !(nl->groups & (1ULL << (group - 1))) || (portid && nl->portid == portid))
             continue;
 
-        struct nl_msg* m = has_room(nl) ? new_msg(data, length) : NULL;
+        usize keep = wanted_length(nl, data, length);
+
+        if (!keep) continue;
+
+        struct nl_msg* m = has_room(nl) ? new_msg(data, keep) : NULL;
 
         if (!m) {
             overrun(nl);
@@ -546,8 +561,14 @@ static ssize_t netlink_sendmsg(struct socket* sock, struct socket_msg* msg) {
         struct netlink_sock* to = find_port(nl->protocol, portid);
         bool room = to && has_room(to);
 
-        if (room)
-            enqueue(to, m);
+        if (room) {
+            m->length = wanted_length(to, m->data, msg->len);
+
+            if (m->length)
+                enqueue(to, m);
+            else
+                kvfree(m);
+        }
 
         mutex_unlock(&netlink_mutex);
 
@@ -656,10 +677,34 @@ static short netlink_poll(struct socket* sock, struct file* file, poll_table_t* 
     return mask;
 }
 
+static int set_filter(struct netlink_sock* nl, int name, const void* value, socklen_t len) {
+    struct sk_filter* filter = NULL;
+
+    if (name == SO_LOCK_FILTER) {
+        nl->filter_locked |= *(const int*)value;
+        return 0;
+    }
+
+    if (name != SO_ATTACH_FILTER && name != SO_DETACH_FILTER) return -ENOPROTOOPT;
+    if (nl->filter_locked) return -EPERM;
+    if (name == SO_DETACH_FILTER && !nl->filter) return -ENOENT;
+
+    int error = name == SO_ATTACH_FILTER ? filter_create(value, len, &filter) : 0;
+
+    if (error) return error;
+
+    mutex_lock(&netlink_mutex);
+    filter_replace(&nl->filter, filter);
+    mutex_unlock(&netlink_mutex);
+
+    return 0;
+}
+
 static int netlink_setsockopt(struct socket* sock, int level, int name, const void* value, socklen_t len) {
     struct netlink_sock* nl = sock->sk;
     u32 number;
 
+    if (level == SOL_SOCKET) return set_filter(nl, name, value, len);
     if (level != SOL_NETLINK) return -ENOPROTOOPT;
     if (len < sizeof(number)) return -EINVAL;
 
@@ -741,6 +786,7 @@ static void netlink_release(struct socket* sock) {
         kvfree(m);
     }
 
+    filter_replace(&nl->filter, NULL);
     kfree(nl);
 }
 

@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <stddef.h>
 #include <sys/epoll.h>
+#include <linux/filter.h>
 #include <sys/eventfd.h>
 #include <sys/signalfd.h>
 #include <sys/ioctl.h>
@@ -400,6 +401,21 @@ static void test_netlink(void) {
     struct sockaddr_nl a = { .nl_family = AF_NETLINK, .nl_pid = getpid() }, from;
     struct sockaddr_nl b = { .nl_family = AF_NETLINK, .nl_pid = getpid() + 1000000 };
     CHECK(!bind(fd, ADDR(a)) && !bind(fd2, ADDR(b)));
+
+    // Only messages that start with an h, and only 4 bytes of them
+    struct sock_filter program[] = {
+        { BPF_LD | BPF_B | BPF_ABS, 0, 0, 0 }, { BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 'h' }, { BPF_RET | BPF_K, 0, 0, 4 }, { BPF_RET | BPF_K, 0, 0, 0 },
+    };
+    struct sock_fprog filter = { 4, program };
+    CHECK(!setsockopt(fd2, SOL_SOCKET, SO_ATTACH_FILTER, &filter, sizeof(filter)));
+    CHECK(sendto(fd, "no", 2, 0, ADDR(b)) == 2 && sendto(fd, "hello", 5, 0, ADDR(b)) > 0);
+    CHECK(recv(fd2, buf, sizeof(buf), MSG_DONTWAIT) == 4 && !memcmp(buf, "hell", 4));
+    FAILS(recv(fd2, buf, sizeof(buf), MSG_DONTWAIT), EAGAIN);
+    filter.len = 1;
+    FAILS(setsockopt(fd2, SOL_SOCKET, SO_ATTACH_FILTER, &filter, sizeof(filter)), EINVAL);
+    CHECK(!setsockopt(fd2, SOL_SOCKET, SO_DETACH_FILTER, &filter, 4));
+    FAILS(setsockopt(fd2, SOL_SOCKET, SO_DETACH_FILTER, &filter, 4), ENOENT);
+
     CHECK(sendto(fd, "hi there", 8, 0, ADDR(b)) == 8);
     len = sizeof(from);
     CHECK(recvfrom(fd2, buf, 3, MSG_TRUNC, (struct sockaddr*)&from, &len) == 8 && from.nl_pid == a.nl_pid);

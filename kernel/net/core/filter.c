@@ -106,21 +106,20 @@ static void free_filter(struct rcu_head* head) {
     kfree(container_of(head, struct sk_filter, rcu));
 }
 
-static void set_filter(struct sock* sk, struct sk_filter* filter) {
-    struct sk_filter* old = __atomic_exchange_n(&sk->filter, filter, __ATOMIC_ACQ_REL);
+void filter_replace(struct sk_filter** slot, struct sk_filter* filter) {
+    struct sk_filter* old = __atomic_exchange_n(slot, filter, __ATOMIC_ACQ_REL);
 
     if (old)
         call_rcu(&old->rcu, free_filter);
 }
 
-int sk_attach_filter(struct sock* sk, const void* value, socklen_t len) {
+int filter_create(const void* value, socklen_t len, struct sk_filter** out) {
     struct sock_fprog prog;
 
     if (len != sizeof(prog)) return -EINVAL;
 
     memcpy(&prog, value, sizeof(prog));
 
-    if (sk->filter_locked) return -EPERM;
     if (!prog.len || prog.len > MAX_INSNS) return -EINVAL;
 
     struct sk_filter* filter = kmalloc(sizeof(*filter) + prog.len * sizeof(struct sock_filter));
@@ -141,16 +140,29 @@ int sk_attach_filter(struct sock* sk, const void* value, socklen_t len) {
         return error;
     }
 
-    set_filter(sk, filter);
+    *out = filter;
 
     return 0;
+}
+
+int sk_attach_filter(struct sock* sk, const void* value, socklen_t len) {
+    struct sk_filter* filter;
+
+    if (sk->filter_locked) return -EPERM;
+
+    int error = filter_create(value, len, &filter);
+
+    if (!error)
+        filter_replace(&sk->filter, filter);
+
+    return error;
 }
 
 int sk_detach_filter(struct sock* sk) {
     if (sk->filter_locked) return -EPERM;
     if (!sk->filter) return -ENOENT;
 
-    set_filter(sk, NULL);
+    filter_replace(&sk->filter, NULL);
 
     return 0;
 }
@@ -215,8 +227,7 @@ static u32 alu(u16 op, u32 a, u32 b, bool* error) {
     }
 }
 
-u32 sk_run_filter(struct sock* sk, const struct sk_buff* skb) {
-    struct sk_filter* filter = rcu_dereference(sk->filter);
+u32 filter_run(const struct sk_filter* filter, const struct sk_buff* skb) {
     u32 a = 0, x = 0;
     u32 mem[MEM_WORDS] = { 0 };
 
@@ -281,4 +292,8 @@ u32 sk_run_filter(struct sock* sk, const struct sk_buff* skb) {
     }
 
     return 0;
+}
+
+u32 sk_run_filter(struct sock* sk, const struct sk_buff* skb) {
+    return filter_run(rcu_dereference(sk->filter), skb);
 }
