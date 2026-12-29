@@ -14,6 +14,9 @@
 // cannot do that while it writes the sound to a file. What is played can be compared afterwards:
 //
 //   sound --check FILE.wav
+//
+// To test another kind of card in a virtual machine, set SOUND_DRIVER to the name of its driver
+// in /proc/asound/cards, such as HDA-Intel.
 
 #define RATE     48000
 #define FRAME    4                      // bytes: 16 bits, stereo
@@ -27,6 +30,9 @@
 typedef struct { int16_t left, right; } frame_t;
 
 static int card = -1, capture_card = -1, on_linux;
+static unsigned stream_info;            // SNDRV_PCM_INFO_* of the last stream that was opened
+static const char* driver = "virtio-snd";
+static char card_id[32];
 static char control_path[64], playback_path[64], capture_path[64];
 
 // Helpers ---------------------------------------------------------------------------------
@@ -38,8 +44,14 @@ static void find_card(void) {
     while (f && fgets(line, sizeof(line), f)) {
         int number;
 
-        if (strstr(line, "]: virtio-snd - ") && sscanf(line, "%d", &number) == 1) {
-            if (card < 0) card = number;
+        char wanted[64];
+        snprintf(wanted, sizeof(wanted), "]: %s - ", driver);
+
+        if (strstr(line, wanted) && sscanf(line, "%d", &number) == 1) {
+            if (card < 0) {
+                card = number;
+                sscanf(strchr(line, '[') + 1, "%31[^] ]", card_id);
+            }
             capture_card = number;
         }
     }
@@ -102,6 +114,7 @@ static int open_stream(const char* path, int flags, int access, unsigned period,
     CHECK(fd >= 0);
     stereo(&hw, access, period, periods);
     CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_HW_PARAMS, &hw));
+    stream_info = hw.info;
     struct snd_pcm_sw_params sw = default_sw(period, period * periods);
     CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_SW_PARAMS, &sw));
     CHECK(sw.boundary >= period * periods && sw.boundary % (period * periods) == 0);
@@ -138,6 +151,33 @@ static frame_t* make_segment(int segment) {
     return data;
 }
 
+// Full volume, so that the samples stay the same
+static void open_mixer(void) {
+    static struct snd_ctl_elem_id ids[256];
+    struct snd_ctl_elem_list list = { .space = 256, .pids = ids };
+    int fd = open(control_path, O_RDWR);
+    ioctl(fd, SNDRV_CTL_IOCTL_ELEM_LIST, &list);
+
+    for (unsigned i = 0; i < list.used; i++) {
+        struct snd_ctl_elem_info info = { .id = ids[i] };
+        struct snd_ctl_elem_value value = { .id = ids[i] };
+        if (!strstr((char*)ids[i].name, "Playback") || ioctl(fd, SNDRV_CTL_IOCTL_ELEM_INFO, &info)) continue;
+        if (info.type != SNDRV_CTL_ELEM_TYPE_INTEGER && info.type != SNDRV_CTL_ELEM_TYPE_BOOLEAN) continue;
+        for (unsigned k = 0; k < info.count; k++) value.value.integer.value[k] = info.value.integer.max;
+        CHECK(ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &value) >= 0);
+
+        // What was written can be read, and nothing changes the second time
+        struct snd_ctl_elem_value again = { .id = ids[i] };
+        CHECK(!ioctl(fd, SNDRV_CTL_IOCTL_ELEM_READ, &again));
+        CHECK(!memcmp(again.value.integer.value, value.value.integer.value, info.count * sizeof(long)));
+        CHECK(!ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &value));
+        value.value.integer.value[0] = info.value.integer.max + 1;
+        if (info.type == SNDRV_CTL_ELEM_TYPE_INTEGER) FAILS(ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &value), EINVAL);
+    }
+
+    close(fd);
+}
+
 // Files about the cards ---------------------------------------------------------------------
 
 static int has_line(const char* path, const char* text) {
@@ -168,10 +208,12 @@ static void test_files(void) {
     CHECK(has_line(path, "stream: PLAYBACK\n") == 1);
     snprintf(path, sizeof(path), "/proc/asound/card%d/pcm0p/sub0/hw_params", card);
     CHECK(has_line(path, "closed\n") == 1);
-    snprintf(path, sizeof(path), "/proc/asound/SoundCard");
+    snprintf(path, sizeof(path), "/proc/asound/%s", card_id);
     CHECK(!lstat(path, &st) && S_ISLNK(st.st_mode));
-    CHECK(!stat("/proc/asound/SoundCard/id", &st) && S_ISREG(st.st_mode));
-    CHECK(has_line("/proc/asound/SoundCard/id", "SoundCard\n") == 1);
+    snprintf(path, sizeof(path), "/proc/asound/%s/id", card_id);
+    snprintf(text, sizeof(text), "%s\n", card_id);
+    CHECK(!stat(path, &st) && S_ISREG(st.st_mode));
+    CHECK(has_line(path, text) == 1);
     CHECK(has_line("/proc/devices", "116 alsa\n") == 1);
 
     CHECK(!stat(control_path, &st) && S_ISCHR(st.st_mode) && st.st_rdev >> 8 == 116);
@@ -179,14 +221,15 @@ static void test_files(void) {
     snprintf(text, sizeof(text), "116:%u\n", (unsigned)st.st_rdev & 0xFF);
     CHECK(has_line(path, text) == 1);
     snprintf(path, sizeof(path), "/sys/class/sound/card%d/id", card);
-    CHECK(has_line(path, "SoundCard\n") == 1);
+    snprintf(text, sizeof(text), "%s\n", card_id);
+    CHECK(has_line(path, text) == 1);
     snprintf(path, sizeof(path), "/sys/class/sound/card%d/device/driver", card);
     CHECK(!stat(path, &st));
 
     // The directory is listed, too
     DIR* d = opendir("/proc/asound");
     int count = 0;
-    for (struct dirent* e; d && (e = readdir(d));) count += !strcmp(e->d_name, "cards") || !strcmp(e->d_name, "SoundCard");
+    for (struct dirent* e; d && (e = readdir(d));) count += !strcmp(e->d_name, "cards") || !strcmp(e->d_name, card_id);
     CHECK(count == 2);
     if (d) closedir(d);
     FAILS(open("/proc/asound/nothing", O_RDONLY), ENOENT);
@@ -227,8 +270,8 @@ static void test_control(void) {
     CHECK(fd >= 0 && other >= 0);
     CHECK(!ioctl(fd, SNDRV_CTL_IOCTL_PVERSION, &value) && value >> 16 == 2);
     CHECK(!ioctl(fd, SNDRV_CTL_IOCTL_CARD_INFO, &info));
-    CHECK(info.card == card && !strcmp((char*)info.driver, "virtio-snd") && !strcmp((char*)info.id, "SoundCard"));
-    CHECK(!strcmp((char*)info.name, "VirtIO SoundCard") && !strncmp((char*)info.longname, "VirtIO SoundCard at ", 20));
+    CHECK(info.card == card && !strcmp((char*)info.driver, driver) && !strcmp((char*)info.id, card_id));
+    CHECK(strcmp(driver, "virtio-snd") || (!strcmp((char*)info.name, "VirtIO SoundCard") && !strncmp((char*)info.longname, "VirtIO SoundCard at ", 20)));
     FAILS(ioctl(fd, SNDRV_CTL_IOCTL_CARD_INFO, (void*)8), EFAULT);
     FAILS(ioctl(fd, _IO('U', 0xEE)), ENOTTY);
 
@@ -404,11 +447,14 @@ static void test_params(void) {
     CHECK(interval(&hw, SNDRV_PCM_HW_PARAM_RATE)->min == 44100 && interval(&hw, SNDRV_PCM_HW_PARAM_RATE)->max == 44100);
     CHECK(hw.rate_num == 44100 && hw.rate_den == 1);
 
-    // 10 ms are 441 frames
+    // 10 ms are 441 frames, which only some hardware can do
     set_interval(&hw, SNDRV_PCM_HW_PARAM_PERIOD_TIME, 10000);
-    CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_HW_REFINE, &hw));
-    CHECK(interval(&hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE)->min == 441 && interval(&hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE)->max == 441);
-    CHECK(interval(&hw, SNDRV_PCM_HW_PARAM_PERIOD_BYTES)->min == 1764);
+    if (!ioctl(fd, SNDRV_PCM_IOCTL_HW_REFINE, &hw)) {
+        CHECK(interval(&hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE)->min == 441 && interval(&hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE)->max == 441);
+        CHECK(interval(&hw, SNDRV_PCM_HW_PARAM_PERIOD_BYTES)->min == 1764);
+    } else {
+        CHECK(errno == EINVAL && strcmp(driver, "virtio-snd"));
+    }
 
     // Contradictions
     set_interval(&hw, SNDRV_PCM_HW_PARAM_CHANNELS, 200);
@@ -541,15 +587,17 @@ static void test_mmap(void) {
     CHECK(area[0].left == 0 && area[buffer - 1].right == 0);
 
     // The status can be read, but not changed. The other page only exists if the driver allows it.
-    int version = SNDRV_PCM_VERSION;
-    CHECK(mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, SNDRV_PCM_MMAP_OFFSET_STATUS_NEW) == MAP_FAILED);
+    int version = SNDRV_PCM_VERSION, asks = !!(stream_info & SNDRV_PCM_INFO_SYNC_APPLPTR);
+    if (asks) CHECK(mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, SNDRV_PCM_MMAP_OFFSET_STATUS_NEW) == MAP_FAILED);
     CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_USER_PVERSION, &version));
     struct snd_pcm_mmap_status* status = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, SNDRV_PCM_MMAP_OFFSET_STATUS_NEW);
     CHECK(status != MAP_FAILED && status->state == SNDRV_PCM_STATE_PREPARED);
     struct snd_pcm_mmap_status* writable = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, SNDRV_PCM_MMAP_OFFSET_STATUS_NEW);
     CHECK(writable != MAP_FAILED && KILLED(CHILD(writable->state = 77), SIGSEGV));
     munmap(writable, 4096);
-    CHECK(mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, SNDRV_PCM_MMAP_OFFSET_CONTROL_NEW) == MAP_FAILED);
+    struct snd_pcm_mmap_control* control = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, SNDRV_PCM_MMAP_OFFSET_CONTROL_NEW);
+    CHECK((control == MAP_FAILED) == asks);
+    if (!asks) CHECK(control->avail_min == 512);
     CHECK(mmap(NULL, 1 << 24, PROT_READ, MAP_SHARED, fd, 0) == MAP_FAILED);
 
     while (appl_ptr < length) {
@@ -575,17 +623,18 @@ static void test_mmap(void) {
 
     CHECK(status->state == SNDRV_PCM_STATE_RUNNING);
     CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_DRAIN));
-    CHECK(status->state == SNDRV_PCM_STATE_SETUP && status->hw_ptr == length);
+    CHECK(status->state == SNDRV_PCM_STATE_SETUP && (asks ? status->hw_ptr == length : status->hw_ptr >= length));
 
     // Pointers that make no sense
     CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_PREPARE));
     sync.c.control.appl_ptr = ~0UL;
     FAILS(sync_pointers(fd, &sync, SNDRV_PCM_SYNC_PTR_AVAIL_MIN), EINVAL);
     sync.c.control.appl_ptr = buffer * 3;
-    FAILS(sync_pointers(fd, &sync, SNDRV_PCM_SYNC_PTR_AVAIL_MIN), EINVAL);
+    if (asks) FAILS(sync_pointers(fd, &sync, SNDRV_PCM_SYNC_PTR_AVAIL_MIN), EINVAL);
 
     // The memory stays when the file is closed
     munmap(status, 4096);
+    if (!asks) munmap(control, 4096);
     close(fd);
     area[7].left = 7;
     CHECK(area[7].left == 7);
@@ -680,9 +729,10 @@ static void test_states(void) {
     CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_PREPARE));
     CHECK(write_frames(fd, silence, 1000) == 1000);
     unsigned long frames = 300;
-    CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_REWIND, &frames) && !frames);
+    unsigned back = stream_info & SNDRV_PCM_INFO_NO_REWINDS ? 0 : 300;
+    CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_REWIND, &frames) && frames == back);
     frames = 5000;
-    CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_FORWARD, &frames) && frames == 920);
+    CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_FORWARD, &frames) && frames == 920 + back);
     CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_XRUN) == 0 && state_of(fd) == SNDRV_PCM_STATE_PREPARED);
     CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_START));
     settle();
@@ -693,6 +743,25 @@ static void test_states(void) {
     CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_PREPARE));
     FAILS(write_frames(fd, (void*)8, 100), EFAULT);
     CHECK(ioctl(fd, SNDRV_PCM_IOCTL_RESUME) == -1 && (errno == ENOSYS || errno == EBADFD));
+    close(fd);
+}
+
+// The hardware goes on until the end of the period, and must not find old samples there
+static void test_drain(void) {
+    int fd = open_stream(playback_path, 0, SNDRV_PCM_ACCESS_MMAP_INTERLEAVED, 1024, 8);
+    frame_t* area = mmap(NULL, 8192 * FRAME, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    CHECK(area != MAP_FAILED);
+    for (int i = 0; i < 8192; i++) area[i] = (frame_t) { 0, i < 700 ? 0 : 7 };
+
+    struct snd_pcm_sync_ptr sync = { .flags = SNDRV_PCM_SYNC_PTR_AVAIL_MIN };
+    sync.c.control.appl_ptr = 700;
+    CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_SYNC_PTR, &sync));
+    CHECK(!ioctl(fd, SNDRV_PCM_IOCTL_DRAIN) && state_of(fd) == SNDRV_PCM_STATE_SETUP);
+    int silent = 0;
+    while (silent < 8192 && !area[silent].right) silent++;
+    // The virtio card gets the exact length
+    CHECK(!strcmp(driver, "virtio-snd") || silent >= 2048);
+    munmap(area, 8192 * FRAME);
     close(fd);
 }
 
@@ -946,9 +1015,11 @@ static void test_stress(void) {
 // Comparing --------------------------------------------------------------------------------
 
 // All segments have to be there once, complete and in order. Silence between two frames only
-// means that the machine was too slow.
+// means that the machine was too slow. Some cards of QEMU forget the last milliseconds when a
+// stream stops: SOUND_LOST is how many frames may be missing at the end of a segment, or at a pause.
 static int check_file(const char* path) {
     int fd = open(path, O_RDONLY), segment = -1, position = 0, gaps = 0, silent = 1, others = 0;
+    int allowed = getenv("SOUND_LOST") ? atoi(getenv("SOUND_LOST")) : 0, lost = 0;
     struct stat st;
 
     if (fd < 0 || fstat(fd, &st) || st.st_size <= 44) { printf("%s: no sound\n", path); return 1; }
@@ -956,6 +1027,18 @@ static int check_file(const char* path) {
 
     for (long i = 11; i < st.st_size / FRAME; i++) {
         if (!data[i].left && !data[i].right) { silent = 1; continue; }
+
+        if (segment >= 0 && data[i].left == 1 && position >= LENGTH(segment) - allowed) {
+            lost += LENGTH(segment) - position;
+            position = LENGTH(segment);
+        }
+
+        // Or when it pauses
+        if (segment >= 0 && data[i].right == 1000 * (segment + 1) && data[i].left > position + 1 &&
+            data[i].left <= position + 1 + allowed) {
+            lost += data[i].left - 1 - position;
+            position = data[i].left - 1;
+        }
 
         if (segment < 0 || position == LENGTH(segment)) {
             segment++;
@@ -974,7 +1057,8 @@ static int check_file(const char* path) {
         position++;
     }
 
-    int good = segment == SEGMENTS - 1 && position == LENGTH(segment) && !others;
+    int good = segment == SEGMENTS - 1 && position >= LENGTH(segment) - allowed && !others;
+    if (lost) printf("%d frames were lost by the card\n", lost);
     printf("%d of %d segments, %d wrong frames, %d gaps: %s\n", segment + 1, SEGMENTS, others, gaps, good ? "good" : "BAD");
     return !good;
 }
@@ -983,21 +1067,24 @@ int main(int argc, char** argv) {
     static const struct test all[] = {
         { "files", test_files }, { "control", test_control }, { "user controls", test_user_controls },
         { "params", test_params }, { "play", test_play }, { "plain write", test_plain_write }, { "mmap", test_mmap },
-        { "pause", test_pause }, { "states", test_states }, { "signal", test_signal }, { "sharing", test_sharing },
+        { "pause", test_pause }, { "states", test_states }, { "drain", test_drain }, { "signal", test_signal }, { "sharing", test_sharing },
         { "capture", test_capture }, { "link", test_link }, { "timer", test_timer }, { "pcm timer", test_pcm_timer },
         { "stress", test_stress },
     };
 
     on_linux = getenv("SOUND_ON_LINUX") != NULL;
+    if (getenv("SOUND_DRIVER")) driver = getenv("SOUND_DRIVER");
 
     if (argc == 3 && !strcmp(argv[1], "--check")) return check_file(argv[2]);
 
     find_card();
 
     if (card < 0) {
-        printf("sound: skipped, there is no virtio sound card\n");
+        printf("sound: skipped, there is no %s card\n", driver);
         return 0;
     }
+
+    open_mixer();
 
     return run_tests(all, sizeof(all) / sizeof(all[0]), argc, argv);
 }

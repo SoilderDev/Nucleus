@@ -8,4 +8,12 @@ config SND_VIRTIO
 	help
 	  The sound card of virtual machines (virtio-sound-pci in QEMU).
 
+config SND_HDA_INTEL
+	bool "High Definition Audio"
+	default y
+	help
+	  The sound of nearly all computers since 2005, by Intel, AMD, NVIDIA
+	  and others, with the codecs of any vendor, and sound through HDMI
+	  and DisplayPort. In QEMU, it is -device intel-hda -device hda-duplex.
+
 endmenu

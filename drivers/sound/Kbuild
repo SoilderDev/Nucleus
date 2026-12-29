@@ -1,1 +1,2 @@
 obj-$(CONFIG_SND_VIRTIO) += virtio_snd.o
+obj-$(CONFIG_SND_HDA_INTEL) += hda_controller.o hda_codec.o hda_generic.o hda_hdmi.o
