@@ -722,12 +722,12 @@ static void test_sharing(void) {
     CHECK(state_of(second) == SNDRV_PCM_STATE_RUNNING || state_of(second) == SNDRV_PCM_STATE_XRUN);
 
     // open() waits until it is free
+    long start = now_ms();
     pid_t pid = fork();
     if (!pid) {
         close(second);
-        long start = now_ms();
         int third = open(playback_path, O_RDWR);
-        _exit(third >= 0 && now_ms() - start >= 50 ? 0 : 1);
+        _exit(third >= 0 && now_ms() - start >= 140 ? 0 : 1);
     }
     sleep_ms(150);
     close(second);

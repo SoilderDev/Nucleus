@@ -267,7 +267,7 @@ static void test_devices(void) {
         unsigned vendor;
 
         snprintf(path, sizeof(path), "/sys/bus/pci/devices/%s/class", entry->d_name);
-        if (strcmp(text(path), "0x030000\n")) continue;
+        if (strncmp(text(path), "0x03", 4)) continue;
 
         displays++;
         snprintf(path, sizeof(path), "/sys/bus/pci/devices/%s", entry->d_name);

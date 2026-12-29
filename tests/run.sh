@@ -6,6 +6,8 @@
 #
 # DISKS says how the two disks are attached: "ahci ide" (default), "ahci ahci" or
 # "ide ide".
+# GPU is the graphics card: "virtio-vga" (default), "VGA" for one without a driver, or another
+# one of QEMU.
 # Needs the C compiler of the host with static libraries, cpio and QEMU. The file
 # systems are only tested if sfdisk and the mkfs and fsck programs for ext2, FAT
 # and exFAT are there.
@@ -17,7 +19,7 @@ cd "$(dirname "$0")/.."
 OUT=$PWD/build/tests
 ROOT=$OUT/root
 CFLAGS="-O1 -w -pthread"
-KINDS="static static-pie dynamic dynamic-nopie io debug dev block fs sysfs usb media net sound"
+KINDS="static static-pie dynamic dynamic-nopie io debug dev block fs sysfs usb media net sound drm"
 
 rm -rf "$OUT"
 mkdir -p "$ROOT/tests"
@@ -28,7 +30,7 @@ cc $CFLAGS -static -no-pie -o "$ROOT/tests/static" tests/syscalls.c &
 cc $CFLAGS -static-pie -fPIE -o "$ROOT/tests/static-pie" tests/syscalls.c &
 cc $CFLAGS -pie -fPIE -o "$ROOT/tests/dynamic" tests/syscalls.c &
 cc $CFLAGS -no-pie -fno-pie -o "$ROOT/tests/dynamic-nopie" tests/syscalls.c &
-for name in io debug dev block fs sysfs usb media net sound; do
+for name in io debug dev block fs sysfs usb media net sound drm; do
     cc $CFLAGS -static -no-pie -o "$ROOT/tests/$name" "tests/$name.c" &
 done
 wait
@@ -128,7 +130,7 @@ xorriso -as mkisofs -quiet -R -J -joliet-long -V NUCLEUS_CD -o "$OUT/cd" "$CD" 2
 # One sound card writes what is played to a file, and the other one can record. QEMU starts the
 # file again when nobody uses it, so the PC speaker does.
 timeout "${TIMEOUT:-120}" qemu-system-x86_64 -machine q35,pcspk-audiodev=play -m 512M -smp 4 -display none -no-reboot \
-    -serial "file:$OUT/log" -cdrom build/kernel.iso -boot d \
+    -vga none -device "${GPU:-virtio-vga}" -serial "file:$OUT/log" -cdrom build/kernel.iso -boot d \
     -device piix3-ide,id=pata -drive "if=none,id=disk,format=raw,file=$OUT/disk" \
     -device "ide-hd,drive=disk,$(place 0 "${DISKS% *}")" \
     -device piix3-usb-uhci,id=usb -device usb-hub,bus=usb.0,port=1 -device usb-kbd,bus=usb.0,port=1.1 \
@@ -148,9 +150,13 @@ for message in 'ata.*stopping the disk' 'sd.: stopping' 'nvme0: shut down' 'xhci
     grep -q "$message" "$OUT/log" || { echo "not stopped: $message"; exit 1; }
 done
 
+# Each virtio device that was used says so
+used=$(grep -c 'snd: card\|drm: card' "$OUT/log" || true)
+stopped=$(grep -c 'virtio.: shut down' "$OUT/log" || true)
+test "$stopped" -ge "$used" || { echo "not stopped: a virtio device"; exit 1; }
+
 if grep -q 'snd: card' "$OUT/log"; then
     echo "== Checking the sound"
-    grep -q 'virtio0: shut down' "$OUT/log" || { echo "not stopped: virtio0"; exit 1; }
     "$ROOT/tests/sound" --check "$OUT/sound.wav"
 fi
 
