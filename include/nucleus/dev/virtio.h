@@ -10,6 +10,7 @@
 
 #define VIRTIO_ID_NET     1
 #define VIRTIO_ID_BLOCK   2
+#define VIRTIO_ID_GPU     16
 #define VIRTIO_ID_SOUND   25
 #define VIRTIO_ID_ANY     0xFFFFFFFF
 
@@ -50,6 +51,7 @@ struct virtqueue_info {
 
 struct virtio_config_ops {
     void (*get)(struct virtio_device* vdev, u32 offset, void* buf, u32 length);
+    void (*set)(struct virtio_device* vdev, u32 offset, const void* buf, u32 length);
     u8 (*get_status)(struct virtio_device* vdev);
     void (*set_status)(struct virtio_device* vdev, u8 status);
     void (*reset)(struct virtio_device* vdev);  // it uses no memory afterwards
@@ -99,6 +101,9 @@ static inline bool virtio_has_feature(const struct virtio_device* vdev, u32 bit)
 // Reads one member of the configuration
 #define virtio_cread(vdev, type, member, out)                                                                      \
     (vdev)->config->get(vdev, __builtin_offsetof(type, member), out, sizeof(((type*)0)->member))
+
+#define virtio_cwrite(vdev, type, member, in)                                                                      \
+    (vdev)->config->set(vdev, __builtin_offsetof(type, member), in, sizeof(((type*)0)->member))
 
 // The driver is ready: from now on the device may use the queues
 static inline void virtio_device_ready(struct virtio_device* vdev) {

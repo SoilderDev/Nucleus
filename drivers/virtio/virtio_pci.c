@@ -86,6 +86,20 @@ static void vp_get(struct virtio_device* vdev, u32 offset, void* buf, u32 length
     } while (generation != vp->common->config_generation);
 }
 
+static void vp_set(struct virtio_device* vdev, u32 offset, const void* buf, u32 length) {
+    struct virtio_pci* vp = to_vp(vdev);
+
+    if (offset + length > vp->device_size) return;
+
+    // Numbers have to be written at once
+    if (length == 4)
+        *(volatile u32*)(vp->device + offset) = *(const u32*)buf;
+    else if (length == 2)
+        *(volatile u16*)(vp->device + offset) = *(const u16*)buf;
+    else if (length == 1)
+        *(volatile u8*)(vp->device + offset) = *(const u8*)buf;
+}
+
 static u8 vp_get_status(struct virtio_device* vdev) {
     return to_vp(vdev)->common->device_status;
 }
@@ -275,7 +289,7 @@ static int vp_find_vqs(struct virtio_device* vdev, u32 count, struct virtqueue**
 }
 
 static const struct virtio_config_ops vp_config_ops = {
-    .get = vp_get, .get_status = vp_get_status, .set_status = vp_set_status, .reset = vp_reset,
+    .get = vp_get, .set = vp_set, .get_status = vp_get_status, .set_status = vp_set_status, .reset = vp_reset,
     .get_features = vp_get_features, .set_features = vp_set_features, .find_vqs = vp_find_vqs, .del_vqs = vp_del_vqs,
 };
 

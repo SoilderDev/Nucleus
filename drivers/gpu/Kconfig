@@ -1,0 +1,13 @@
+menu "Graphics cards"
+	depends on DRM
+
+config DRM_VIRTIO_GPU
+	bool "Virtio graphics card"
+	default y
+	depends on VIRTIO_PCI
+	help
+	  The graphics card of virtual machines (virtio-gpu-pci and
+	  virtio-vga in QEMU). With virtio-gpu-gl-pci, programs can also use
+	  the graphics card of the host for 3D.
+
+endmenu
