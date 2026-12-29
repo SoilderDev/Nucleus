@@ -7,3 +7,13 @@ config DRM
 	  Wayland compositors and Mesa find them in /dev/dri. They can set
 	  modes, show pictures without tearing, and draw with the card. The
 	  drivers are in the menu "Drivers".
+
+config DRM_FBDEV_EMULATION
+	bool "Console and /dev/fbN on graphics cards"
+	default y
+	depends on DRM
+	help
+	  Shows the text console on graphics cards as long as no program uses
+	  the screen, also as a framebuffer for programs that know no other
+	  interface. Without it, the screen stays black until such a program
+	  runs.
