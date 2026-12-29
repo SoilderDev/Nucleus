@@ -10,6 +10,7 @@
 
 #define VIRTIO_ID_NET     1
 #define VIRTIO_ID_BLOCK   2
+#define VIRTIO_ID_SOUND   25
 #define VIRTIO_ID_ANY     0xFFFFFFFF
 
 // Status of a device

@@ -73,6 +73,7 @@ MODULES := \
 	drivers/ata \
 	drivers/input \
 	drivers/net \
+	drivers/sound \
 	drivers/nvme \
 	drivers/scsi \
 	drivers/usb \

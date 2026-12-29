@@ -1,0 +1,11 @@
+menu "Sound cards"
+	depends on SOUND
+
+config SND_VIRTIO
+	bool "Virtio sound card"
+	default y
+	depends on VIRTIO_PCI
+	help
+	  The sound card of virtual machines (virtio-sound-pci in QEMU).
+
+endmenu
