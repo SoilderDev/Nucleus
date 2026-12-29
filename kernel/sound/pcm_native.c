@@ -819,10 +819,13 @@ static int sync_ptr(struct snd_pcm_substream* substream, struct snd_pcm_sync_ptr
         error = do_hwsync(substream);
 
     if (!error && !(sync.flags & SNDRV_PCM_SYNC_PTR_APPL)) {
-        if (runtime->state == SNDRV_PCM_STATE_OPEN || runtime->state == SNDRV_PCM_STATE_DISCONNECTED)
-            error = bad_state(runtime);
-        else
+        bool usable = runtime->state != SNDRV_PCM_STATE_OPEN && runtime->state != SNDRV_PCM_STATE_DISCONNECTED;
+
+        // alsa-lib does this right after open(), when there is nothing to move yet
+        if (usable)
             error = snd_pcm_apply_appl_ptr(substream, sync.c.control.appl_ptr);
+        else if (sync.c.control.appl_ptr != runtime->control->appl_ptr)
+            error = bad_state(runtime);
     }
 
     if (!error) {
