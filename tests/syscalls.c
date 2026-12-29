@@ -671,6 +671,22 @@ static void test_shared_memory(void) {
     munmap(a, 8192);
     close(fd);
 
+    // Room, and holes that the mappings notice
+    fd = syscall(SYS_memfd_create, "room", 2);
+    CHECK(!fallocate(fd, 0, 100, 8000) && !fstat(fd, &st) && st.st_size == 8100);
+    CHECK(!fallocate(fd, 1, 0, 20000) && !fstat(fd, &st) && st.st_size == 8100);
+    a = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    memset(a, 'x', 8100);
+    CHECK(!fallocate(fd, 3, 10, 5000) && a[9] == 'x' && !a[10] && !a[5009] && a[5010] == 'x');
+    munmap(a, 8192);
+    FAILS(fallocate(fd, 2, 0, 10), EOPNOTSUPP);
+    FAILS(fallocate(fd, 0, 0, 0), EINVAL);
+    FAILS(fallocate(fd, 0, -1, 5), EINVAL);
+    FAILS(fallocate(999, 0, 0, 5), EBADF);
+    CHECK(!fcntl(fd, 1033, 4));
+    FAILS(fallocate(fd, 0, 0, 9000), EPERM);
+    close(fd);
+
     fd = syscall(SYS_memfd_create, "sealed", 2);
     CHECK(fd >= 0 && !fcntl(fd, 1034) && write(fd, "0123456789", 10) == 10);
     CHECK(!fcntl(fd, 1033, 2 | 4));

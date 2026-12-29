@@ -1009,6 +1009,36 @@ int vfs_ftruncate(int fd, off_t size) {
     return result;
 }
 
+int vfs_fallocate(int fd, int mode, off_t offset, off_t length) {
+    struct file* file = fget(fd);
+    if (!file) return -EBADF;
+
+    int result = 0;
+
+    if (offset < 0 || length <= 0)
+        result = -EINVAL;
+    else if (mode & ~(FALLOC_FL_KEEP_SIZE | FALLOC_FL_PUNCH_HOLE) || mode == FALLOC_FL_PUNCH_HOLE)
+        result = -EOPNOTSUPP;
+    else if (file->flags & O_PATH || !(file->mode & FMODE_WRITE))
+        result = -EBADF;
+    else if (S_ISFIFO(file->inode->mode))
+        result = -ESPIPE;
+    else if (S_ISDIR(file->inode->mode))
+        result = -EISDIR;
+    else if (!S_ISREG(file->inode->mode) && !S_ISBLK(file->inode->mode))
+        result = -ENODEV;
+    else if (offset > INT64_MAX - length)
+        result = -EFBIG;
+    else if (file->inode->flags & (S_APPEND | S_IMMUTABLE))
+        result = -EPERM;
+    else
+        result = file->f_op->fallocate ? file->f_op->fallocate(file, mode, offset, length) : -EOPNOTSUPP;
+
+    fput(file);
+
+    return result;
+}
+
 static int set_attributes(struct inode* inode, mode_t mode, uid_t uid, gid_t gid) {
     const struct cred* cred = &current->cred;
 

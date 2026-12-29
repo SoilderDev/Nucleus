@@ -397,6 +397,10 @@ SYSCALL_DEFINE2(ftruncate, int, fd, off_t, size) {
     return vfs_ftruncate(fd, size);
 }
 
+SYSCALL_DEFINE4(fallocate, int, fd, int, mode, off_t, offset, off_t, length) {
+    return vfs_fallocate(fd, mode, offset, length);
+}
+
 SYSCALL_DEFINE1(chdir, const char*, path) {
     return WITH_PATH(name, path, vfs_chdir(name));
 }

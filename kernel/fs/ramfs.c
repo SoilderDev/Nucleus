@@ -322,6 +322,59 @@ static ssize_t ramfs_write(struct file* file, const void* buf, usize count, off_
     return done ? (ssize_t)done : error;
 }
 
+// Mappings can have the pages, so they are not taken away but cleared
+static void punch_hole(struct inode* inode, u64 start, u64 end) {
+    ramfs_data_t* data = inode->private_data;
+
+    if (end > inode->size)
+        end = inode->size;
+
+    while (start < end) {
+        u64 offset = start % PAGE_SIZE;
+        u64 chunk = PAGE_SIZE - offset < end - start ? PAGE_SIZE - offset : end - start;
+
+        if (data->pages[start / PAGE_SIZE])
+            memset(PHYS_TO_VIRT(data->pages[start / PAGE_SIZE]) + offset, 0, chunk);
+
+        start += chunk;
+    }
+}
+
+static int ramfs_fallocate(struct file* file, int mode, off_t offset, off_t length) {
+    struct inode* inode = file->inode;
+    ramfs_data_t* data = inode->private_data;
+    u64 end = offset + length;
+    int error = 0;
+
+    mutex_lock(&inode->lock);
+
+    bool grows = !(mode & FALLOC_FL_KEEP_SIZE) && end > inode->size;
+
+    if (mode & FALLOC_FL_PUNCH_HOLE) {
+        if (data->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE))
+            error = -EPERM;
+        else
+            punch_hole(inode, offset, end);
+    } else if (grows && (data->seals & F_SEAL_GROW)) {
+        error = -EPERM;
+    } else {
+        error = ramfs_reserve(data, end);
+
+        for (u64 index = offset / PAGE_SIZE; !error && index < (end + PAGE_SIZE - 1) / PAGE_SIZE; index++)
+            error = ramfs_page(data, index) ? 0 : -ENOSPC;
+
+        if (!error && grows)
+            inode->size = end;
+    }
+
+    if (!error)
+        inode->mtime = inode->ctime = current_time();
+
+    mutex_unlock(&inode->lock);
+
+    return error;
+}
+
 static int ramfs_get_page(struct file* file, u64 index, u64* phys) {
     struct inode* inode = file->inode;
     ramfs_data_t* data = inode->private_data;
@@ -388,6 +441,7 @@ static const struct file_operations ramfs_dir_fops = {
 static const struct file_operations ramfs_file_fops = {
     .read = ramfs_read,
     .write = ramfs_write,
+    .fallocate = ramfs_fallocate,
     .get_page = ramfs_get_page,
 };
 

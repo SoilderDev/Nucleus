@@ -204,6 +204,9 @@ struct dirent {
     char d_name[VFS_NAME_MAX + 1];
 };
 
+#define FALLOC_FL_KEEP_SIZE  0x01
+#define FALLOC_FL_PUNCH_HOLE 0x02
+
 struct file_operations {
     int     (*open)(struct inode* inode, struct file* file);
     void    (*release)(struct inode* inode, struct file* file);
@@ -231,6 +234,8 @@ struct file_operations {
     int     (*flush)(struct file* file);
     // Writes back what is cached. Files that are only in memory do not need it.
     int     (*fsync)(struct file* file);
+    // Reserves room, or makes a hole: FALLOC_FL_*. Without it, the C library writes zeros.
+    int     (*fallocate)(struct file* file, int mode, off_t offset, off_t length);
     // Lines for /proc/PID/fdinfo
     void    (*show_fdinfo)(struct seq_file* m, struct file* file);
 };
@@ -601,6 +606,7 @@ ssize_t vfs_readlink(cstr path, char* buf, usize size);
 
 int vfs_truncate(cstr path, off_t size);
 int vfs_ftruncate(int fd, off_t size);
+int vfs_fallocate(int fd, int mode, off_t offset, off_t length);
 int file_fsync(struct file* file);
 int vfs_chmod(cstr path, mode_t mode);
 int vfs_fchmod(int fd, mode_t mode);
