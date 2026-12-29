@@ -1,0 +1,5 @@
+config DMA_BUF
+	bool
+	help
+	  Buffers that several devices and programs share, and fences that tell
+	  when a device is done with one.

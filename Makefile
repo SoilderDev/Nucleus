@@ -66,6 +66,7 @@ MODULES := \
 	kernel/input \
 	kernel/usb \
 	kernel/sound \
+	kernel/dma-buf \
 	kernel/scsi \
 	kernel/font \
 	kernel/video \

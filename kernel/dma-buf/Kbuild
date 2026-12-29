@@ -1,0 +1,1 @@
+obj-$(CONFIG_DMA_BUF) += dma_buf.o dma_fence.o dma_resv.o sync_file.o
