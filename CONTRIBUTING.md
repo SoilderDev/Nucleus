@@ -84,10 +84,10 @@ Versions look like `MAJOR.MINOR.PATCH[-EXTRA](NAME)`, for example `2.0.0-rc1(Iri
 
 | Part | Changes with |
 |---|---|
-| `MAJOR` | Big changes to the architecture, such as a new framework (for example, for networking) |
+| `MAJOR` | Big changes to the architecture, such as a new framework (for example, for networking or sound) |
 | `MINOR` | Normal updates: new drivers, or more functionality in a subsystem |
 | `PATCH` | Bug fixes and other small corrections |
-| `EXTRA` | Marks special versions, such as the release candidates `rc1`, `rc2`; empty for a normal release |
+| `EXTRA` | Marks special versions, such as the release candidates `rc1`, `rc2`, or `dev` before them; empty for a normal release |
 | `NAME` | Only together with `MAJOR` |
 
 When a number goes up, the ones after it start at 0 again: `1.2.3` is followed by `1.2.4`, `1.3.0` or `2.0.0`.

@@ -87,6 +87,7 @@ A virtio [network card](networking.md) gets its addresses by itself, and reaches
 - The first run downloads a static BusyBox to `toolchain/`, with `wget`. Use your own with `BUSYBOX=file`.
 - Creating the disk needs `sfdisk`, `mkfs.fat` (dosfstools 4.2 or newer) and `mkfs.ext2`; the image needs `cpio`.
 - `QEMUFLAGS="..."` adds options for QEMU, for example `-display none`.
+- `SOUND=pipewire` plays the sound of the virtio [sound card](sound.md) on your computer; other drivers of QEMU are `pa` and `alsa`. Otherwise it is silent.
 - Files in `tests/rootfs/` are copied into the root filesystem.
 
 The automatic tests are separate: see [System calls](syscalls.md#testing).

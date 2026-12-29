@@ -93,9 +93,10 @@ event_lock of an input device → lock of its driver → lock of the USB control
 pty slave->lock → pty master->lock → terminal driver → tasklist_lock
 rtnl_lock → lock of a listening socket → lock of a connection → accept_lock
 lock of a socket → bucket of its table, neighbour, tx_lock of an interface, lock of a queue
+open_mutex of a PCM device → link_mutex → buffer_mutex → lock of a stream → lock of a sound timer or of the driver
 ```
 
-`vfs_lock`, `inode->lock`, `pos_lock`, `mmap_lock`, `tty_mutex`, `mount_mutex`, `open_mutex`, `block_lock`, `write_lock`, `input_mutex`, `evdev_mutex`, `rtnl_lock` and the locks of disk filesystems and devices are sleeping mutexes, the others spinlocks. A mutex cannot be taken with a spinlock held. Copying to or from user memory can take `mmap_lock` and `inode->lock`, so never do it with a spinlock, `mmap_lock` or `vfs_lock` held.
+`vfs_lock`, `inode->lock`, `pos_lock`, `mmap_lock`, `tty_mutex`, `mount_mutex`, `open_mutex`, `block_lock`, `write_lock`, `input_mutex`, `evdev_mutex`, `rtnl_lock`, the mutexes of sound and the locks of disk filesystems and devices are sleeping mutexes, the others spinlocks. A mutex cannot be taken with a spinlock held. Copying to or from user memory can take `mmap_lock` and `inode->lock`, so never do it with a spinlock, `mmap_lock` or `vfs_lock` held.
 
 `rtnl_lock` serialises changes of interfaces, addresses and routes; packets only read them, with [RCU](library.md#lists-without-locks-for-readers). The locks of the network are also used in softirqs, so tasks take them with `spin_lock_bh` or `lock_sock`.
 

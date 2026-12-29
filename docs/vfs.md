@@ -115,4 +115,6 @@ A file can be mapped if it has one of these operations; otherwise `mmap` fails w
 - `get_page` returns a page of the contents, for files in memory or in the [page cache](block.md#the-page-cache).
 - `mmap` returns the physical address behind an offset, for device memory.
 
+An optional `mmap_check` is called before, when a program asks for the mapping. It can refuse with an error, or clear `VM_MAYWRITE` in the flags to make the mapping read-only.
+
 Files that are cached also need `fsync`, which `msync` uses too.

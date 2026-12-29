@@ -4,7 +4,7 @@ Nucleus is a 64-bit hobby operating system kernel for x86_64, written in C99 and
 
 It runs unmodified x86_64 Linux programs, static or dynamically linked, through a Linux-compatible system call interface. It has a text console with a keyboard, pseudo terminals, `/proc` and `/sys`, so shells and tools such as `ps`, `lsblk` and `gdb` work. It starts from an initramfs and can mount disks with ext2, ext3, ext4, FAT or exFAT. It speaks IPv4 and IPv6, over the network card of virtual machines.
 
-The current version is **2.0.0 (Iris)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
+The current version is **3.0.0-dev (Lyra)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
 
 ## Status
 
@@ -27,6 +27,7 @@ The current version is **2.0.0 (Iris)**. [Versions](CONTRIBUTING.md#versions) ex
 | Terminals | Virtual terminals on the screen, serial ports, pseudo terminals, job control |
 | Graphics | `/dev/fb0` from the bootloader or a driver for QEMU's VGA; BDF, PSF and TrueType fonts |
 | Input | Keyboards for the console, mice in `/dev/input/mice`, and `/dev/input/eventN` for both; PS/2 and USB |
+| Sound | Interface of ALSA for playing and recording, controls and timers; driver for `virtio-sound`. [No real sound cards yet](docs/sound.md) |
 | USB | Framework for all controller types, hubs, hotplug; drivers for xHCI (USB 3), EHCI (USB 2), UHCI, keyboards, mice, tablets and mass storage |
 | Network | IPv4 and IPv6 with TCP, UDP and ICMP; routes, ARP, neighbour discovery, address autoconfiguration, multicast; set up with `ip`, `ifconfig` and DHCP clients |
 | Network cards | Realtek RTL8125, RTL8168, RTL8169 and relatives; Intel 8254x to I219, I210, I225, I350 and relatives; `virtio-net`. [All of them](docs/networking.md#network-cards) |
@@ -85,6 +86,7 @@ The `./run` script starts the first VM. To add a disk, see [Block devices](docs/
 | `kernel/net/core/`, `kernel/net/inet/`, `kernel/net/packet/` | Network interfaces, IPv4 and IPv6, packet sockets |
 | `kernel/tty/` | Terminals, virtual terminals, the system console |
 | `kernel/input/` | Input framework and `/dev/input` |
+| `kernel/sound/` | Sound: cards, streams, controls |
 | `kernel/usb/` | USB framework and hubs |
 | `kernel/video/`, `kernel/font/` | Framebuffer framework, fonts |
 | `kernel/proc/` | Scheduler, processes, signals, futexes, `ptrace`, ELF loader |
