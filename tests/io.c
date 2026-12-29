@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/signalfd.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
@@ -441,6 +442,65 @@ static void test_eventfd(void) {
     FAILS(eventfd(0, 0x40000000), EINVAL);
 }
 
+static void test_signalfd(void) {
+    struct signalfd_siginfo info[4];
+    sigset_t set;
+
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR1);
+    sigaddset(&set, SIGCHLD);
+    sigaddset(&set, SIGRTMIN + 3);
+    CHECK(!sigprocmask(SIG_BLOCK, &set, NULL));
+    int fd = signalfd(-1, &set, SFD_NONBLOCK | SFD_CLOEXEC);
+    CHECK(fd >= 0 && fcntl(fd, F_GETFD) == FD_CLOEXEC);
+    FAILS(read(fd, info, sizeof(info)), EAGAIN);
+    FAILS(read(fd, info, 127), EINVAL);
+    CHECK(poll1(fd, POLLIN) == 0);
+
+    // Several at once, with what the sender has given
+    int ep = epoll_create1(0);
+    struct epoll_event event = { EPOLLIN, { .u32 = 5 } };
+    CHECK(!epoll_ctl(ep, EPOLL_CTL_ADD, fd, &event));
+    CHECK(epoll_wait(ep, &event, 1, 0) == 0);
+    CHECK(!kill(getpid(), SIGUSR1) && !sigqueue(getpid(), SIGRTMIN + 3, (union sigval) { .sival_int = 7 }));
+    CHECK(!sigqueue(getpid(), SIGRTMIN + 3, (union sigval) { .sival_int = 8 }));
+    CHECK(epoll_wait(ep, &event, 1, 1000) == 1 && poll1(fd, POLLIN) == POLLIN);
+    CHECK(read(fd, info, sizeof(info)) == 3 * sizeof(info[0]));
+    CHECK(info[0].ssi_signo == SIGUSR1 && info[0].ssi_pid == getpid() && info[0].ssi_code == SI_USER);
+    CHECK(info[1].ssi_signo == SIGRTMIN + 3 && info[1].ssi_int == 7 && info[1].ssi_code == SI_QUEUE && info[2].ssi_int == 8);
+    CHECK(poll1(fd, POLLIN) == 0 && epoll_wait(ep, &event, 1, 0) == 0);
+
+    pid_t pid = fork();
+    if (!pid) { sleep_ms(20); _exit(3); }
+    CHECK(epoll_wait(ep, &event, 1, 5000) == 1);
+    CHECK(read(fd, info, sizeof(info)) == sizeof(info[0]));
+    CHECK(info[0].ssi_signo == SIGCHLD && info[0].ssi_pid == pid && info[0].ssi_status == 3 && info[0].ssi_code == CLD_EXITED);
+    waitpid(pid, NULL, 0);
+    close(ep);
+
+    // Another set, and waiting in read()
+    sigdelset(&set, SIGUSR1);
+    CHECK(signalfd(fd, &set, 0) == fd);
+    kill(getpid(), SIGUSR1);
+    CHECK(poll1(fd, POLLIN) == 0);
+    sigaddset(&set, SIGUSR1);
+    CHECK(signalfd(fd, &set, 0) == fd && poll1(fd, POLLIN) == POLLIN);
+    CHECK(read(fd, info, sizeof(info)) == sizeof(info[0]));
+    fcntl(fd, F_SETFL, 0);
+    pid_t parent = getpid();
+    pid = fork();
+    if (!pid) { sleep_ms(20); kill(parent, SIGUSR1); _exit(0); }
+    CHECK(read(fd, info, sizeof(info[0])) == sizeof(info[0]) && info[0].ssi_signo == SIGUSR1 && info[0].ssi_pid == pid);
+    waitpid(pid, NULL, 0);
+    FAILS(signalfd(0, &set, 0), EINVAL);
+    FAILS(signalfd(999, &set, 0), EBADF);
+    FAILS(signalfd(-1, &set, 1), EINVAL);
+    close(fd);
+    struct timespec none = { 0 };
+    while (sigtimedwait(&set, NULL, &none) > 0) { }
+    sigprocmask(SIG_UNBLOCK, &set, NULL);
+}
+
 static void test_timerfd(void) {
     uint64_t value;
     int fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK);
@@ -558,7 +618,7 @@ static void test_epoll(void) {
 int main(int argc, char** argv) {
     static const struct test tests[] = {
         { "unix_stream", test_unix_stream }, { "unix_dgram", test_unix_dgram }, { "unix_rights", test_unix_rights },
-        { "netlink", test_netlink }, { "eventfd", test_eventfd }, { "timerfd", test_timerfd }, { "epoll", test_epoll },
+        { "netlink", test_netlink }, { "eventfd", test_eventfd }, { "signalfd", test_signalfd }, { "timerfd", test_timerfd }, { "epoll", test_epoll },
     };
 
     return run_tests(tests, sizeof(tests) / sizeof(tests[0]), argc, argv);

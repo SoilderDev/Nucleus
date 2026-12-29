@@ -1,5 +1,6 @@
 #include <nucleus/fs/eventfd.h>
 #include <nucleus/fs/eventpoll.h>
+#include <nucleus/fs/signalfd.h>
 #include "internal.h"
 
 #define NO_DEADLINE (~0ULL)
@@ -10,6 +11,22 @@ SYSCALL_DEFINE1(eventfd, u32, count) {
 
 SYSCALL_DEFINE2(eventfd2, u32, count, int, flags) {
     return do_eventfd(count, flags);
+}
+
+static i64 make_signalfd(int fd, const sigset_t* user, usize size, int flags) {
+    sigset_t set;
+
+    if (size != sizeof(set)) return -EINVAL;
+
+    return get_user(set, user) ? -EFAULT : do_signalfd(fd, set, flags);
+}
+
+SYSCALL_DEFINE3(signalfd, int, fd, const sigset_t*, user, usize, size) {
+    return make_signalfd(fd, user, size, 0);
+}
+
+SYSCALL_DEFINE4(signalfd4, int, fd, const sigset_t*, user, usize, size, int, flags) {
+    return make_signalfd(fd, user, size, flags);
 }
 
 struct itimerspec {

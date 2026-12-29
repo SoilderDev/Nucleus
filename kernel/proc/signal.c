@@ -1,6 +1,7 @@
 #include <nucleus/kernel.h>
 #include <nucleus/errno.h>
 #include <nucleus/string.h>
+#include <nucleus/fs/signalfd.h>
 #include <nucleus/mem/slab.h>
 #include <nucleus/proc/ptrace.h>
 #include <nucleus/proc/sched.h>
@@ -245,6 +246,7 @@ int send_sig_info(int sig, const siginfo_t* info, struct task_struct* task, bool
     int result = send_locked(sig, info, task, group, &continued);
 
     lock_release_irqrestore(&sighand->siglock, flags);
+    signalfd_notify();
 
     if (continued)
         notify_stopped(task->group_leader, false, CLD_CONTINUED);
