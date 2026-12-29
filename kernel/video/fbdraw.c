@@ -41,6 +41,11 @@ static void put_line(const struct fb_info* info, int x, int y, const u32* pixels
     }
 }
 
+static void damage(struct fb_info* info, int x, int y, int width, int height) {
+    if (width > 0 && height > 0 && info->ops && info->ops->damage)
+        info->ops->damage(info, x, y, width, height);
+}
+
 void fb_fill_rect(struct fb_info* info, int x, int y, int width, int height, u32 color) {
     u32 line[LINE_MAX];
     int right = x + width, bottom = y + height;
@@ -54,6 +59,8 @@ void fb_fill_rect(struct fb_info* info, int x, int y, int width, int height, u32
     if (bottom > (int)info->var.yres)
         bottom = info->var.yres;
 
+    int top = y;
+
     color = pack_color(info, color);
 
     for (int i = 0; i < LINE_MAX && i < right - x; i++)
@@ -63,6 +70,8 @@ void fb_fill_rect(struct fb_info* info, int x, int y, int width, int height, u32
         for (int at = x; at < right; at += LINE_MAX)
             put_line(info, at, y, line, right - at < LINE_MAX ? right - at : LINE_MAX);
     }
+
+    damage(info, x, top, right - x, bottom - top);
 }
 
 static u32 blend(u32 color, u32 background, u32 coverage) {
@@ -107,4 +116,6 @@ void fb_draw_glyph(struct fb_info* info, int x, int y, int width, int height, co
 
         put_line(info, x, y + row, line, width);
     }
+
+    damage(info, x, y, width, height);
 }

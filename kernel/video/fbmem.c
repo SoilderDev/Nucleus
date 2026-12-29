@@ -314,6 +314,13 @@ static ssize_t fb_write(struct file* file, const void* buf, usize count, off_t* 
         count = size - *pos;
 
     memcpy(info->screen + *pos, buf, count);
+
+    if (count && info->ops && info->ops->damage) {
+        u32 first = *pos / info->fix.line_length, last = (*pos + count - 1) / info->fix.line_length;
+
+        info->ops->damage(info, 0, first, info->var.xres, last - first + 1);
+    }
+
     *pos += count;
 
     return count;
@@ -422,6 +429,18 @@ static int fb_mmap(struct file* file, off_t offset, u64* phys) {
     return 0;
 }
 
+static int fb_mmap_file(struct file* file, off_t* offset, u64 length, u64 flags, struct file** out) {
+    struct fb_info* info = file->private_data;
+
+    (void)flags;
+
+    if (!info->ops || !info->ops->mmap_file) return 0;
+    if (!info->registered) return -ENODEV;
+    if (*offset < 0 || *offset + length > ((info->fix.smem_len + PAGE_SIZE - 1) & PAGE_MASK)) return -EINVAL;
+
+    return info->ops->mmap_file(info, out);
+}
+
 static const struct file_operations fb_fops = {
     .open = fb_open,
     .release = fb_release,
@@ -430,6 +449,7 @@ static const struct file_operations fb_fops = {
     .llseek = fb_llseek,
     .ioctl = fb_ioctl,
     .mmap = fb_mmap,
+    .mmap_file = fb_mmap_file,
 };
 
 void fb_seq_show(struct seq_file* m) {

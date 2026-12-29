@@ -90,6 +90,12 @@ struct fb_ops {
     int  (*set_par)(struct fb_info* info);
     int  (*pan_display)(struct fb_info* info, u32 xoffset, u32 yoffset);
     int  (*blank)(struct fb_info* info, int mode);
+    // For screens that do not show the memory by themselves: something was drawn there. In
+    // any context. mmap_file() finds out what programs draw; see struct file_operations.
+    void (*damage)(struct fb_info* info, int x, int y, int width, int height);
+    int  (*mmap_file)(struct fb_info* info, struct file** out);
+    // The kernel has panicked: shows everything, without waiting for anybody
+    void (*panic_flush)(struct fb_info* info);
     // The last user is gone after unregister_framebuffer()
     void (*destroy)(struct fb_info* info);
 };

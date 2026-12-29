@@ -977,6 +977,9 @@ static void console_flush(struct console* con) {
         foreground->kd_mode = KD_TEXT;
 
     redraw();
+
+    if (screen.fb && screen.fb->ops && screen.fb->ops->panic_flush)
+        screen.fb->ops->panic_flush(screen.fb);
 }
 
 static struct tty_struct* console_device(struct console* con) {
