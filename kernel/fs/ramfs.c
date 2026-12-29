@@ -1,9 +1,11 @@
 #include <nucleus/kernel.h>
+#include <nucleus/stdio.h>
 #include <nucleus/string.h>
 #include <nucleus/mem/pmm.h>
 #include <nucleus/mem/slab.h>
 #include <nucleus/mem/vmalloc.h>
 #include <nucleus/fs/vfs.h>
+#include <nucleus/proc/sched.h>
 #include "internal.h"
 
 #define RAMFS_MAX_SIZE (1ULL << 30)
@@ -19,6 +21,7 @@ extern u64 hhdm_offset;
 typedef struct {
     u64* pages;
     u64 capacity;   // entries in the table
+    u32 seals;
 } ramfs_data_t;
 
 static const struct inode_operations ramfs_dir_iops;
@@ -215,7 +218,9 @@ static int ramfs_resize(struct inode* inode, off_t size) {
 static int ramfs_truncate(struct inode* inode, off_t size) {
     mutex_lock(&inode->lock);
 
-    int result = ramfs_resize(inode, size);
+    u32 seals = ((ramfs_data_t*)inode->private_data)->seals;
+    bool sealed = (u64)size < inode->size ? seals & F_SEAL_SHRINK : (u64)size > inode->size && (seals & F_SEAL_GROW);
+    int result = sealed ? -EPERM : ramfs_resize(inode, size);
 
     if (!result)
         inode->mtime = inode->ctime = current_time();
@@ -276,7 +281,11 @@ static ssize_t ramfs_write(struct file* file, const void* buf, usize count, off_
     usize done = 0;
     int error = 0;
 
-    if ((u64)*pos >= RAMFS_MAX_SIZE)
+    if (data->seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE))
+        error = -EPERM;
+    else if ((data->seals & F_SEAL_GROW) && *pos + count > inode->size)
+        error = -EPERM;
+    else if ((u64)*pos >= RAMFS_MAX_SIZE)
         error = -EFBIG;
     else if (count > RAMFS_MAX_SIZE - *pos)
         count = RAMFS_MAX_SIZE - *pos;
@@ -452,6 +461,79 @@ struct file* anon_shared_file(u64 size) {
     iput(inode);
 
     return file;
+}
+
+struct file* memfd_file(cstr name, mode_t mode, u32 seals) {
+    struct inode* inode = ramfs_inode(devtmpfs_sb, S_IFREG | mode, 0);
+    char full[VFS_NAME_MAX];
+
+    if (!inode) return NULL;
+
+    inode->nlink = 0;
+    inode->uid = current->cred.euid;
+    inode->gid = current->cred.egid;
+    ((ramfs_data_t*)inode->private_data)->seals = seals;
+    snprintf(full, sizeof(full), "/memfd:%.200s (deleted)", name);
+
+    struct file* file = alloc_file_pseudo(inode, &ramfs_file_fops, O_RDWR, full);
+
+    iput(inode);
+
+    return file;
+}
+
+static ramfs_data_t* sealable(struct file* file) {
+    return file->f_op == &ramfs_file_fops ? file->inode->private_data : NULL;
+}
+
+int memfd_get_seals(struct file* file) {
+    ramfs_data_t* data = sealable(file);
+
+    return data ? (int)__atomic_load_n(&data->seals, __ATOMIC_SEQ_CST) : -EINVAL;
+}
+
+int memfd_add_seals(struct file* file, u32 seals) {
+    ramfs_data_t* data = sealable(file);
+    struct inode* inode = file->inode;
+    int result = 0;
+
+    if (!(file->mode & FMODE_WRITE)) return -EPERM;
+    if (!data || (seals & ~0x3FU)) return -EINVAL;
+
+    mutex_lock(&inode->lock);
+
+    u32 old = data->seals;
+
+    if (old & F_SEAL_SEAL) {
+        result = -EPERM;
+    } else {
+        // A program that may not be made executable any more may not be changed, either
+        if ((seals & F_SEAL_EXEC) && (inode->mode & 0111))
+            seals |= F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_FUTURE_WRITE;
+
+        // First the seal and then the look at the mappings, as mmap() does it the other way round
+        __atomic_store_n(&data->seals, old | seals, __ATOMIC_SEQ_CST);
+
+        if ((seals & ~old & F_SEAL_WRITE) && __atomic_load_n(&inode->writable, __ATOMIC_SEQ_CST)) {
+            __atomic_store_n(&data->seals, old, __ATOMIC_SEQ_CST);
+            result = -EBUSY;
+        }
+    }
+
+    mutex_unlock(&inode->lock);
+
+    return result;
+}
+
+bool memfd_can_map(struct file* file, bool write, bool* later) {
+    ramfs_data_t* data = sealable(file);
+    u32 seals = data ? __atomic_load_n(&data->seals, __ATOMIC_SEQ_CST) : 0;
+
+    if (!(seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE))) return true;
+
+    *later = false;
+
+    return !write;
 }
 
 struct dentry* ramfs_make_root(struct super_block* sb) {

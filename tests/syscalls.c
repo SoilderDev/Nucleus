@@ -625,6 +625,117 @@ static void bad_return(int sig, siginfo_t* info, void* ctx) {
     regs[REG_R11] = regs[REG_EFL];
 }
 
+static int stop_reading;
+static volatile int shared_a, shared_b;
+
+static void* light_reader(void* arg) {
+    long bad = 0;
+
+    while (!__atomic_load_n(&stop_reading, __ATOMIC_RELAXED)) {
+        // Ordered only for the compiler: on x86, that is enough to read
+        int b = __atomic_load_n(&shared_b, __ATOMIC_ACQUIRE);
+        int a = __atomic_load_n(&shared_a, __ATOMIC_ACQUIRE);
+
+        bad += a < b;
+    }
+
+    return (void*)bad;
+}
+
+static void test_shared_memory(void) {
+    char buf[64], path[64];
+    int fd = syscall(SYS_memfd_create, "test", 1);
+    struct stat st;
+
+    CHECK(fd >= 0 && fcntl(fd, F_GETFD) == FD_CLOEXEC);
+    CHECK(!fstat(fd, &st) && S_ISREG(st.st_mode) && !st.st_size && (st.st_mode & 07777) == 0777 && !st.st_nlink);
+    snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+    int length = readlink(path, buf, sizeof(buf) - 1);
+    CHECK(length > 0 && !strncmp(buf, "/memfd:test (deleted)", length));
+    CHECK(fcntl(fd, 1034) == 1);
+    FAILS(fcntl(fd, 1033, 2), EPERM);
+    CHECK(!ftruncate(fd, 8192));
+    char* a = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    CHECK(a != MAP_FAILED);
+    strcpy(a + 4096, "hello");
+    pid_t pid = fork();
+    if (!pid) { a[4096] = 'j'; _exit(0); }
+    waitpid(pid, NULL, 0);
+    CHECK(pread(fd, buf, 6, 4096) == 6 && !strcmp(buf, "jello"));
+
+    // Again through its name, for reading only
+    int ro = open(path, O_RDONLY);
+    CHECK(ro >= 0 && pread(ro, buf, 6, 4096) == 6 && !strcmp(buf, "jello"));
+    CHECK(mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, ro, 0) == MAP_FAILED && errno == EACCES);
+    close(ro);
+    munmap(a, 8192);
+    close(fd);
+
+    fd = syscall(SYS_memfd_create, "sealed", 2);
+    CHECK(fd >= 0 && !fcntl(fd, 1034) && write(fd, "0123456789", 10) == 10);
+    CHECK(!fcntl(fd, 1033, 2 | 4));
+    FAILS(ftruncate(fd, 5), EPERM);
+    FAILS(ftruncate(fd, 50), EPERM);
+    CHECK(!ftruncate(fd, 10) && pwrite(fd, "x", 1, 0) == 1);
+    FAILS(pwrite(fd, "x", 1, 10), EPERM);
+    a = mmap(NULL, 4096, PROT_READ, MAP_SHARED, fd, 0);
+    CHECK(a != MAP_FAILED);
+    FAILS(fcntl(fd, 1033, 8), EBUSY);
+    munmap(a, 4096);
+    CHECK(!fcntl(fd, 1033, 8) && fcntl(fd, 1034) == 14);
+    FAILS(pwrite(fd, "x", 1, 0), EPERM);
+    CHECK(mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) == MAP_FAILED && errno == EPERM);
+    a = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, 0);
+    CHECK(a != MAP_FAILED && (a[0] = 'y') && pread(fd, buf, 1, 0) == 1 && buf[0] == 'x');
+    munmap(a, 4096);
+    CHECK(!fcntl(fd, 1033, 1));
+    FAILS(fcntl(fd, 1033, 2), EPERM);
+    close(fd);
+    FAILS(syscall(SYS_memfd_create, "x", 0x40000000 | 0x80), EINVAL);
+    FAILS(syscall(SYS_memfd_create, NULL, 0), EFAULT);
+    fd = open("/dev/null", O_RDWR);
+    FAILS(fcntl(fd, 1034), EINVAL);
+    close(fd);
+
+    // Advice, and memory that stays
+    int fds[2];
+    CHECK(!pipe(fds));
+    CHECK(syscall(SYS_fadvise64, fds[0], 0L, 0L, 3) == -1 && errno == ESPIPE);
+    FAILS(syscall(SYS_readahead, fds[0], 0L, 10L), EINVAL);
+    FAILS(syscall(SYS_readahead, -1, 0L, 10L), EBADF);
+    close(fds[0]), close(fds[1]);
+    fd = open("advice", O_RDWR | O_CREAT, 0600);
+    CHECK(!syscall(SYS_fadvise64, fd, 0L, 0L, 3));
+    FAILS(syscall(SYS_fadvise64, fd, 0L, 0L, 9), EINVAL);
+    CHECK(!syscall(SYS_readahead, fd, 0L, 10L));
+    close(fd), unlink("advice");
+    a = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(!mlock(a + 5, 10) && !munlock(a, 8192));
+    munmap(a + 4096, 4096);
+    FAILS(mlock(a, 8192), ENOMEM);
+    munmap(a, 4096);
+
+    // membarrier
+    int all = syscall(SYS_membarrier, 0, 0, 0);
+    CHECK(all > 0 && (all & 0x18) == 0x18);
+    FAILS(syscall(SYS_membarrier, 8, 0, 0), EPERM);
+    FAILS(syscall(SYS_membarrier, 0, 77, 0), EINVAL);
+    FAILS(syscall(SYS_membarrier, 0x4000, 0, 0), EINVAL);
+    CHECK(!syscall(SYS_membarrier, 16, 0, 0) && !syscall(SYS_membarrier, 8, 0, 0));
+    shared_b = shared_a = stop_reading = 0;
+    pthread_t threads[3];
+    for (int i = 0; i < 3; i++) pthread_create(&threads[i], NULL, light_reader, NULL);
+    for (int i = 1; i < 3000; i++) {
+        shared_a = i;
+        syscall(SYS_membarrier, 8, 0, 0);
+        shared_b = i;
+    }
+    __atomic_store_n(&stop_reading, 1, __ATOMIC_RELAXED);
+    long bad = 0;
+    for (int i = 0; i < 3; i++) { void* result; pthread_join(threads[i], &result); bad += (long)result; }
+    CHECK(!bad);
+}
+
 static void test_bad_addresses(void) {
     FAILS(syscall(SYS_arch_prctl, 0x1002, BAD_ADDRESS), EPERM);
     FAILS(syscall(SYS_arch_prctl, 0x1001, BAD_ADDRESS), EPERM);
@@ -1274,7 +1385,7 @@ static int exec_mode(int argc, char** argv) {
 int main(int argc, char** argv) {
     static const struct test tests[] = {
         { "files", test_files }, { "dirs", test_dirs }, { "fds", test_fds }, { "locks", test_locks }, { "pipes", test_pipes },
-        { "poll", test_poll }, { "memory", test_memory }, { "faults", test_faults }, { "signals", test_signals },
+        { "poll", test_poll }, { "memory", test_memory }, { "shared", test_shared_memory }, { "faults", test_faults }, { "signals", test_signals },
         { "processes", test_processes }, { "threads", test_threads }, { "exec", test_exec },
         { "time", test_time }, { "system", test_system }, { "stress", test_stress },
     };

@@ -30,7 +30,7 @@ struct file* alloc_file(struct inode* inode, const struct file_operations* fops,
 }
 
 struct file* alloc_file_pseudo(struct inode* inode, const struct file_operations* fops, u32 flags, cstr name) {
-    char full[64];
+    char full[VFS_NAME_MAX];
     struct file* file = alloc_file(inode, fops, flags);
     if (!file) return NULL;
 
@@ -828,6 +828,12 @@ int vfs_fcntl(int fd, int cmd, u64 arg) {
     case F_OFD_SETLK:
     case F_OFD_SETLKW:
         result = fcntl_lock(fd, file, cmd, (void*)arg);
+        break;
+    case F_ADD_SEALS:
+        result = memfd_add_seals(file, arg);
+        break;
+    case F_GET_SEALS:
+        result = memfd_get_seals(file);
         break;
     default:
         result = -EINVAL;

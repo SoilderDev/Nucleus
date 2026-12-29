@@ -71,6 +71,7 @@ struct mm_struct {
     u64 auxv[AUXV_SIZE];
     struct file* exe_file;
     bool dumpable;          // others with the same user may look at the memory
+    u32 membarrier;         // commands that it has registered for
 };
 
 #define MAX_MAP_COUNT 65530
@@ -107,6 +108,7 @@ i64 vm_mremap(struct mm_struct* mm, u64 address, u64 old_length, u64 new_length,
               u32 flags, u64 new_address);
 u64 vm_brk(struct mm_struct* mm, u64 brk);
 int vm_madvise(struct mm_struct* mm, u64 address, u64 length, int advice);
+int vm_mlock(struct mm_struct* mm, u64 address, u64 length, bool now);
 int vm_msync(struct mm_struct* mm, u64 address, u64 length, int flags);
 
 // Adds the stack of a new program, with the given page array at its top

@@ -57,9 +57,18 @@ struct mm_struct* mm_alloc(void) {
     return mm;
 }
 
+static void count_mapping(struct vm_area_struct* vma, int change) {
+    struct inode* inode = vma->vm_file->inode;
+
+    __atomic_add_fetch(&inode->mappings, change, __ATOMIC_SEQ_CST);
+
+    if ((vma->vm_flags & VM_SHARED) && (vma->vm_flags & VM_MAYWRITE))
+        __atomic_add_fetch(&inode->writable, change, __ATOMIC_SEQ_CST);
+}
+
 static void vma_get_file(struct vm_area_struct* vma) {
     get_file(vma->vm_file);
-    __atomic_add_fetch(&vma->vm_file->inode->mappings, 1, __ATOMIC_SEQ_CST);
+    count_mapping(vma, 1);
 }
 
 static void free_vma(struct mm_struct* mm, struct vm_area_struct* vma) {
@@ -67,7 +76,7 @@ static void free_vma(struct mm_struct* mm, struct vm_area_struct* vma) {
     mm->map_count--;
 
     if (vma->vm_file) {
-        __atomic_sub_fetch(&vma->vm_file->inode->mappings, 1, __ATOMIC_SEQ_CST);
+        count_mapping(vma, -1);
         fput(vma->vm_file);
     }
 
@@ -315,6 +324,13 @@ static i64 file_vm_flags(struct file* file, u32 type, u32 prot) {
             if (prot & PROT_WRITE) return -EACCES;
             flags &= ~VM_MAYWRITE;
         }
+
+        // Seals of memfd_create()
+        bool later = true;
+
+        if (!memfd_can_map(file, prot & PROT_WRITE, &later)) return -EPERM;
+        if (!later)
+            flags &= ~VM_MAYWRITE;
     }
 
     if (file->path.mnt && (file->path.mnt->flags & MS_NOEXEC)) {
@@ -400,9 +416,19 @@ static i64 do_mmap(struct mm_struct* mm, struct file* file, u64 address, u64 len
     mm->map_count++;
 
     if (file)
-        __atomic_add_fetch(&file->inode->mappings, 1, __ATOMIC_SEQ_CST);
+        count_mapping(vma, 1);
 
     insert_vma(mm, vma);
+
+    // It could have been sealed since the check
+    bool later;
+
+    if (file && (vma->vm_flags & VM_SHARED) && (vma->vm_flags & VM_MAYWRITE) &&
+        !memfd_can_map(file, true, &later)) {
+        free_vma(mm, vma);
+        return -EPERM;
+    }
+
     merge_around(mm, vma);
 
     return address;
@@ -720,6 +746,25 @@ int vm_msync(struct mm_struct* mm, u64 address, u64 length, int flags) {
     return result;
 }
 
+// All memory stays where it is, so locking it only means to make it present
+int vm_mlock(struct mm_struct* mm, u64 address, u64 length, bool now) {
+    u64 end = page_align(address + length);
+
+    address &= PAGE_MASK;
+
+    if (end < address) return -EINVAL;
+    if (end > TASK_SIZE) return -ENOMEM;
+
+    mutex_lock(&mm->mmap_lock);
+    int result = check_range(mm, address, end);
+    mutex_unlock(&mm->mmap_lock);
+
+    if (!result && now)
+        populate(mm, address, end - address, false);
+
+    return result;
+}
+
 static bool dup_areas(struct mm_struct* mm, struct mm_struct* old) {
     struct vm_area_struct* vma;
 
@@ -758,6 +803,7 @@ struct mm_struct* dup_mm(struct mm_struct* old) {
     memcpy(mm->auxv, old->auxv, sizeof(mm->auxv));
     mm->exe_file = old->exe_file ? get_file(old->exe_file) : NULL;
     mm->dumpable = old->dumpable;
+    mm->membarrier = old->membarrier;
 
     bool ok = dup_areas(mm, old);
 

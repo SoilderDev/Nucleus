@@ -147,6 +147,46 @@ SYSCALL_DEFINE3(fcntl, int, fd, int, cmd, u64, arg) {
     return vfs_fcntl(fd, cmd, arg);
 }
 
+// Reading ahead happens by itself when a file is read in order, so both only check their arguments
+SYSCALL_DEFINE4(fadvise64, int, fd, off_t, offset, off_t, length, int, advice) {
+    struct file* file = fget(fd);
+    if (!file) return -EBADF;
+
+    int result = 0;
+
+    (void)offset;
+
+    if (file->flags & O_PATH)
+        result = -EBADF;
+    else if (S_ISFIFO(file->inode->mode))
+        result = -ESPIPE;
+    else if (length < 0 || advice < 0 || advice > 5)
+        result = -EINVAL;
+
+    fput(file);
+
+    return result;
+}
+
+SYSCALL_DEFINE3(readahead, int, fd, off_t, offset, usize, count) {
+    struct file* file = fget(fd);
+    if (!file) return -EBADF;
+
+    int result = 0;
+
+    (void)offset;
+    (void)count;
+
+    if (!(file->mode & FMODE_READ) || (file->flags & O_PATH))
+        result = -EBADF;
+    else if (!S_ISREG(file->inode->mode) && !S_ISBLK(file->inode->mode))
+        result = -EINVAL;
+
+    fput(file);
+
+    return result;
+}
+
 SYSCALL_DEFINE2(flock, int, fd, int, operation) {
     struct file* file = fget(fd);
     if (!file) return -EBADF;

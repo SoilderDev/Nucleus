@@ -97,6 +97,15 @@ static inline u32 encode_dev(dev_t dev) {
 #define F_OFD_SETLK     37
 #define F_OFD_SETLKW    38
 #define F_DUPFD_CLOEXEC 1030
+#define F_ADD_SEALS     1033
+#define F_GET_SEALS     1034
+
+#define F_SEAL_SEAL         0x01
+#define F_SEAL_SHRINK       0x02
+#define F_SEAL_GROW         0x04
+#define F_SEAL_WRITE        0x08
+#define F_SEAL_FUTURE_WRITE 0x10
+#define F_SEAL_EXEC         0x20
 #define FD_CLOEXEC      1
 
 // Types of locks for fcntl()
@@ -328,6 +337,7 @@ struct inode {
     u32 flags;          // S_*
     u32 count;
     u32 mappings;       // memory areas that show this file
+    u32 writable;       // those of them through which it could be changed
     struct page_mapping* mapping;   // cached contents
     u32 state;          // I_*, protected by inode_lock like the next lines
     u32 writers;        // how many of `count` only write it back
@@ -510,6 +520,12 @@ bool file_seekable(struct file* file);
 
 // A file without a name, for shared anonymous memory
 struct file* anon_shared_file(u64 size);
+
+// A file that only exists in memory, for memfd_create(). Seals forbid changes to it, for good.
+struct file* memfd_file(cstr name, mode_t mode, u32 seals);
+int memfd_get_seals(struct file* file);
+int memfd_add_seals(struct file* file, u32 seals);
+bool memfd_can_map(struct file* file, bool write, bool* later);    // shared; and with mprotect() later
 
 int vfs_mount(cstr source, cstr target, cstr fstype, u32 flags, void* data);
 // Replaces the root file system that the kernel starts with. Without a type, it tries all.
