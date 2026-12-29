@@ -21,7 +21,9 @@ Sound works like ALSA in Linux: the same files, structures and `ioctl` numbers f
 |---|---|---|
 | `drivers/sound/virtio_snd.c` | `SND_VIRTIO` | Virtual machines (`virtio-sound-pci` in QEMU) |
 
-There is no driver for real sound cards yet.
+| `drivers/sound/hda_*.c` | `SND_HDA_INTEL` | High Definition Audio: nearly every PC since 2005, and HDMI and DisplayPort of graphics cards |
+| `drivers/sound/ac97.c` | `SND_INTEL8X0` | AC'97 of chipsets by Intel, NVIDIA and AMD from about 1998 to 2005, and VirtualBox |
+| `drivers/sound/usb_*.c` | `SND_USB_AUDIO` | USB: headsets, microphones, DACs and so on, with version 1 or 2 of the audio class |
 
 ## Trying it
 
@@ -31,6 +33,8 @@ QEMU needs a sound card, and something that plays its sound. `pipewire` can also
 -audiodev pipewire,id=snd -device virtio-sound-pci,audiodev=snd
 ```
 
+The other cards are `-device intel-hda -device hda-duplex,audiodev=snd`, `-device AC97,audiodev=snd` and `-device qemu-xhci -device usb-audio,audiodev=snd`.
+
 `make test SOUND=pipewire` does this too. Without `SOUND`, the card is there, but silent.
 
 | File | Purpose |
@@ -39,6 +43,7 @@ QEMU needs a sound card, and something that plays its sound. `pipewire` can also
 | `/dev/snd/pcmC0D0p`, `pcmC0D0c` | Device 0 of card 0, for playing and for recording |
 | `/dev/snd/timer` | Timers |
 | `/proc/asound/cards`, `devices`, `pcm`, `timers` | What there is |
+| `/proc/asound/card0/codec#0`, `stream0` | What an HDA codec or a USB card consists of |
 | `/proc/asound/card0/pcm0p/sub0/` | `info`, `hw_params`, `sw_params` and `status` of a stream |
 | `/sys/class/sound/` | The same devices in [`/sys`](sysfs.md) |
 
@@ -134,15 +139,49 @@ error = snd_ctl_add(card, snd_ctl_new1(&volume, chip));
 
 The driver sends one message for each period, and the device returns it when the period has been played or recorded. It asks the device for streams, formats and rates. Messages have to be complete before they are sent, so programs report every change of `appl_ptr` with an `ioctl`, and cannot take samples back.
 
+## High Definition Audio
+
+| File | Contents |
+|---|---|
+| `hda_controller.c` | The PCI device: commands to the codecs, streams |
+| `hda_codec.c` | What a codec consists of |
+| `hda_generic.c` | Jacks, speakers and microphones |
+| `hda_hdmi.c` | HDMI and DisplayPort |
+
+A codec is a graph of converters, mixers, selectors and pins. The firmware of the board says what is connected to each pin. From that, the driver finds the ways between converters and pins by itself, so it needs no knowledge about a codec. Linux does the same if it has no special driver.
+
+- `Master Playback Volume` is the volume of everything. Each output has one of its own as well.
+- `Auto-Mute Mode` turns off the speakers or line outputs while headphones are plugged in.
+- `Input Source` chooses what is recorded, and `... Boost Volume` amplifies microphones.
+- Each connector for HDMI or DisplayPort is a device from number 3 on. The driver tells the monitor about the format, and `ELD` has what the monitor can play.
+
+Some boards, mostly laptops, need more, such as switching on an amplifier. Linux has a table with hundreds of them, and Nucleus has not. If everything looks right but there is no sound, this is probably why.
+
+## USB
+
+| File | Contents |
+|---|---|
+| `usb_audio.c` | Finding the interfaces of a card |
+| `usb_stream.c` | Formats and streams |
+| `usb_mixer.c` | Volumes, switches and inputs |
+
+Each setting of an interface has one format. The driver looks for one that fits, and offers the program what all of them together can do.
+
+A few transfers with up to 5 ms of sound each are always under way. `hw_ptr` is where the next one starts, and `delay` says how much is still on its way. The clock of a card differs a little from that of the bus: asynchronous cards tell the driver how many frames they want.
+
+Cards that play and record with one clock need the same rate for both.
+
 ## Testing
 
-`tests/run.sh` attaches two virtio cards. One writes what is played to `sound.wav`, and the other one records. `tests/sound` checks the interface, and `tests/sound --check sound.wav` then compares the file with the samples that were played.
+`tests/run.sh` attaches two virtio cards, or others with `SOUND=hda` or `SOUND=ac97`. One writes what is played to `sound.wav`, and the other one records. `tests/sound` checks the interface, and `tests/sound --check sound.wav` then compares the file with the samples that were played.
 
-The test never uses other cards than those of virtio, so on your computer it is skipped. It also passes in a virtual machine with Linux, if `SOUND_ON_LINUX=1` is set. That is a way to compare the behaviour.
+The test never uses other cards than those of virtio, unless `SOUND_DRIVER` has the name of another driver, as in `/proc/asound/cards`. So on your computer it is skipped. It also passes in a virtual machine with Linux, if `SOUND_ON_LINUX=1` is set. That is a way to compare the behaviour.
 
 ## Limitations
 
-- No MIDI, sequencer, OSS files, `hwdep`, compressed streams, channel maps or detection of plugs.
+- No MIDI, sequencer, OSS files, `hwdep`, compressed streams or channel maps.
 - alsa-lib's `dmix` and `dsnoop`, which let several programs share a stream, need System V IPC. That is missing, so a card plays the sound of one program for each of its streams, unless a sound server mixes them.
+- HDA: no fixes for single boards, no digital microphones of laptops that need the DSP of the chipset (SOF), and no compressed formats over HDMI or S/PDIF.
+- USB: only at xHCI controllers. No version 3 of the audio class, and no cards that need the vendor's own protocol. Asynchronous cards whose feedback is the rate of what they record run with their nominal rate.
 - The virtio driver does not support controls, jacks and channel maps of the device. QEMU has none by default.
 - Streams that are not interleaved are supported by the framework, but no driver uses them.

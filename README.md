@@ -28,7 +28,7 @@ The current version is **3.0.0-dev (Lyra)**. [Versions](CONTRIBUTING.md#versions
 | Graphics | DRM and KMS for Xorg, Wayland and Mesa, with a driver for `virtio-gpu`, also for 3D. [No real graphics cards yet](docs/drm.md): these use `/dev/fb0` from the bootloader |
 | Console | On all framebuffers, with BDF, PSF and TrueType fonts |
 | Input | Keyboards for the console, mice in `/dev/input/mice`, and `/dev/input/eventN` for both; PS/2 and USB |
-| Sound | Interface of ALSA for playing and recording, controls and timers; driver for `virtio-sound`. [No real sound cards yet](docs/sound.md) |
+| Sound | Interface of ALSA for playing and recording, controls and timers; drivers for [HD Audio, AC'97, USB and virtio](docs/sound.md) |
 | USB | Framework for all controller types, hubs, hotplug; drivers for xHCI (USB 3), EHCI (USB 2), UHCI, keyboards, mice, tablets and mass storage |
 | Network | IPv4 and IPv6 with TCP, UDP and ICMP; routes, ARP, neighbour discovery, address autoconfiguration, multicast; set up with `ip`, `ifconfig` and DHCP clients |
 | Network cards | Realtek RTL8125, RTL8168, RTL8169 and relatives; Intel 8254x to I219, I210, I225, I350 and relatives; `virtio-net`. [All of them](docs/networking.md#network-cards) |

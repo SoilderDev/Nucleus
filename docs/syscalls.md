@@ -72,7 +72,7 @@ tests/run.sh -enable-kvm -cpu host
 | `fs.c` | All disk filesystems except ISO 9660, on `/dev/sdb` if it has the marker of `run.sh`. The script checks the disk with `e2fsck`, `fsck.fat`, `fsck.exfat` and `ext1.c` afterwards |
 | `sysfs.c` | `/sys` |
 | `usb.c` | [USB](usb.md) devices as programs see them, and unbinding a keyboard on each kind of controller |
-| `sound.c`, `drm.c` | [Sound](sound.md) and [graphics cards](drm.md#testing), only with those of virtio |
+| `sound.c`, `drm.c` | [Sound](sound.md) and [graphics cards](drm.md#testing), only with those of QEMU |
 | `dev.c` | Terminals, `/proc`, and on Nucleus only the screen and keyboard |
 
 The script runs everything on the Linux you are using, and then the same files on Nucleus. To run one group, give its name to the program: `build/tests/root/tests/io epoll`. A check that fails on Linux is a wrong check. Without the options, QEMU emulates the CPU. The script needs a host C compiler with static libraries, `cpio` and QEMU, and for `fs.c` also `sfdisk`, e2fsprogs, dosfstools and exfatprogs; output is kept in `build/tests/`.

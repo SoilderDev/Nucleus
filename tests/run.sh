@@ -8,11 +8,29 @@
 # "ide ide".
 # GPU is the graphics card: "virtio-vga" (default), "VGA" for one without a driver, or another
 # one of QEMU.
+# SOUND is the sound cards: "virtio" (default), "hda" or "ac97".
 # Needs the C compiler of the host with static libraries, cpio and QEMU. The file
 # systems are only tested if sfdisk and the mkfs and fsck programs for ext2, FAT
 # and exFAT are there.
 
 set -e
+
+SOUND_DRIVER=virtio-snd
+play="-device virtio-sound-pci,audiodev=play"
+record="-device virtio-sound-pci,audiodev=record"
+
+case ${SOUND:-virtio} in
+hda)
+    SOUND_DRIVER=HDA-Intel
+    play="-device intel-hda,id=hda0 -device hda-output,bus=hda0.0,audiodev=play"
+    record="-device ich9-intel-hda,id=hda1 -device hda-micro,bus=hda1.0,audiodev=record"
+    ;;
+ac97)
+    SOUND_DRIVER=ICH
+    play="-device AC97,audiodev=play"
+    record="-device AC97,audiodev=record"
+    ;;
+esac
 
 cd "$(dirname "$0")/.."
 
@@ -54,7 +72,7 @@ for kind in $KINDS; do
     test -e "$OUT/$kind.passed"
 done
 
-make -j"$(nproc)" iso INITRAMFS="$ROOT" CMDLINE="console=ttyS0 $CMDLINE" >"$OUT/make.log" 2>&1 || { tail -20 "$OUT/make.log"; exit 1; }
+make -j"$(nproc)" iso INITRAMFS="$ROOT" CMDLINE="console=ttyS0 SOUND_DRIVER=$SOUND_DRIVER $CMDLINE" >"$OUT/make.log" 2>&1 || { tail -20 "$OUT/make.log"; exit 1; }
 
 echo "== Nucleus"
 rm -f "$OUT/log" "$OUT/disk"
@@ -138,8 +156,8 @@ timeout "${TIMEOUT:-120}" qemu-system-x86_64 -machine q35,pcspk-audiodev=play -m
     -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1 -device usb-kbd,bus=xhci.0,port=1.1 \
     -drive "if=none,id=stick,format=raw,file=$OUT/stick" -device usb-storage,bus=xhci.0,drive=stick \
     -drive "if=none,id=nvme,format=raw,file=$OUT/nvme" -device nvme,serial=nucleus-test,drive=nvme \
-    -audiodev "wav,id=play,path=$OUT/sound.wav,out.frequency=48000" -device virtio-sound-pci,audiodev=play \
-    -audiodev none,id=record -device virtio-sound-pci,audiodev=record \
+    -audiodev "wav,id=play,path=$OUT/sound.wav,out.frequency=48000" $play \
+    -audiodev none,id=record $record \
     -drive "if=none,id=cd,media=cdrom,format=raw,file=$OUT/cd" -device ide-cd,bus=pata.1,drive=cd "$@" </dev/null || true
 grep -v '^\[' "$OUT/log" || true
 grep -q '^TESTS PASSED' "$OUT/log"
@@ -151,12 +169,15 @@ for message in 'ata.*stopping the disk' 'sd.: stopping' 'nvme0: shut down' 'xhci
 done
 
 # Each virtio device that was used says so
-used=$(grep -c 'snd: card\|drm: card' "$OUT/log" || true)
+used=$(grep -c 'drm: card' "$OUT/log" || true)
+test "$SOUND_DRIVER" != virtio-snd || used=$((used + $(grep -c 'snd: card' "$OUT/log" || true)))
 stopped=$(grep -c 'virtio.: shut down' "$OUT/log" || true)
 test "$stopped" -ge "$used" || { echo "not stopped: a virtio device"; exit 1; }
 
 if grep -q 'snd: card' "$OUT/log"; then
     echo "== Checking the sound"
+    # The cards of QEMU for PCI lose what they have read when they are stopped
+    test "$SOUND_DRIVER" = virtio-snd || export SOUND_LOST=2048
     "$ROOT/tests/sound" --check "$OUT/sound.wav"
 fi
 

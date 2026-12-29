@@ -11,7 +11,7 @@
 | [Framebuffer](graphics.md) | `drivers/video/limine_fb.c`, `bochs_fb.c`, `virtual_fb.c` |
 | [Graphics cards](drm.md) | `drivers/gpu/virtgpu_drv.c` |
 | [Terminals](terminals.md) | `drivers/tty/serial8250.c` |
-| [Sound](sound.md) | `drivers/sound/virtio_snd.c` |
+| [Sound](sound.md): HDA, AC'97, USB, virtio | `drivers/sound/` |
 | [USB](usb.md) | `drivers/usb/host/xhci.c` for controllers, `drivers/usb/usbkbd.c`, `usbmouse.c` for devices |
 
 ## Adding a driver

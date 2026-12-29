@@ -4,6 +4,7 @@
 
 #include <dirent.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
@@ -62,6 +63,25 @@ static int run_all(int late, int* total) {
     return failed;
 }
 
+// NAME=value on the command line of the kernel, for the tests
+static void read_cmdline(void) {
+    char line[1024] = "";
+    FILE* file = fopen("/proc/cmdline", "r");
+
+    if (file && fgets(line, sizeof(line), file)) {
+        for (char* word = strtok(line, " \n"); word; word = strtok(NULL, " \n")) {
+            char* value = strchr(word, '=');
+
+            if (*word < 'A' || *word > 'Z' || !value) continue;
+
+            *value = 0;
+            setenv(word, value + 1, 1);
+        }
+    }
+
+    if (file) fclose(file);
+}
+
 int main(void) {
     int count = 0;
 
@@ -73,6 +93,8 @@ int main(void) {
     if (mount("proc", "/proc", "proc", 0, NULL)) perror("/proc");
     if (mount("sysfs", "/sys", "sysfs", 0, NULL)) perror("/sys");
     if (mount("devpts", "/dev/pts", "devpts", 0, "gid=5,mode=620,ptmxmode=666")) perror("/dev/pts");
+
+    read_cmdline();
 
     int failed = run_all(0, &count);
     failed += run_all(1, &count);

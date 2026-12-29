@@ -248,7 +248,7 @@ Ctrl-A C switches the terminal to the monitor of QEMU, where `device_add usb-kbd
 - Little testing on real hardware so far.
 - No driver for OHCI controllers.
 - Split transactions of the EHCI driver are untested, because QEMU has no hub for USB 2.
-- No isochronous transfers in the UHCI and EHCI drivers, so no sound or video.
+- No isochronous transfers in the UHCI and EHCI drivers, so [USB sound cards](sound.md#usb) need an xHCI controller.
 - No scatter lists and no bulk streams, so disks with UAS are used in their older, slower mode. Floppy drives do not work.
 - Devices are never suspended.
 - `/dev/bus/usb` has no `ioctl`s, so programs cannot talk to devices. `lsusb` without `-t` and other programs with `libusb` do not start, because `libudev` needs socket filters.
