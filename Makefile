@@ -65,6 +65,7 @@ MODULES := \
 	kernel/net/packet \
 	kernel/input \
 	kernel/usb \
+	kernel/sound \
 	kernel/scsi \
 	kernel/font \
 	kernel/video \

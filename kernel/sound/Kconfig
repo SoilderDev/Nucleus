@@ -1,0 +1,7 @@
+config SOUND
+	bool "Sound"
+	default y
+	help
+	  Sound cards, with the interface of ALSA: programs find them in
+	  /dev/snd, and /proc/asound describes them. The drivers for cards are
+	  in the menu "Drivers".

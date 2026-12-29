@@ -1,0 +1,1 @@
+obj-$(CONFIG_SOUND) += core.o control.o format.o pcm.o pcm_lib.o pcm_native.o pcm_params.o timer.o
