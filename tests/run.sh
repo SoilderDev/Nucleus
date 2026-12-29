@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 OUT=$PWD/build/tests
 ROOT=$OUT/root
 CFLAGS="-O1 -w -pthread"
-KINDS="static static-pie dynamic dynamic-nopie io debug dev block fs sysfs usb media net"
+KINDS="static static-pie dynamic dynamic-nopie io debug dev block fs sysfs usb media net sound"
 
 rm -rf "$OUT"
 mkdir -p "$ROOT/tests"
@@ -28,7 +28,7 @@ cc $CFLAGS -static -no-pie -o "$ROOT/tests/static" tests/syscalls.c &
 cc $CFLAGS -static-pie -fPIE -o "$ROOT/tests/static-pie" tests/syscalls.c &
 cc $CFLAGS -pie -fPIE -o "$ROOT/tests/dynamic" tests/syscalls.c &
 cc $CFLAGS -no-pie -fno-pie -o "$ROOT/tests/dynamic-nopie" tests/syscalls.c &
-for name in io debug dev block fs sysfs usb media net; do
+for name in io debug dev block fs sysfs usb media net sound; do
     cc $CFLAGS -static -no-pie -o "$ROOT/tests/$name" "tests/$name.c" &
 done
 wait
@@ -125,7 +125,9 @@ ln -s d/../d/ "$CD/link"
 for number in $(seq 300); do echo "$number" >"$CD/many/file number $number"; done
 xorriso -as mkisofs -quiet -R -J -joliet-long -V NUCLEUS_CD -o "$OUT/cd" "$CD" 2>/dev/null
 
-timeout "${TIMEOUT:-120}" qemu-system-x86_64 -machine q35 -m 512M -smp 4 -display none -no-reboot \
+# One sound card writes what is played to a file, and the other one can record. QEMU starts the
+# file again when nobody uses it, so the PC speaker does.
+timeout "${TIMEOUT:-120}" qemu-system-x86_64 -machine q35,pcspk-audiodev=play -m 512M -smp 4 -display none -no-reboot \
     -serial "file:$OUT/log" -cdrom build/kernel.iso -boot d \
     -device piix3-ide,id=pata -drive "if=none,id=disk,format=raw,file=$OUT/disk" \
     -device "ide-hd,drive=disk,$(place 0 "${DISKS% *}")" \
@@ -134,6 +136,8 @@ timeout "${TIMEOUT:-120}" qemu-system-x86_64 -machine q35 -m 512M -smp 4 -displa
     -device qemu-xhci,id=xhci -device usb-hub,bus=xhci.0,port=1 -device usb-kbd,bus=xhci.0,port=1.1 \
     -drive "if=none,id=stick,format=raw,file=$OUT/stick" -device usb-storage,bus=xhci.0,drive=stick \
     -drive "if=none,id=nvme,format=raw,file=$OUT/nvme" -device nvme,serial=nucleus-test,drive=nvme \
+    -audiodev "wav,id=play,path=$OUT/sound.wav,out.frequency=48000" -device virtio-sound-pci,audiodev=play \
+    -audiodev none,id=record -device virtio-sound-pci,audiodev=record \
     -drive "if=none,id=cd,media=cdrom,format=raw,file=$OUT/cd" -device ide-cd,bus=pata.1,drive=cd "$@" </dev/null || true
 grep -v '^\[' "$OUT/log" || true
 grep -q '^TESTS PASSED' "$OUT/log"
@@ -143,6 +147,12 @@ for message in 'ata.*stopping the disk' 'sd.: stopping' 'nvme0: shut down' 'xhci
     'ehci_hcd .*: stopped' 'uhci_hcd .*: stopped'; do
     grep -q "$message" "$OUT/log" || { echo "not stopped: $message"; exit 1; }
 done
+
+if grep -q 'snd: card' "$OUT/log"; then
+    echo "== Checking the sound"
+    grep -q 'virtio0: shut down' "$OUT/log" || { echo "not stopped: virtio0"; exit 1; }
+    "$ROOT/tests/sound" --check "$OUT/sound.wav"
+fi
 
 # What Nucleus left behind has to be right for others as well
 if [ "$FS_DISK" ]; then

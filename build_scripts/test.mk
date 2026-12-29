@@ -2,6 +2,7 @@
 # with a FAT32 and an ext2 partition
 #
 # BUSYBOX=file      uses another static BusyBox
+# SOUND=pipewire    plays sound, with an audio driver of QEMU: pipewire, pa, alsa ...
 # QEMUFLAGS="..."   adds options for QEMU
 
 TEST_DIR = $(BUILD_DIR)/test
@@ -11,6 +12,7 @@ TEST_DISK = $(TEST_DIR)/disk.img
 BUSYBOX_URL = https://busybox.net/downloads/binaries/1.35.0-x86_64-linux-musl/busybox
 BUSYBOX_SHA256 = 6e123e7f3202a8c1e9b1f94d8941580a25135382b99e8d3e34fb858bba311348
 BUSYBOX ?= toolchain/busybox
+SOUND ?= none
 
 toolchain/busybox:
 	@mkdir -p $(@D)
@@ -53,6 +55,9 @@ test: $(BUSYBOX) $(TEST_DISK)
 	elif grep -q '^CONFIG_USB_UHCI_HCD=y' $(CONFIG_FILE); then usb="-device piix3-usb-uhci,id=usb"; fi; \
 	net="-nic none"; \
 	if grep -q '^CONFIG_VIRTIO_NET=y' $(CONFIG_FILE); then net="-nic user,model=virtio-net-pci"; fi; \
+	sound=; \
+	if grep -q '^CONFIG_SND_VIRTIO=y' $(CONFIG_FILE); then \
+		sound="-audiodev $(SOUND),id=snd -device virtio-sound-pci,audiodev=snd"; fi; \
 	disk="-device piix3-ide,id=pata -device ide-hd,drive=disk,bus=pata.0"; \
 	if grep -q '^CONFIG_SATA_AHCI=y' $(CONFIG_FILE); then disk="-device ide-hd,drive=disk,bus=ide.0"; fi; \
 	if [ "$$usb" ] && grep -q '^CONFIG_USB_KBD=y' $(CONFIG_FILE); then usb="$$usb -device usb-kbd,bus=usb.0"; fi; \
@@ -60,6 +65,6 @@ test: $(BUSYBOX) $(TEST_DISK)
 		-cdrom $(BUILD_DIR)/kernel.iso -boot d \
 		-serial mon:stdio -debugcon file:$(TEST_DIR)/kernel.log \
 		-drive if=none,id=disk,format=raw,file=$(TEST_DISK) $$disk \
-		$$usb $$net $(QEMUFLAGS)
+		$$usb $$net $$sound $(QEMUFLAGS)
 
 .PHONY: test
