@@ -12,8 +12,8 @@ System calls use the x86_64 Linux ABI: the same numbers, registers, structures, 
 |---|---|
 | Reading and writing | `read` `write` `pread64` `pwrite64` `readv` `writev` `preadv` `pwritev` `preadv2` `pwritev2` `lseek` `sendfile` |
 | Descriptors | `open` `openat` `creat` `close` `close_range` `dup` `dup2` `dup3` `pipe` `pipe2` `fcntl` `flock` `ioctl` |
-| Waiting | `poll` `ppoll` `select` `pselect6` `epoll_create` `epoll_create1` `epoll_ctl` `epoll_wait` `epoll_pwait` `epoll_pwait2` `eventfd` `eventfd2` `timerfd_create` `timerfd_settime` `timerfd_gettime` |
-| Files and directories | `access` `faccessat` `faccessat2` `mkdir` `mkdirat` `mknod` `mknodat` `unlink` `unlinkat` `rmdir` `symlink` `symlinkat` `link` `linkat` `rename` `renameat` `renameat2` `readlink` `readlinkat` `truncate` `ftruncate` `getdents` `getdents64` `chdir` `fchdir` `chroot` `getcwd` `umask` `mount` `umount2` `fsync` `fdatasync` `sync` `syncfs` `fadvise64` `readahead` |
+| Waiting | `poll` `ppoll` `select` `pselect6` `epoll_create` `epoll_create1` `epoll_ctl` `epoll_wait` `epoll_pwait` `epoll_pwait2` `eventfd` `eventfd2` `signalfd` `signalfd4` `timerfd_create` `timerfd_settime` `timerfd_gettime` |
+| Files and directories | `access` `faccessat` `faccessat2` `mkdir` `mkdirat` `mknod` `mknodat` `unlink` `unlinkat` `rmdir` `symlink` `symlinkat` `link` `linkat` `rename` `renameat` `renameat2` `readlink` `readlinkat` `truncate` `ftruncate` `fallocate` `getdents` `getdents64` `chdir` `fchdir` `chroot` `getcwd` `umask` `mount` `umount2` `fsync` `fdatasync` `sync` `syncfs` `fadvise64` `readahead` |
 | File attributes | `stat` `lstat` `fstat` `newfstatat` `statx` `statfs` `fstatfs` `chmod` `fchmod` `fchmodat` `chown` `lchown` `fchown` `fchownat` `utime` `utimes` `futimesat` `utimensat` |
 | Memory | `brk` `mmap` `munmap` `mprotect` `mremap` `madvise` `msync` `mlock` `mlock2` `munlock` `mlockall` `munlockall` `memfd_create` `membarrier` |
 | Processes | `fork` `vfork` `clone` `clone3` `execve` `execveat` `exit` `exit_group` `wait4` `waitid` `getpid` `gettid` `getppid` `getpgrp` `getpgid` `setpgid` `getsid` `setsid` `set_tid_address` `arch_prctl` `prctl` `personality` |
@@ -28,7 +28,7 @@ System calls use the x86_64 Linux ABI: the same numbers, registers, structures, 
 
 Any other number returns `-ENOSYS`, so programs can fall back. Notable gaps:
 
-- `signalfd`, `inotify`, POSIX timers and message queues, System V IPC, `io_uring`.
+- `inotify`, POSIX timers and message queues, System V IPC, `io_uring`.
 - Sockets other than internet, [packet](networking.md), [UNIX and netlink](sockets.md).
 - Unsupported options of implemented calls fail with an error rather than being ignored, for example namespaces and pidfds in `clone`.
 - There is no vDSO.
@@ -66,12 +66,13 @@ tests/run.sh -enable-kvm -cpu host
 |---|---|
 | `syscalls.c` | Files, memory, processes, signals, time. Built as static, static-PIE, dynamic PIE and dynamic non-PIE |
 | `net.c` | The [network](networking.md#testing) over `lo`. Runs in a network namespace of its own on your Linux |
-| `io.c` | UNIX and netlink sockets, `epoll`, `eventfd`, `timerfd` |
+| `io.c` | UNIX and netlink sockets, `epoll`, `eventfd`, `signalfd`, `timerfd` |
 | `debug.c` | `ptrace` and access to other processes |
 | `block.c` | Disks and partitions. Overwrites `/dev/sda`, but only if it starts with the marker that `run.sh` writes, so it does nothing on your Linux |
 | `fs.c` | All disk filesystems except ISO 9660, on `/dev/sdb` if it has the marker of `run.sh`. The script checks the disk with `e2fsck`, `fsck.fat`, `fsck.exfat` and `ext1.c` afterwards |
 | `sysfs.c` | `/sys` |
 | `usb.c` | [USB](usb.md) devices as programs see them, and unbinding a keyboard on each kind of controller |
+| `sound.c`, `drm.c` | [Sound](sound.md) and [graphics cards](drm.md#testing), only with those of virtio |
 | `dev.c` | Terminals, `/proc`, and on Nucleus only the screen and keyboard |
 
 The script runs everything on the Linux you are using, and then the same files on Nucleus. To run one group, give its name to the program: `build/tests/root/tests/io epoll`. A check that fails on Linux is a wrong check. Without the options, QEMU emulates the CPU. The script needs a host C compiler with static libraries, `cpio` and QEMU, and for `fs.c` also `sfdisk`, e2fsprogs, dosfstools and exfatprogs; output is kept in `build/tests/`.

@@ -18,14 +18,15 @@ The current version is **3.0.0-dev (Lyra)**. [Versions](CONTRIBUTING.md#versions
 | SMP | All CPUs started at boot, cross-CPU calls, TLB shootdown |
 | Processes | Threads, `fork`, `execve`, signals, futexes, copy-on-write, preemptive per-CPU scheduling of user programs |
 | Executables | ELF64, PIE and non-PIE, static or with an interpreter; `#!` scripts |
-| System calls | 209, with the numbers and structures of x86_64 Linux; see [the list](docs/syscalls.md) |
+| System calls | 221, with the numbers and structures of x86_64 Linux; see [the list](docs/syscalls.md) |
 | Debugging | `ptrace` for debuggers and tracers, without hardware breakpoints |
 | Filesystems | VFS with mounts, symlinks, permissions, `poll` and `epoll`; `ext4`, `ext3`, `ext2`, `ext`, `vfat`, `msdos`, `exfat`, `iso9660`, `ramfs`, `devtmpfs`, `devpts`, `proc` and `sysfs` |
 | Disks | NVMe SSDs, SATA disks on AHCI controllers with NCQ and hotplug, ATA disks on IDE controllers, USB sticks and disks; GPT and MBR partitions, page cache |
 | CD drives | On SATA, IDE and USB, for reading |
 | Devices | Bus/driver model with PCI, character and misc devices; `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom` |
 | Terminals | Virtual terminals on the screen, serial ports, pseudo terminals, job control |
-| Graphics | `/dev/fb0` from the bootloader or a driver for QEMU's VGA; BDF, PSF and TrueType fonts |
+| Graphics | DRM and KMS for Xorg, Wayland and Mesa, with a driver for `virtio-gpu`, also for 3D. [No real graphics cards yet](docs/drm.md): these use `/dev/fb0` from the bootloader |
+| Console | On all framebuffers, with BDF, PSF and TrueType fonts |
 | Input | Keyboards for the console, mice in `/dev/input/mice`, and `/dev/input/eventN` for both; PS/2 and USB |
 | Sound | Interface of ALSA for playing and recording, controls and timers; driver for `virtio-sound`. [No real sound cards yet](docs/sound.md) |
 | USB | Framework for all controller types, hubs, hotplug; drivers for xHCI (USB 3), EHCI (USB 2), UHCI, keyboards, mice, tablets and mass storage |
@@ -79,13 +80,14 @@ The `./run` script starts the first VM. To add a disk, see [Block devices](docs/
 | `arch/x86_64/include/` | Headers for that code |
 | `kernel/boot/` | Limine requests, ACPI, `kmain` |
 | `kernel/mem/` | Physical, slab and virtual allocators, user address spaces |
-| `kernel/fs/` | VFS, ramfs, devtmpfs, pipes, poll, epoll, eventfd, timerfd |
+| `kernel/fs/` | VFS, ramfs, devtmpfs, pipes, poll, epoll, eventfd, signalfd, timerfd |
 | `kernel/fs/proc/`, `kernel/fs/sysfs/` | `/proc` and `/sys` |
 | `kernel/fs/ext4/`, `kernel/fs/ext1/`, `kernel/fs/fat/`, `kernel/fs/exfat/`, `kernel/fs/isofs/` | Disk filesystems |
 | `kernel/net/` | Sockets: UNIX and netlink |
 | `kernel/net/core/`, `kernel/net/inet/`, `kernel/net/packet/` | Network interfaces, IPv4 and IPv6, packet sockets |
 | `kernel/tty/` | Terminals, virtual terminals, the system console |
 | `kernel/input/` | Input framework and `/dev/input` |
+| `kernel/drm/`, `kernel/dma-buf/` | Graphics cards: screens, buffers, fences |
 | `kernel/sound/` | Sound: cards, streams, controls |
 | `kernel/usb/` | USB framework and hubs |
 | `kernel/video/`, `kernel/font/` | Framebuffer framework, fonts |

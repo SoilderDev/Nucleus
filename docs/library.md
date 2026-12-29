@@ -68,6 +68,18 @@ list_for_each_entry(it, &items, node)
 
 Use `list_for_each_entry_safe` if the loop removes entries. Lists have no locking of their own.
 
+## Numbers for pointers
+
+`<nucleus/util/idr.h>`
+
+A `struct idr` gives out small numbers for objects, such as handles for programs: `idr_alloc` returns the lowest free one from 1 on, and `idr_find` and `idr_remove` return the pointer or `NULL`. Protect it with a lock of your own.
+
+## Errors in pointers
+
+`<nucleus/errno.h>`
+
+A function that returns a pointer can return an error in it: `return ERR_PTR(-ENOMEM);`. The caller checks it with `IS_ERR(pointer)` and gets the number from `PTR_ERR(pointer)`. Say so in the header, because most functions return `NULL` instead.
+
 ## Locks
 
 | Type | Header | Use |
@@ -104,7 +116,7 @@ data_ready = true;                /* waking side, e.g. an interrupt handler */
 wake_up_all(&queue);
 ```
 
-Set the condition before waking, and read it with an atomic load or through a `volatile`. The condition can be evaluated several times, also after it became true, so it must not take or count anything. `wait_event` puts the task to sleep and ignores signals. Prefer `wait_event_interruptible` for anything a user program can wait for: it returns `-ERESTARTSYS` if a signal arrives, which the caller must [pass on](processes.md#signals). `wait_event_interruptible_deadline` also stops at a given time.
+Set the condition before waking, and read it with an atomic load or through a `volatile`. The condition can be evaluated several times, also after it became true, so it must not take or count anything. `wait_event` puts the task to sleep and ignores signals. Prefer `wait_event_interruptible` for anything a user program can wait for: it returns `-ERESTARTSYS` if a signal arrives, which the caller must [pass on](processes.md#signals). `wait_event_deadline` and `wait_event_interruptible_deadline` also stop at a given tick.
 
 Never wait in an interrupt handler or while holding a lock that the waking side needs.
 
@@ -129,3 +141,5 @@ if (!wait_for_completion_timeout(&done, 1000))      /* ms */
 `<nucleus/util/workqueue.h>`
 
 `schedule_work` runs a function in the thread `kworker`, where it may sleep. Use it when an interrupt handler finds something longer to do. Prepare the `struct work_struct` with `init_work`, and call `cancel_work_sync` before you free what it is part of. All work shares the thread, so do not wait for long.
+
+If the work does have to wait, make a thread for it with `alloc_ordered_workqueue(name)`, and use `queue_work`. It does its work in the order it came. `flush_workqueue` waits until there is nothing left, and `destroy_workqueue` ends the thread.

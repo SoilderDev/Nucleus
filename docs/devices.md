@@ -9,6 +9,7 @@
 | [Block devices](block.md) | `drivers/ata/ahci.c`, `ata_ide.c` |
 | [Input](input.md) | `drivers/input/ps2kbd.c`, `ps2mouse.c` |
 | [Framebuffer](graphics.md) | `drivers/video/limine_fb.c`, `bochs_fb.c`, `virtual_fb.c` |
+| [Graphics cards](drm.md) | `drivers/gpu/virtgpu_drv.c` |
 | [Terminals](terminals.md) | `drivers/tty/serial8250.c` |
 | [Sound](sound.md) | `drivers/sound/virtio_snd.c` |
 | [USB](usb.md) | `drivers/usb/host/xhci.c` for controllers, `drivers/usb/usbkbd.c`, `usbmouse.c` for devices |
@@ -54,6 +55,7 @@ A new directory also needs a `Makefile` link and an entry in the top-level `Make
 | A disk | `alloc_disk` or `blk_mq_alloc_disk`, then `add_disk`; see [Block devices](block.md) |
 | A driver for a PCI device | [`pci_register_driver`](#pci-drivers) |
 | A driver for a USB device or controller | [`usb_register` or `usb_add_hcd`](usb.md) |
+| A driver for a graphics card | [`drm_dev_init`](drm.md#writing-a-driver) |
 | A driver for a sound card | [`snd_card_new`](sound.md#writing-a-driver) |
 | A driver bound to devices on another bus | `driver_register` |
 | A setting or value as a file | [An attribute in `/sys`](sysfs.md#adding-a-file-to-a-device) |

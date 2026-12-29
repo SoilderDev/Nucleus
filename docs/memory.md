@@ -87,6 +87,7 @@ One global lock protects all caches.
 Areas are kept in an address-ordered list and placed first-fit, each followed by an unmapped guard page that turns overruns into page faults. All mappings are non-executable.
 
 - `vmalloc(size)` maps individually allocated pages. Free with `vfree`.
+- `vmap(pages, count)` maps pages that you have already. `vunmap` leaves the pages alone.
 - `ioremap(phys, size)` maps device registers uncached. Free with `iounmap`.
 - `ioremap_cache(phys, size)` maps with normal caching, for firmware tables in RAM.
 

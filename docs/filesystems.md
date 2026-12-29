@@ -169,6 +169,6 @@ The new root gets a `devtmpfs` on its `/dev`, so that directory has to exist. Ev
 - No compressed files (zisofs) on CDs.
 - Labels cannot be changed while a filesystem is mounted.
 - No bind mounts and no `pivot_root`. `root=` is the only way to change the root of the whole system.
-- No `O_DIRECT`, `fallocate`, `FITRIM` or quotas.
+- No `O_DIRECT`, `FITRIM` or quotas. `fallocate` only works for files in memory.
 
 [Virtual filesystem](vfs.md#adding-a-filesystem) explains how to write another one.

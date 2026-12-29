@@ -79,4 +79,4 @@ Devices that come and go are announced over [netlink](sockets.md), with the path
 - The configuration space of PCI devices can only be read, and their memory cannot be mapped through `resource0` and so on.
 - CPUs have no `cache/` or `cpufreq/` directories.
 - There are no queue settings that can be changed.
-- `udevd` and `udevadm monitor` have not been made to work. They need calls such as `signalfd` that are [missing](syscalls.md#implemented).
+- `udevd` and `udevadm monitor` have not been made to work. They need calls such as `inotify` that are [missing](syscalls.md#implemented).

@@ -1,5 +1,7 @@
 # Framebuffers and fonts
 
+This is about simple framebuffers and the text on them. See [Graphics cards](drm.md) for the interface that Xorg, Wayland and Mesa use.
+
 `kernel/video/`, `kernel/font/`, `drivers/video/`
 
 ## Framebuffers
@@ -13,6 +15,7 @@ A driver describes its screen with a `struct fb_info` and calls `register_frameb
 | `limine_fb.c` | `FB_LIMINE` | The mode set by the bootloader; fixed. In `/sys`, it belongs to the platform device `simple-framebuffer.0` |
 | `bochs_fb.c` | `FB_BOCHS` | QEMU's standard VGA; any resolution, set by `video=1280x720` or `FBIOPUT_VSCREENINFO` |
 | `virtual_fb.c` | `FB_VIRTUAL` | A screen in memory, for tests; off by default |
+| `kernel/drm/drm_fbdev.c` | `DRM_FBDEV_EMULATION` | The screen of a [graphics card](drm.md), as long as no program uses the card itself |
 
 A new provider needs at least this:
 
@@ -32,6 +35,7 @@ return register_framebuffer(info);
 
 - Without `check_var`, the mode is fixed. With it, also provide `set_par`.
 - `destroy` runs once nobody uses the framebuffer any more. Unmap and free there, not after `unregister_framebuffer`.
+- If the screen does not show the memory by itself, provide `damage`, which is told what was drawn, in any context. `mmap_file` returns a file that is mapped for programs instead of the memory, and that can find out what they change. `panic_flush` shows everything after a panic.
 - A driver for real hardware calls `fb_remove_conflicting(start, size)` first. It removes framebuffers marked `firmware` in that range, such as the one from Limine.
 
 Kernel code that draws takes a reference with `fb_get(number)` and uses `fb_fill_rect` and `fb_draw_glyph`, which handle 16, 24 and 32 bits per pixel. To follow framebuffers as they appear, disappear or change mode, register a `struct fb_client`.

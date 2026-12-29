@@ -14,7 +14,7 @@ The VFS follows the Linux design, with similar names and numeric constants.
 | `file.c` | File descriptors, open, read, write, stat, chmod |
 | `ramfs.c` | `ramfs` and `devtmpfs` |
 | `select.c` | `vfs_poll` |
-| `eventpoll.c`, `eventfd.c`, `timerfd.c` | `epoll` and descriptors for events and timers |
+| `eventpoll.c`, `eventfd.c`, `signalfd.c`, `timerfd.c` | `epoll` and descriptors for events and timers |
 | `seq_file.c` | Files whose text is generated when they are read |
 | `proc/`, `sysfs/` | [`/proc`](procfs.md) and [`/sys`](sysfs.md) |
 | `ext4/`, `ext1/`, `fat/`, `exfat/`, `isofs/` | [Disk filesystems](filesystems.md) |
@@ -116,5 +116,7 @@ A file can be mapped if it has one of these operations; otherwise `mmap` fails w
 - `mmap` returns the physical address behind an offset, for device memory.
 
 An optional `mmap_check` is called before, when a program asks for the mapping. It can refuse with an error, or clear `VM_MAYWRITE` in the flags to make the mapping read-only.
+
+A file that stands for many objects, such as the buffers of a [graphics card](drm.md), has `mmap_file`. It returns another file for the offset, often made with `anon_inode_getfile`, and that one is mapped. Its `release` is called when the last mapping is gone.
 
 Files that are cached also need `fsync`, which `msync` uses too.
