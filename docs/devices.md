@@ -9,7 +9,7 @@
 | [Block devices](block.md) | `drivers/ata/ahci.c`, `ata_ide.c` |
 | [Input](input.md) | `drivers/input/ps2kbd.c`, `ps2mouse.c` |
 | [Framebuffer](graphics.md) | `drivers/video/limine_fb.c`, `bochs_fb.c`, `virtual_fb.c` |
-| [Graphics cards](drm.md) | `drivers/gpu/virtgpu_drv.c`, `simpledrm.c`, `bochs.c` |
+| [Graphics cards](drm.md) | `drivers/gpu/virtgpu_drv.c`, `simpledrm.c`, `bochs.c`, [`nvidia/`](nvidia.md) |
 | [Terminals](terminals.md) | `drivers/tty/serial8250.c` |
 | [Sound](sound.md): HDA, AC'97, USB, virtio | `drivers/sound/` |
 | [USB](usb.md) | `drivers/usb/host/xhci.c` for controllers, `drivers/usb/usbkbd.c`, `usbmouse.c` for devices |
@@ -163,6 +163,24 @@ driver_register(&uart_driver);
 Write a `shutdown` function if your device moves data on its own or can lose some. It may sleep, but must end after a while even if the device does not answer. Do not free anything, as other code still runs. `system_state` says what comes next.
 
 Changes that are only in the page cache are not written, as in Linux: programs call `sync` or `umount` first, which init does.
+
+## Firmware
+
+`<nucleus/dev/firmware.h>`
+
+Some devices need a program that the driver loads into them. `request_firmware` reads it from `/lib/firmware/`:
+
+```c
+const struct firmware* fw;
+int error = request_firmware(&fw, "nic/nic-1.2.bin", &pdev->dev);
+
+if (error) return error;
+
+upload(fw->data, fw->size);
+release_firmware(fw);
+```
+
+It waits until the root filesystem is there, which is after the init functions. So never call it from `probe`, but from a `kernel_thread` or a work item. `firmware_request_nowarn` is the same, but does not complain about a missing file.
 
 ## PCI drivers
 
