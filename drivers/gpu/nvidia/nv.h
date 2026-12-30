@@ -18,6 +18,7 @@
 #define NV_REGS_SIZE 0x1000000
 #define NV_MESSAGE_SIZE 0x10000
 #define NV_FIRMWARE_VERSION "570.144"
+#define NV_LARGE_PAGE 0x200000U
 
 enum nv_family { NV_TURING, NV_AMPERE, NV_ADA };
 
@@ -74,6 +75,15 @@ struct nv_vram {                    // of the card
     usize size;
 };
 
+struct nv_chunk;
+
+struct nv_inst {                    // a few pages of it that the CPU writes
+    struct nv_chunk* chunk;
+    u64 addr;
+    u8* map;
+    u32 pages;
+};
+
 #define NV_MAX_RECORDS 16
 #define NV_MAX_EVENTS  32
 
@@ -84,6 +94,7 @@ struct nv_start_log {               // what the firmware sent while it started, 
 };
 
 struct nv_disp;
+struct nv_render;
 
 struct nv {
     struct shadow_card shadow;
@@ -111,12 +122,15 @@ struct nv {
     bool monitors_changed;
 
     u32 internal_client, internal_subdevice, client;
-    u64 vram_low, vram_top;         // free video memory, taken from the top
-    u64 bar1_pdb, bar1_tables;      // page tables of the window to video memory
-    u64 bar1_next;
+    u64 vram_low, vram_top;         // video memory that can be used
+    u64 window_base, window_size;   // the part of it that the CPU can reach
+    mutex_t vram_lock, chunk_lock, tlb_lock;
+    struct list_head vram_free, chunks;
+    u64 vram_used;
     u32 bar1_mode;                  // before the firmware was started
 
     struct nv_disp* disp;
+    struct nv_render* render;       // or NULL, if it cannot draw
     bool taken;                     // the picture of the BIOS is gone
     bool has_drm, registered;
     int state;                      // of the thread
@@ -156,9 +170,17 @@ bool nv_wait(struct nv* nv, u32 reg, u32 mask, u32 value, u32 ms);
 // Video memory through a small window; 4 bytes, for page tables and such
 u32 nv_vram_rd32(struct nv* nv, u64 addr);
 void nv_vram_wr32(struct nv* nv, u64 addr, u32 value);
-int nv_vram_alloc(struct nv* nv, usize size, usize align, struct nv_vram* vram);
-int nv_bar1_init(struct nv* nv, u64 rm_pdb);
-u8* nv_bar1_map(struct nv* nv, const struct nv_vram* vram);     // or NULL
+int nv_vram_init(struct nv* nv, u64 rm_tables);
+void nv_vram_fini(struct nv* nv);
+// In one piece, with whatever was in it. Only what is `visible` can be mapped.
+int nv_vram_alloc(struct nv* nv, usize size, usize align, bool visible, struct nv_vram* vram);
+void nv_vram_free(struct nv* nv, struct nv_vram* vram);
+u64 nv_window_addr(struct nv* nv, u64 vram);                    // the physical address, or 0
+u8* nv_vram_map(struct nv* nv, const struct nv_vram* vram);     // or NULL. iounmap() ends it.
+int nv_inst_alloc(struct nv* nv, u32 pages, struct nv_inst* inst);  // zeros; at most 512
+void nv_inst_free(struct nv* nv, struct nv_inst* inst);
+// After changes in page tables: those with this root, or those of the window
+void nv_tlb_flush(struct nv* nv, u64 tables, bool window);
 
 // The BIOS of the card (bios.c)
 int nv_bios_load(struct nv* nv);
@@ -203,10 +225,30 @@ bool nv_rpc_unload(struct nv* nv);
 void nv_rpc_print_start(struct nv* nv);
 int nv_rm_alloc(struct nv* nv, u32 client, u32 parent, u32 handle, u32 class, const void* params, usize size);
 void nv_rm_free(struct nv* nv, u32 client, u32 handle);
+// A client with the card in it, whose handles are always the same
+#define NV_CLIENT 0xC1D00000U
+int nv_rm_make_client(struct nv* nv, u32 client);
 // -EAGAIN if it should be tried again, then `params` can tell when
 int nv_rm_control(struct nv* nv, u32 client, u32 object, u32 command, void* params, usize size);
 // The same without a message, for what can fail in a working system. `status` is that of the firmware.
 int nv_rm_try_control(struct nv* nv, u32 client, u32 object, u32 command, void* params, usize size, u32* status);
+
+#ifdef CONFIG_DRM_NVIDIA_RENDER
+
+// Drawing them (render.c, channel.c)
+void nv_render_stop(struct nv* nv);
+void nv_render_fini(struct nv* nv);
+void nv_chan_check(struct nv* nv);                  // ends those that hang
+void nv_chan_failed(struct nv* nv, u32 id);         // the firmware says so
+
+#else
+
+static inline void nv_render_stop(struct nv* nv) { (void)nv; }
+static inline void nv_render_fini(struct nv* nv) { (void)nv; }
+static inline void nv_chan_check(struct nv* nv) { (void)nv; }
+static inline void nv_chan_failed(struct nv* nv, u32 id) { (void)nv, (void)id; }
+
+#endif
 
 // Showing pictures (disp.c, output.c)
 int nv_disp_init(struct nv* nv);

@@ -8,7 +8,7 @@
 // The display engine. A mode is set with methods, which are written to rings ("channels"): one
 // for the core, and for each window one with its picture and one with its position.
 
-#define CLIENT     0xC1D00000
+#define CLIENT     NV_CLIENT
 #define DEVICE     0xDE1D0000
 #define SUBDEVICE  0x5D1D0000
 #define DISPLAY    0x00730000
@@ -453,22 +453,6 @@ static int first_update(struct nv* nv) {
 
 // Setting up ------------------------------------------------------------------------------------------------
 
-static int make_client(struct nv* nv) {
-    NV0000_ALLOC_PARAMETERS client = { .hClient = CLIENT, .processID = ~0U };
-    NV0080_ALLOC_PARAMETERS device = { .hClientShare = CLIENT };
-    NV2080_ALLOC_PARAMETERS subdevice = { 0 };
-    int error = nv_rm_alloc(nv, CLIENT, CLIENT, CLIENT, NV01_ROOT, &client, sizeof(client));
-
-    if (!error)
-        error = nv_rm_alloc(nv, CLIENT, CLIENT, DEVICE, NV01_DEVICE_0, &device, sizeof(device));
-    if (!error)
-        error = nv_rm_alloc(nv, CLIENT, DEVICE, SUBDEVICE, NV20_SUBDEVICE_0, &subdevice, sizeof(subdevice));
-    if (!error)
-        error = nv_rm_alloc(nv, CLIENT, DEVICE, DISPLAY, NV04_DISPLAY_COMMON, NULL, 0);
-
-    return error;
-}
-
 static int init_firmware(struct nv* nv) {
     struct nv_disp* disp = nv->disp;
     NV2080_CTRL_INTERNAL_INIT_BRIGHTC_STATE_LOAD_PARAMS* backlight = kzalloc(sizeof(*backlight));
@@ -519,12 +503,12 @@ static void listen_for_monitors(struct nv* nv) {
 
 static int make_memory(struct nv* nv) {
     struct nv_disp* disp = nv->disp;
-    int error = nv_vram_alloc(nv, INSTANCE_SIZE, INSTANCE_SIZE, &disp->instance);
+    int error = nv_vram_alloc(nv, INSTANCE_SIZE, INSTANCE_SIZE, false, &disp->instance);
 
     if (!error)
-        error = nv_vram_alloc(nv, 0x1000, 0x1000, &disp->notifier);
+        error = nv_vram_alloc(nv, 0x1000, 0x1000, false, &disp->notifier);
     if (!error)
-        error = nv_vram_alloc(nv, 2 * LUT_SIZE, 0x1000, &disp->luts);
+        error = nv_vram_alloc(nv, 2 * LUT_SIZE, 0x1000, false, &disp->luts);
     if (error) return error;
 
     make_luts(nv);
@@ -542,12 +526,12 @@ static int make_screens(struct nv* nv) {
 
     for (u32 i = 0; i < disp->num_heads; i++) {
         struct nv_head* head = &disp->heads[i];
-        int error = nv_vram_alloc(nv, NV_SCREEN_SIZE, 0x200000, &head->memory);
+        int error = nv_vram_alloc(nv, NV_SCREEN_SIZE, NV_LARGE_PAGE, true, &head->memory);
 
         if (error) return error;
 
         head->index = i;
-        head->screen = nv_bar1_map(nv, &head->memory);
+        head->screen = nv_vram_map(nv, &head->memory);
 
         if (!head->screen) return -ENOMEM;
     }
@@ -589,7 +573,9 @@ int nv_disp_init(struct nv* nv) {
     int error = make_memory(nv);
 
     if (!error)
-        error = make_client(nv);
+        error = nv_rm_make_client(nv, CLIENT);
+    if (!error)
+        error = nv_rm_alloc(nv, CLIENT, DEVICE, DISPLAY, NV04_DISPLAY_COMMON, NULL, 0);
     if (!error)
         error = init_firmware(nv);
     if (!error)

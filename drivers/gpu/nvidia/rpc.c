@@ -12,6 +12,9 @@
 #define MAX_PAGES   16
 #define DOORBELL    0xC00
 
+#define DEVICE    0xDE1D0000
+#define SUBDEVICE 0x5D1D0000
+
 #define NV_ERR_NOT_READY     0x55
 #define NV_ERR_TIMEOUT_RETRY 0x66
 
@@ -169,6 +172,14 @@ static int handle_event(struct nv* nv, rpc_message_header_v* rpc) {
     if (rpc->function == NV_VGPU_MSG_EVENT_POST_EVENT)
         nv->monitors_changed = true;
 
+    if (rpc->function == NV_VGPU_MSG_EVENT_RC_TRIGGERED && size >= sizeof(rpc_rc_triggered_v17_02)) {
+        const rpc_rc_triggered_v17_02* error = data;
+
+        nv_err(nv, "channel %u has failed: error %u, memory at 0x%x%08x\n", error->chid, error->exceptType,
+               error->mmuFaultAddrHi, error->mmuFaultAddrLo);
+        nv_chan_failed(nv, error->chid);
+    }
+
     if (rpc->function == NV_VGPU_MSG_EVENT_OS_ERROR_LOG && size >= sizeof(rpc_os_error_log_v17_00)) {
         rpc_os_error_log_v17_00* log = data;
 
@@ -310,6 +321,20 @@ void nv_rm_free(struct nv* nv, u32 client, u32 handle) {
     rpc_free_v03_00 rpc = { .params = { .hRoot = client, .hObjectOld = handle } };
 
     nv_rpc_call(nv, NV_VGPU_MSG_FUNCTION_FREE, &rpc, sizeof(rpc));
+}
+
+int nv_rm_make_client(struct nv* nv, u32 client) {
+    NV0000_ALLOC_PARAMETERS root = { .hClient = client, .processID = ~0U };
+    NV0080_ALLOC_PARAMETERS device = { .hClientShare = client };
+    NV2080_ALLOC_PARAMETERS subdevice = { 0 };
+    int error = nv_rm_alloc(nv, client, client, client, NV01_ROOT, &root, sizeof(root));
+
+    if (!error)
+        error = nv_rm_alloc(nv, client, client, DEVICE, NV01_DEVICE_0, &device, sizeof(device));
+    if (!error)
+        error = nv_rm_alloc(nv, client, DEVICE, SUBDEVICE, NV20_SUBDEVICE_0, &subdevice, sizeof(subdevice));
+
+    return error;
 }
 
 int nv_rm_try_control(struct nv* nv, u32 client, u32 object, u32 command, void* params, usize size, u32* status) {

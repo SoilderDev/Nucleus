@@ -37,8 +37,18 @@ config DRM_NVIDIA
 	default y
 	help
 	  Cards of the generations Turing, Ampere and Ada. All monitors in
-	  all modes, without 3D. Needs the firmware of NVIDIA in
+	  all modes. Needs the firmware of NVIDIA in
 	  /lib/firmware/nvidia, and does nothing without it. It can be
 	  switched off with nvidia.modeset=0 on the command line.
+
+config DRM_NVIDIA_RENDER
+	bool "3D with NVIDIA cards"
+	depends on DRM_NVIDIA
+	default y
+	help
+	  Lets programs draw with the card, through the interface of the
+	  nouveau driver of Linux. For Mesa, which has Vulkan (NVK) and
+	  OpenGL (Zink) for it. It can be switched off with nvidia.render=0
+	  on the command line.
 
 endmenu

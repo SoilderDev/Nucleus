@@ -1,5 +1,6 @@
 #include "nv.h"
 #include "disp.h"
+#include "render.h"
 
 #include <nucleus/boot/limine_req.h>
 #include <nucleus/init.h>
@@ -48,6 +49,8 @@ static void free_firmware(struct nv* nv) {
 
 static void free_card(struct nv* nv) {
     nv_disp_free(nv);
+    nv_render_fini(nv);
+    nv_vram_fini(nv);
     nv_gsp_free(nv);
     free_firmware(nv);
     kvfree(nv->bios);
@@ -68,6 +71,42 @@ static const struct shadow_ops nv_shadow_ops = {
 static const struct drm_driver nv_drm_driver = {
     .name = "nvkms", .desc = "NVIDIA graphics cards with GSP", .major = 1, .minor = 0, SHADOW_DRIVER,
 };
+
+#ifdef CONFIG_DRM_NVIDIA_RENDER
+
+// Mesa knows this name, and which version can do what
+static const struct drm_driver nv_render_driver = {
+    .name = "nouveau", .desc = "NVIDIA graphics cards with GSP", .major = 1, .minor = 4, .patchlevel = 1,
+    .features = DRIVER_GEM | DRIVER_MODESET | DRIVER_RENDER | DRIVER_SYNCOBJ | DRIVER_SYNCOBJ_TIMELINE,
+    .dumb_create = shadow_dumb_create, .gem_prime_import = shadow_prime_import, .panic_flush = shadow_panic_flush,
+    .release = shadow_release, .open = nv_render_open, .postclose = nv_render_close, .ioctls = nv_render_ioctls,
+    .num_ioctls = NV_RENDER_IOCTLS,
+};
+
+static void start_render(struct nv* nv) {
+    char text[8];
+
+    if (cmdline_get("nvidia.render", text, sizeof(text)) > 0 && text[0] == '0') return;
+
+    int error = nv_render_init(nv);
+
+    if (!error) {
+        // Nobody can have opened it before
+        nv->shadow.drm.driver = &nv_render_driver;
+        return;
+    }
+
+    nv_err(nv, "the card cannot draw, and only shows pictures: %d\n", error);
+    nv_render_stop(nv);
+}
+
+#else
+
+static void start_render(struct nv* nv) {
+    (void)nv;
+}
+
+#endif
 
 // Starting ------------------------------------------------------------------------------------------
 
@@ -103,10 +142,11 @@ static int start_display(struct nv* nv) {
     snprintf(nv->shadow.drm.unique, sizeof(nv->shadow.drm.unique), "pci:%s", nv->pdev->dev.name);
     error = nv_disp_init(nv);
 
-    if (!error)
-        error = shadow_card_register(&nv->shadow);
-    if (!error)
-        nv->registered = true;
+    if (error) return error;
+
+    start_render(nv);
+    error = shadow_card_register(&nv->shadow);
+    nv->registered = !error;
 
     return error;
 }
@@ -128,6 +168,7 @@ static int start(struct nv* nv) {
 
     if (!error) return 0;
 
+    nv_render_stop(nv);
     nv_disp_stop(nv);
     nv_gsp_stop(nv);
 
@@ -157,6 +198,7 @@ static int nv_thread(void* arg) {
 
     while (!error && __atomic_load_n(&nv->state, __ATOMIC_ACQUIRE) == STATE_STARTED) {
         nv_rpc_wait(nv, 0, NULL, 0, 0);
+        nv_chan_check(nv);
 
         if (__atomic_exchange_n(&nv->monitors_changed, false, __ATOMIC_ACQ_REL)) {
             // Some need a moment
@@ -169,6 +211,7 @@ static int nv_thread(void* arg) {
     }
 
     if (!error) {
+        nv_render_stop(nv);
         nv_disp_stop(nv);
         nv_gsp_stop(nv);
     }
@@ -207,6 +250,9 @@ static int nv_probe(struct pci_dev* pdev) {
     nv->gsp = (struct nv_falcon) { nv, "GSP", 0x110000 };
     nv->sec2 = (struct nv_falcon) { nv, "SEC2", 0x840000 };
     mutex_init(&nv->lock);
+    mutex_init(&nv->vram_lock);
+    mutex_init(&nv->chunk_lock);
+    mutex_init(&nv->tlb_lock);
     init_completion(&nv->finished);
 
     int error = nv->regs && nv->message ? 0 : -ENOMEM;

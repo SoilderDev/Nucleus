@@ -569,7 +569,7 @@ static int read_static_info(struct nv* nv) {
         info->gpuNameString[sizeof(info->gpuNameString) - 1] = '\0';
         nv_info(nv, "%s with %llu MB, firmware " NV_FIRMWARE_VERSION "\n", (cstr)info->gpuNameString,
                 nv->fb.size / MB);
-        error = nv->vram_top ? nv_bar1_init(nv, info->bar1PdeBase) : -ENOSPC;
+        error = nv->vram_top ? nv_vram_init(nv, info->bar1PdeBase) : -ENOSPC;
     }
 
     kvfree(info);
