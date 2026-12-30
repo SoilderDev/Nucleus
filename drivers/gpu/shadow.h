@@ -30,7 +30,7 @@ struct shadow_output {
     u8* edid;                       // belongs to the output, or NULL
     usize edid_size;
     u32 width, height;              // the preferred mode without an EDID
-    void* priv;
+    void* priv;                     // of the driver, but freed with kfree()
 };
 
 struct shadow_ops {
@@ -51,6 +51,8 @@ struct shadow_card {
     struct shadow_output* outputs[SHADOW_MAX_OUTPUTS];
     u32 num_outputs;
     bool fixed;                     // there is only one mode
+    bool paused;                    // with copy_lock
+    mutex_t copy_lock;
 };
 
 #define to_shadow_card(dev) container_of(dev, struct shadow_card, drm)
@@ -71,5 +73,17 @@ int shadow_card_init(struct shadow_card* card, const struct drm_driver* driver, 
 struct shadow_output* shadow_add_output(struct shadow_card* card, u32 connector_type, u32 encoder_type);   // or NULL
 int shadow_card_register(struct shadow_card* card);
 void shadow_card_remove(struct shadow_card* card);
+// Leaves the memory of the card alone for a while. Afterwards, everything is copied again.
+void shadow_card_pause(struct shadow_card* card, bool pause);
+
+// For a driver that needs long until it has a picture: until then, the one of the firmware stays,
+// but the memory cannot be used while the card is started.
+#ifdef CONFIG_DRM_SIMPLE
+void simpledrm_pause(u64 start, u64 size, bool pause);
+#else
+static inline void simpledrm_pause(u64 start, u64 size, bool pause) {
+    (void)start, (void)size, (void)pause;
+}
+#endif
 
 #endif // _SHADOW_H

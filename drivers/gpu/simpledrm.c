@@ -16,7 +16,11 @@ struct simple_card {
     struct device* platform;
     struct fb_aperture aperture;
     u8* screen;
+    struct simple_card* next;
 };
+
+static struct simple_card* cards;
+static mutex_t cards_lock = MUTEX_INIT;
 
 static const struct drm_driver simple_driver = {
     .name = "simpledrm", .desc = "DRM driver for simple-framebuffer platform devices", .major = 1, .minor = 0,
@@ -57,8 +61,29 @@ static void simple_remove(struct fb_aperture* aperture) {
     struct simple_card* card = container_of(aperture, struct simple_card, aperture);
     struct device* platform = card->platform;
 
+    mutex_lock(&cards_lock);
+
+    for (struct simple_card** at = &cards; *at; at = &(*at)->next) {
+        if (*at == card) {
+            *at = card->next;
+            break;
+        }
+    }
+
+    mutex_unlock(&cards_lock);
     shadow_card_remove(&card->shadow);
     device_unregister(platform);
+}
+
+void simpledrm_pause(u64 start, u64 size, bool pause) {
+    mutex_lock(&cards_lock);
+
+    for (struct simple_card* card = cards; card; card = card->next) {
+        if (card->aperture.start < start + size && start < card->aperture.start + card->aperture.size)
+            shadow_card_pause(&card->shadow, pause);
+    }
+
+    mutex_unlock(&cards_lock);
 }
 
 static int add_screen(const struct limine_framebuffer* fb, u64 number) {
@@ -116,6 +141,10 @@ static int add_screen(const struct limine_framebuffer* fb, u64 number) {
     }
 
     card->aperture = (struct fb_aperture) { .start = phys, .size = size, .remove = simple_remove };
+    mutex_lock(&cards_lock);
+    card->next = cards;
+    cards = card;
+    mutex_unlock(&cards_lock);
     fb_aperture_add(&card->aperture);
 
     return 0;

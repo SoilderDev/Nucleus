@@ -109,7 +109,7 @@ static void copy_part(struct shadow_output* output, const struct drm_framebuffer
 void shadow_panic_flush(struct drm_device* dev, struct drm_framebuffer* fb) {
     struct shadow_card* card = to_shadow_card(dev);
 
-    for (u32 i = 0; i < card->num_outputs; i++) {
+    for (u32 i = 0; i < card->num_outputs && !card->paused; i++) {
         struct shadow_output* output = card->outputs[i];
         const struct drm_crtc_state* state = output->crtc.state;
         struct drm_rect all = { 0, 0, fb->width, fb->height };
@@ -122,6 +122,24 @@ void shadow_panic_flush(struct drm_device* dev, struct drm_framebuffer* fb) {
 
         copy_part(output, fb, &all, 0, 0);
     }
+}
+
+void shadow_card_pause(struct shadow_card* card, bool pause) {
+    struct drm_mode_config* config = card->drm.mode_config;
+
+    mutex_lock(&config->mutex);
+    mutex_lock(&card->copy_lock);
+    card->paused = pause;
+
+    for (u32 i = 0; !pause && i < card->num_outputs; i++) {
+        struct drm_framebuffer* fb = card->outputs[i]->primary.state->fb;
+
+        if (fb)
+            shadow_panic_flush(&card->drm, fb);
+    }
+
+    mutex_unlock(&card->copy_lock);
+    mutex_unlock(&config->mutex);
 }
 
 // Planes --------------------------------------------------------------------------------------------------
@@ -158,7 +176,13 @@ static void primary_update(struct drm_plane* plane, struct drm_atomic_state* sta
     else if (!drm_atomic_helper_damage_merged(old, new, &damage))
         return;
 
-    copy_part(output, new->fb, &damage, damage.x1 - new->src.x1 + new->dst.x1, damage.y1 - new->src.y1 + new->dst.y1);
+    mutex_lock(&output->card->copy_lock);
+
+    if (!output->card->paused)
+        copy_part(output, new->fb, &damage, damage.x1 - new->src.x1 + new->dst.x1,
+                  damage.y1 - new->src.y1 + new->dst.y1);
+
+    mutex_unlock(&output->card->copy_lock);
 }
 
 static const struct drm_plane_funcs primary_funcs = {
@@ -306,7 +330,6 @@ int shadow_card_init(struct shadow_card* card, const struct drm_driver* driver, 
 
     if (error) return error;
 
-    card->ops = ops;
     error = drm_mode_config_init(&card->drm);
 
     if (error) {
@@ -316,6 +339,8 @@ int shadow_card_init(struct shadow_card* card, const struct drm_driver* driver, 
 
     struct drm_mode_config* config = card->drm.mode_config;
 
+    card->ops = ops;
+    mutex_init(&card->copy_lock);
     config->min_width = config->min_height = 32;
     config->max_width = max_width;
     config->max_height = max_height;
@@ -350,8 +375,11 @@ void shadow_release(struct drm_device* dev) {
 
     for (u32 i = 0; i < card->num_outputs; i++) {
         kfree(card->outputs[i]->edid);
+        kfree(card->outputs[i]->priv);
         kfree(card->outputs[i]);
     }
 
-    card->ops->release(card);
+    // Without these, it was not set up, and is still that of the driver
+    if (card->ops)
+        card->ops->release(card);
 }
