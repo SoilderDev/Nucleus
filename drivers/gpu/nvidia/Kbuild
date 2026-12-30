@@ -1,0 +1,1 @@
+obj-$(CONFIG_DRM_NVIDIA) += device.o memory.o bios.o falcon.o rpc.o gsp.o disp.o output.o
