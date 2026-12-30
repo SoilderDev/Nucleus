@@ -198,6 +198,10 @@ struct drm_gem_object_funcs {
     void (*free)(struct drm_gem_object* obj);       // calls drm_gem_object_fini() and frees it
     int (*open)(struct drm_gem_object* obj, struct drm_file* file);     // gets a handle in this file
     void (*close)(struct drm_gem_object* obj, struct drm_file* file);
+    // For buffers in the memory of the card, which have no `pages`: the physical address of a
+    // page, with a kind of caching such as PAGE_WRITECOMBINE, or 0 if the CPU cannot reach it.
+    // The object has to be set up with drm_gem_object_init_device().
+    u64 (*page)(struct drm_gem_object* obj, usize index);
 };
 
 struct drm_gem_object {
@@ -206,7 +210,7 @@ struct drm_gem_object {
     struct drm_device* dev;
     const struct drm_gem_object_funcs* funcs;
     usize size;
-    u64* pages;                         // physical addresses
+    u64* pages;                         // physical addresses, or NULL for memory of the card
     u32 name;                           // for DRM_IOCTL_GEM_OPEN, or 0
     u32 map_id;                         // number in map_idr, or 0
     struct dma_resv* resv;
@@ -223,6 +227,8 @@ static inline usize drm_gem_page_count(const struct drm_gem_object* obj) {
 // Makes one with pages of zeros. The size is rounded up. `obj` is zeros.
 int drm_gem_object_init(struct drm_device* dev, struct drm_gem_object* obj, const struct drm_gem_object_funcs* funcs,
                         usize size);
+int drm_gem_object_init_device(struct drm_device* dev, struct drm_gem_object* obj,
+                               const struct drm_gem_object_funcs* funcs, usize size);
 int drm_gem_object_init_import(struct drm_device* dev, struct drm_gem_object* obj,
                                const struct drm_gem_object_funcs* funcs, struct dma_buf* buf);
 void drm_gem_object_fini(struct drm_gem_object* obj);

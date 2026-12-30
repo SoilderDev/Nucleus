@@ -226,7 +226,8 @@ void* vmap(const u64* pages, usize count) {
         usize done = 0;
 
         while (done < count &&
-               vmm_map(NULL, (void*)(area->addr + (u64)done * PAGE_SIZE), (void*)pages[done], VMALLOC_FLAGS))
+               vmm_map(NULL, (void*)(area->addr + (u64)done * PAGE_SIZE), (void*)pages[done],
+                       VMALLOC_FLAGS | (pages[done] & PAGE_WRITECOMBINE)))
             done++;
 
         if (done < count) {

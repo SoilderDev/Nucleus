@@ -50,9 +50,20 @@ int drm_gem_object_init(struct drm_device* dev, struct drm_gem_object* obj, cons
     return 0;
 }
 
+int drm_gem_object_init_device(struct drm_device* dev, struct drm_gem_object* obj,
+                               const struct drm_gem_object_funcs* funcs, usize size) {
+    if (!size || size > DRM_GEM_MAX_SIZE) return -EINVAL;
+
+    init_common(dev, obj, funcs, (size + PAGE_SIZE - 1) & PAGE_MASK);
+
+    return 0;
+}
+
 int drm_gem_object_init_import(struct drm_device* dev, struct drm_gem_object* obj,
                                const struct drm_gem_object_funcs* funcs, struct dma_buf* buf) {
     if (buf->size > DRM_GEM_MAX_SIZE) return -EINVAL;
+    // Memory of another card
+    if (!buf->ops->pages(buf)) return -EOPNOTSUPP;
 
     init_common(dev, obj, funcs, buf->size);
     obj->pages = (u64*)buf->ops->pages(buf);
@@ -97,12 +108,28 @@ void drm_gem_object_put(struct drm_gem_object* obj) {
         obj->funcs->free(obj);
 }
 
+static void* map_device_memory(struct drm_gem_object* obj) {
+    usize count = drm_gem_page_count(obj), i = 0;
+    u64* pages = kvmalloc(count * sizeof(*pages));
+
+    if (!pages) return NULL;
+
+    while (i < count && (pages[i] = obj->funcs->page(obj, i)))
+        i++;
+
+    void* vaddr = i == count ? vmap(pages, count) : NULL;
+
+    kvfree(pages);
+
+    return vaddr;
+}
+
 void* drm_gem_vmap(struct drm_gem_object* obj) {
     void* vaddr = __atomic_load_n(&obj->vaddr, __ATOMIC_ACQUIRE);
 
     if (vaddr) return vaddr;
 
-    vaddr = vmap(obj->pages, drm_gem_page_count(obj));
+    vaddr = obj->pages ? vmap(obj->pages, drm_gem_page_count(obj)) : map_device_memory(obj);
 
     void* expected = NULL;
 
@@ -314,7 +341,18 @@ static int mapping_get_page(struct file* file, u64 index, u64* phys) {
     return 0;
 }
 
+static int mapping_device_page(struct file* file, off_t offset, u64* phys) {
+    struct drm_gem_object* obj = file->private_data;
+
+    if ((u64)offset >= obj->size) return -EIO;
+
+    *phys = obj->funcs->page(obj, offset / PAGE_SIZE);
+
+    return *phys ? 0 : -EIO;
+}
+
 static const struct file_operations mapping_fops = { .release = mapping_release, .get_page = mapping_get_page };
+static const struct file_operations device_fops = { .release = mapping_release, .mmap = mapping_device_page };
 
 int drm_gem_mmap_file(struct file* filp, off_t* offset, u64 length, u64 flags, struct file** out) {
     struct drm_file* file = filp->private_data;
@@ -346,7 +384,7 @@ int drm_gem_mmap_file(struct file* filp, off_t* offset, u64 length, u64 flags, s
     if (!error) {
         snprintf(name, sizeof(name), "/dev/dri/%s%d", file->minor == DRM_MINOR_RENDER ? "renderD" : "card",
                  dev->index + (file->minor == DRM_MINOR_RENDER ? 128 : 0));
-        *out = anon_inode_getfile(name, &mapping_fops, obj, O_RDWR);
+        *out = anon_inode_getfile(name, obj->pages ? &mapping_fops : &device_fops, obj, O_RDWR);
 
         if (!*out)
             error = -ENOMEM;

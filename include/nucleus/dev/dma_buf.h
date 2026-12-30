@@ -12,7 +12,8 @@
 struct dma_buf;
 
 struct dma_buf_ops {
-    // The physical address of each page. They stay there as long as the buffer exists.
+    // The physical address of each page. They stay there as long as the buffer exists. NULL if
+    // it is in the memory of a card, and only that card can use it.
     const u64* (*pages)(struct dma_buf* buf);
     void (*release)(struct dma_buf* buf);
     // Before and after a program uses it. Optional.

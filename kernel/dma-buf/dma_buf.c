@@ -188,7 +188,12 @@ static int dma_buf_get_page(struct file* file, u64 index, u64* phys) {
 
     if (index >= buf->size / PAGE_SIZE) return -EIO;
 
-    *phys = buf->ops->pages(buf)[index];
+    const u64* pages = buf->ops->pages(buf);
+
+    // Memory of a card is only mapped through the card
+    if (!pages) return -EIO;
+
+    *phys = pages[index];
     pmm_get_page((void*)*phys);
 
     return 0;
