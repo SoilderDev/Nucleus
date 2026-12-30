@@ -73,10 +73,13 @@ Use a `bin_attribute` for binary data and an `attribute_group` with a name for a
 
 Devices that come and go are announced over [netlink](sockets.md), with the path of their directory. Writing an action such as `add` or `change` to a file `uevent` sends a message again, which `udevadm trigger` does.
 
+## Graphics cards
+
+`boot_vga` of a graphics card is 1 if the picture of the bootloader was in its memory. Xorg needs it if there are several cards, or it says `no screens found`.
+
 ## Limitations
 
 - Drivers cannot be bound or unbound by writing to `bind` and `unbind`.
-- `boot_vga` of a graphics card is 1 if the picture of the bootloader was in its memory. Xorg needs it if there are several cards, or it says `no screens found`.
 - The configuration space of PCI devices can only be read, and their memory cannot be mapped through `resource0` and so on.
 - CPUs have no `cache/` or `cpufreq/` directories.
 - There are no queue settings that can be changed.
