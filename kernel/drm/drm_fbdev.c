@@ -22,6 +22,7 @@ struct drm_fbdev {
     bool removed;
     struct drm_file* file;
     struct drm_framebuffer* fb;
+    u32 width, height;              // the part that is used: monitors can have different sizes
     struct fb_info info;
     bool registered;
 
@@ -60,22 +61,100 @@ static void fbdev_get(struct drm_fbdev* fbdev) {
 
 // Which picture is on the screen ---------------------------------------------------------------
 
-// A mode with the size of our buffer. The caller frees it.
-static struct drm_display_mode* find_mode(const struct drm_connector* connector, u32 width, u32 height) {
+// "video=1024x768" on the command line, also with the name of a connector before it
+static bool size_from_command_line(const struct drm_connector* connector, u32* width, u32* height) {
+    char text[64];
+
+    for (int i = 0; cmdline_get_nth("video", i, text, sizeof(text)) >= 0; i++) {
+        const char* c = strchr(text, ':');
+        u32 size[2] = { 0, 0 };
+
+        if (c && (strncmp(text, connector->name, c - text) || connector->name[c - text])) continue;
+
+        c = c ? c + 1 : text;
+
+        for (int j = 0; j < 2; j++) {
+            while (*c >= '0' && *c <= '9' && size[j] < 100000)
+                size[j] = size[j] * 10 + (*c++ - '0');
+
+            if (!j && *c++ != 'x') break;
+        }
+
+        if (size[0] >= 64 && size[1] >= 64) {
+            *width = size[0];
+            *height = size[1];
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// What a connector would show if it was the only one
+static bool wanted_size(const struct drm_connector* connector, u32* width, u32* height) {
+    const struct drm_mode_config* config = connector->dev->mode_config;
+
+    if (size_from_command_line(connector, width, height) && *width <= config->max_width &&
+        *height <= config->max_height)
+        return true;
+
+    if (list_empty(&connector->modes)) return false;
+
+    const struct drm_mode_modeinfo* mode = &list_entry(connector->modes.next, struct drm_display_mode, node)->info;
+
+    *width = mode->hdisplay;
+    *height = mode->vdisplay;
+
+    return true;
+}
+
+static struct drm_display_mode* copy_mode(const struct drm_display_mode* mode) {
+    struct drm_display_mode* copy = kmalloc(sizeof(*copy));
+
+    if (copy)
+        *copy = *mode;
+
+    return copy;
+}
+
+// A mode of this size, also one that the monitor does not list. The caller frees it.
+static struct drm_display_mode* mode_of_size(struct drm_connector* connector, u32 width, u32 height) {
     struct drm_display_mode* mode;
 
     list_for_each_entry(mode, &connector->modes, node) {
-        if (mode->info.hdisplay != width || mode->info.vdisplay != height) continue;
-
-        struct drm_display_mode* copy = kmalloc(sizeof(*copy));
-
-        if (copy)
-            *copy = *mode;
-
-        return copy;
+        if (mode->info.hdisplay == width && mode->info.vdisplay == height) return copy_mode(mode);
     }
 
-    return drm_cvt_mode(width, height, 60);
+    mode = drm_cvt_mode(width, height, 60);
+
+    if (!mode || !connector->funcs->mode_valid || connector->funcs->mode_valid(connector, &mode->info)) return mode;
+
+    kfree(mode);
+
+    return NULL;
+}
+
+// The best mode that our buffer is large enough for. NULL if there is none; the caller frees it.
+static struct drm_display_mode* find_mode(struct drm_fbdev* fbdev, struct drm_connector* connector) {
+    u32 max_width = fbdev->fb->width, max_height = fbdev->fb->height, width, height;
+    struct drm_display_mode *mode, *best = NULL;
+
+    // The one that it wants, if all of the console can be seen
+    if (wanted_size(connector, &width, &height) && width <= max_width && height <= max_height &&
+        width >= fbdev->width && height >= fbdev->height && (mode = mode_of_size(connector, width, height)))
+        return mode;
+
+    if ((mode = mode_of_size(connector, fbdev->width, fbdev->height))) return mode;
+
+    list_for_each_entry(mode, &connector->modes, node) {
+        const struct drm_mode_modeinfo* info = &mode->info;
+
+        if (info->hdisplay <= max_width && info->vdisplay <= max_height &&
+            (!best || info->hdisplay * info->vdisplay > best->info.hdisplay * best->info.vdisplay))
+            best = mode;
+    }
+
+    return best ? copy_mode(best) : NULL;
 }
 
 // Every display that is there gets a CRTC and the same picture. Everything else is off.
@@ -103,9 +182,12 @@ static int show(struct drm_fbdev* fbdev, bool on) {
 
             if ((used & 1U << j) || !drm_connector_can_use_crtc(connector, crtc)) continue;
 
-            struct drm_display_mode* mode = find_mode(connector, fbdev->fb->width, fbdev->fb->height);
+            struct drm_display_mode* mode = find_mode(fbdev, connector);
 
-            error = mode ? drm_atomic_set_config(state, crtc, &mode->info, fbdev->fb, 0, 0, 1U << i) : -ENOMEM;
+            // This one stays dark, but the others do not
+            if (!mode) break;
+
+            error = drm_atomic_set_config(state, crtc, &mode->info, fbdev->fb, 0, 0, 1U << i);
             kfree(mode);
             used |= 1U << j;
 
@@ -304,56 +386,33 @@ static const struct fb_ops fbdev_ops = {
 
 // Setting up ----------------------------------------------------------------------------------------------
 
-// "video=1024x768" on the command line, also with the name of a connector before it
-static bool size_from_command_line(const struct drm_connector* connector, u32* width, u32* height) {
-    char text[64];
+// The buffer has room for every monitor, and what programs use of it can be seen on all of them
+static const struct drm_connector* choose_size(struct drm_fbdev* fbdev, u32* width, u32* height) {
+    struct drm_mode_config* config = fbdev->dev->mode_config;
+    const struct drm_connector* first = NULL;
+    u32 smallest[2] = { UINT32_MAX, UINT32_MAX };
 
-    for (int i = 0; cmdline_get_nth("video", i, text, sizeof(text)) >= 0; i++) {
-        const char* c = strchr(text, ':');
-        u32 size[2] = { 0, 0 };
-
-        if (c && (strncmp(text, connector->name, c - text) || connector->name[c - text])) continue;
-
-        c = c ? c + 1 : text;
-
-        for (int j = 0; j < 2; j++) {
-            while (*c >= '0' && *c <= '9' && size[j] < 100000)
-                size[j] = size[j] * 10 + (*c++ - '0');
-
-            if (!j && *c++ != 'x') break;
-        }
-
-        if (size[0] >= 64 && size[1] >= 64) {
-            *width = size[0];
-            *height = size[1];
-            return true;
-        }
-    }
-
-    return false;
-}
-
-static const struct drm_connector* choose_size(struct drm_mode_config* config, u32* width, u32* height) {
     for (u32 i = 0; i < config->num_connector; i++) {
-        struct drm_connector* connector = config->connectors[i];
+        const struct drm_connector* connector = config->connectors[i];
+        u32 size[2];
 
-        if (connector->status != connector_status_connected || list_empty(&connector->modes)) continue;
+        if (connector->status != connector_status_connected || !wanted_size(connector, &size[0], &size[1])) continue;
 
-        const struct drm_mode_modeinfo* mode = &list_entry(connector->modes.next, struct drm_display_mode, node)->info;
+        if (!first)
+            first = connector;
 
-        *width = mode->hdisplay;
-        *height = mode->vdisplay;
-
-        if (size_from_command_line(connector, width, height) &&
-            (*width > config->max_width || *height > config->max_height)) {
-            *width = mode->hdisplay;
-            *height = mode->vdisplay;
-        }
-
-        return connector;
+        *width = size[0] > *width ? size[0] : *width;
+        *height = size[1] > *height ? size[1] : *height;
+        smallest[0] = size[0] < smallest[0] ? size[0] : smallest[0];
+        smallest[1] = size[1] < smallest[1] ? size[1] : smallest[1];
     }
 
-    return NULL;
+    if (first && !fbdev->fb) {
+        fbdev->width = smallest[0];
+        fbdev->height = smallest[1];
+    }
+
+    return first;
 }
 
 static int create_buffer(struct drm_fbdev* fbdev, u32 width, u32 height) {
@@ -401,8 +460,8 @@ static int register_info(struct drm_fbdev* fbdev, const struct drm_connector* co
     info->fix.visual = FB_VISUAL_TRUECOLOR;
     info->fix.line_length = fb->pitches[0];
     info->fix.accel = FB_ACCEL_NONE;
-    info->var.xres = info->var.xres_virtual = fb->width;
-    info->var.yres = info->var.yres_virtual = fb->height;
+    info->var.xres = info->var.xres_virtual = fbdev->width;
+    info->var.yres = info->var.yres_virtual = fbdev->height;
     info->var.bits_per_pixel = 32;
     info->var.width = connector->width_mm;
     info->var.height = connector->height_mm;
@@ -442,7 +501,7 @@ void drm_fbdev_hotplug(struct drm_device* dev) {
     if (fbdev->removed) goto out;
 
     mutex_lock(&config->mutex);
-    const struct drm_connector* connector = choose_size(config, &width, &height);
+    const struct drm_connector* connector = choose_size(fbdev, &width, &height);
     mutex_unlock(&config->mutex);
 
     // The size stays the same from then on, because programs cannot be told about a new one

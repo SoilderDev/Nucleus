@@ -211,8 +211,24 @@ static int open_card(void) {
     connector = connectors[0];
     encoder = encoders[0];
 
-    struct drm_mode_get_connector get = { .connector_id = connector };
-    CHECK_OK(ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &get));
+    // The first one with a monitor
+    struct drm_mode_get_connector get;
+    uint32_t bit = 0;
+    for (uint32_t i = 0; i < res.count_connectors; i++) {
+        uint32_t ids[16];
+        get = (struct drm_mode_get_connector) { .connector_id = connectors[i], .encoders_ptr = PTR(ids), .count_encoders = 16 };
+        CHECK_OK(ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &get));
+        if (get.connection != 1 || !get.count_encoders) continue;
+
+        struct drm_mode_get_encoder enc = { .encoder_id = ids[0] };
+        CHECK_OK(ioctl(fd, DRM_IOCTL_MODE_GETENCODER, &enc));
+        CHECK(enc.possible_crtcs);
+        connector = connectors[i];
+        encoder = ids[0];
+        bit = __builtin_ctz(enc.possible_crtcs);
+        crtc = crtcs[bit];
+        break;
+    }
     CHECK(get.count_modes > 0 && get.count_modes <= 128);
     get.modes_ptr = PTR(modes);
     get.count_props = get.count_encoders = 0;
@@ -228,7 +244,7 @@ static int open_card(void) {
     for (uint32_t i = 0; i < plane_res.count_planes; i++) {
         struct drm_mode_get_plane plane = { .plane_id = planes[i] };
         CHECK_OK(ioctl(fd, DRM_IOCTL_MODE_GETPLANE, &plane));
-        if (!(plane.possible_crtcs & 1)) continue;
+        if (!(plane.possible_crtcs & 1U << bit)) continue;
         uint64_t type = plane_value(fd, planes[i], "type");
         if (type == 1) primary = planes[i];
         if (type == 2) cursor_plane = planes[i];
