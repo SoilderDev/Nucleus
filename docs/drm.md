@@ -172,7 +172,14 @@ drm_fbdev_setup(&card->drm);
 - `panic_flush` makes the last messages of a [panic](library.md#panic) visible. It may not wait, allocate memory or take locks.
 - Own ioctls for drawing are in a table made with `DRM_IOCTL_DEF_DRV`. `DRM_RENDER_ALLOW` allows them on the render node.
 
-Many cards only show a part of their own memory. `drivers/gpu/shadow.h` is for them: programs draw into normal memory, and what has changed is copied. A driver only has to set modes, as `bochs.c` does in about 200 lines.
+Many cards only show a part of their own memory. `drivers/gpu/shadow.h` is for them: programs draw into normal memory, and what has changed is copied. A driver only has to set modes, as `bochs.c` does in about 200 lines. If a card can do more, these functions are for it:
+
+| Function | Purpose |
+|---|---|
+| `check_fb`, `scan_out` | Buffers that are already in the memory of the card are shown without a copy. `DRM_IOCTL_MODE_DIRTYFB` answers `ENOSYS` for them, as there is nothing to do |
+| `vblank_time` | When the last vertical blank was. The timer follows it |
+| `flip_done` | Whether the new picture is on the screen. Programs only get their event after that, or after ten pictures |
+| `set_cursor`, `move_cursor` | Mouse pointers |
 
 `drivers/gpu/virtgpu_display.c` is a complete example with several screens and mouse pointers.
 
@@ -197,10 +204,10 @@ The host does not see what programs write into a buffer. They have to say what t
 
 - Real cards of AMD and Intel, and those of NVIDIA that `nvkms` is not for, only have `simpledrm`.
 - `simpledrm` cannot change the mode, or tell what is plugged in.
-- No mouse pointers in hardware except for virtio, and pictures can tear on the cards that `shadow.c` is for.
+- Mouse pointers in hardware are only for virtio and NVIDIA. Pictures can tear if `shadow.c` copies them.
 - Planes cannot be scaled or rotated, and are linear unless a driver has other modifiers.
 - No leases, writeback connectors, connectors that come and go (DisplayPort MST), content protection, variable refresh rates or tiled monitors.
 - Of the modes in an EDID, interlaced ones, those with 59.94 instead of 60 Hz that are not listed themselves, and established timings of the third kind above 60 Hz are left out.
-- There is no memory of the card, so no framework for moving buffers there (TTM), and no scheduler for drawing.
+- There is no framework for moving buffers between a card and normal memory (TTM), and no scheduler for drawing. The NVIDIA driver has [its own way](nvidia.md#3d).
 - The virtio driver takes no buffers of other cards, and has no blob resources or context types, so there is OpenGL (virgl), but no Vulkan (venus).
 - The console keeps its size when the window on the host changes.
