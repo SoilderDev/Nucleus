@@ -1,6 +1,7 @@
 #include <nucleus/kernel.h>
 #include <nucleus/errno.h>
 #include <nucleus/init.h>
+#include <nucleus/boot/limine_req.h>
 #include <nucleus/stdio.h>
 #include <nucleus/string.h>
 #include <nucleus/dev/pci.h>
@@ -25,6 +26,8 @@
 #define CONFIG_PUBLIC 64            // what everybody may read
 
 #define BRIDGE_BARS 2
+
+#define PCI_CLASS_VGA 0x0300        // without the interface
 
 static struct pci_driver* to_pci_driver(struct device_driver* drv) {
     return container_of(drv, struct pci_driver, driver);
@@ -77,6 +80,15 @@ static ssize_t resource_show(struct device* dev, const struct device_attribute* 
     return length;
 }
 
+// The graphics card with the picture of the bootloader. Programs such as Xorg use it if there are several.
+static struct pci_dev* boot_vga;
+
+static ssize_t boot_vga_show(struct device* dev, const struct device_attribute* attr, char* buf) {
+    (void)attr;
+
+    return sysfs_emit(buf, "%u\n", to_pci_dev(dev) == boot_vga);
+}
+
 static ssize_t config_read(struct file* file, struct kobject* kobj, const struct bin_attribute* attr, char* buf,
                            off_t offset, usize count) {
     struct pci_dev* pdev = to_pci_dev(kobj_to_dev(kobj));
@@ -97,6 +109,8 @@ static ssize_t config_read(struct file* file, struct kobject* kobj, const struct
 
 DEVICE_ATTR_RO(modalias);
 DEVICE_ATTR_RO(resource);
+DEVICE_ATTR_RO(boot_vga);
+
 static const struct bin_attribute config_attr = {
     .attr = { "config", 0444 }, .size = CONFIG_SIZE, .read = config_read,
 };
@@ -104,10 +118,23 @@ static const struct bin_attribute config_attr = {
 static const struct attribute* const pci_attrs[] = {
     &dev_attr_vendor.attr, &dev_attr_device.attr, &dev_attr_subsystem_vendor.attr, &dev_attr_subsystem_device.attr,
     &dev_attr_class.attr, &dev_attr_revision.attr, &dev_attr_irq.attr, &dev_attr_enable.attr,
-    &dev_attr_modalias.attr, &dev_attr_resource.attr, NULL
+    &dev_attr_modalias.attr, &dev_attr_resource.attr, &dev_attr_boot_vga.attr, NULL
 };
 static const struct bin_attribute* const pci_bin_attrs[] = { &config_attr, NULL };
-static const struct attribute_group pci_group = { .attrs = pci_attrs, .bin_attrs = pci_bin_attrs };
+
+static bool is_vga(const struct pci_dev* pdev) {
+    return pdev->class >> 8 == PCI_CLASS_VGA;
+}
+
+static mode_t pci_attr_visible(struct kobject* kobj, const struct attribute* attr, int index) {
+    (void)index;
+
+    return attr == &dev_attr_boot_vga.attr && !is_vga(to_pci_dev(kobj_to_dev(kobj))) ? 0 : attr->mode;
+}
+
+static const struct attribute_group pci_group = {
+    .is_visible = pci_attr_visible, .attrs = pci_attrs, .bin_attrs = pci_bin_attrs,
+};
 static const struct attribute_group* const pci_groups[] = { &pci_group, NULL };
 
 static usize pci_uevent(struct device* dev, char* buf, usize size) {
@@ -232,6 +259,35 @@ void pci_clear_master(struct pci_dev* pdev) {
     pci_write32(pdev->address, PCI_COMMAND, command & ~PCI_COMMAND_MASTER);
 }
 
+// The first screen of the bootloader is in the memory of the card
+static bool has_boot_screen(const struct pci_dev* pdev) {
+    const struct limine_framebuffer_response* response = limine_get_fb();
+
+    if (!response || !response->framebuffer_count) return false;
+
+    u64 screen = (u64)response->framebuffers[0]->address - limine_get_hhdm();
+
+    for (int i = 0; i < PCI_BARS; i++) {
+        const struct pci_area* area = &pdev->areas[i];
+
+        if (area->flags & IORESOURCE_MEM && screen >= area->start && screen <= area->end) return true;
+    }
+
+    return false;
+}
+
+// Without a screen it is the first card that the firmware has switched on
+static void check_boot_vga(struct pci_dev* pdev) {
+    static bool found;
+
+    if (found || !is_vga(pdev)) return;
+
+    found = has_boot_screen(pdev);
+
+    if (found || (!boot_vga && pci_read32(pdev->address, PCI_COMMAND) & PCI_COMMAND_MEMORY))
+        boot_vga = pdev;
+}
+
 // Finding devices -----------------------------------------------------------------------
 
 static u8 buses[256 / 8];           // that have been searched
@@ -349,8 +405,12 @@ static void add_function(struct device* parent, struct pci_address at) {
     pdev->dev.parent = parent;
     pdev->dev.bus = &pci_bus;
     pdev->dev.release = pci_release;
+    check_boot_vga(pdev);
 
     if (device_register(&pdev->dev)) {
+        if (boot_vga == pdev)
+            boot_vga = NULL;
+
         put_device(&pdev->dev);
         return;
     }

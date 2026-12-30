@@ -76,6 +76,7 @@ Devices that come and go are announced over [netlink](sockets.md), with the path
 ## Limitations
 
 - Drivers cannot be bound or unbound by writing to `bind` and `unbind`.
+- `boot_vga` of a graphics card is 1 if the picture of the bootloader was in its memory. Xorg needs it if there are several cards, or it says `no screens found`.
 - The configuration space of PCI devices can only be read, and their memory cannot be mapped through `resource0` and so on.
 - CPUs have no `cache/` or `cpufreq/` directories.
 - There are no queue settings that can be changed.
