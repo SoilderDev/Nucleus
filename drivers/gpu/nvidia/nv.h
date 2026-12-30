@@ -104,6 +104,7 @@ struct nv {
     u32 app_version, boot_size;
     u32 fwsec_command;
     bool loaded, running;           // the firmware is in video memory, and answers
+    bool heard;                     // it has sent something
     struct nv_start_log* start_log; // or NULL
     mutex_t lock;                   // one request at a time
     void* message;                  // NV_MESSAGE_SIZE, for the one that is written or read
@@ -198,6 +199,8 @@ int nv_rpc_send(struct nv* nv, u32 function, const void* data, usize size);
 // Also handles all other messages. Without a function, that is all.
 int nv_rpc_wait(struct nv* nv, u32 function, void* answer, usize size, u32 ms);
 int nv_rpc_call(struct nv* nv, u32 function, void* data, usize size);           // the answer goes to `data`
+// Asks the firmware to end, also if it could not start. Returns whether it answered.
+bool nv_rpc_unload(struct nv* nv);
 void nv_rpc_print_start(struct nv* nv);
 int nv_rm_alloc(struct nv* nv, u32 client, u32 parent, u32 handle, u32 class, const void* params, usize size);
 void nv_rm_free(struct nv* nv, u32 client, u32 handle);

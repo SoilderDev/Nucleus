@@ -679,15 +679,9 @@ int nv_gsp_start(struct nv* nv) {
 void nv_gsp_stop(struct nv* nv) {
     if (!nv->loaded) return;
 
-    if (nv->running) {
-        rpc_unloading_guest_driver_v1F_07 rpc = { 0 };
-
-        nv_rpc_call(nv, NV_VGPU_MSG_FUNCTION_UNLOADING_GUEST_DRIVER, &rpc, sizeof(rpc));
-        nv->running = false;
-
-        if (!nv_wait(nv, nv->gsp.base + 0x040, ~0U, 0x80000000, 3000))
-            nv_err(nv, "the firmware does not stop\n");
-    }
+    // If it could not start, it may still be able to clean up
+    if (nv_rpc_unload(nv) && !nv_wait(nv, nv->gsp.base + 0x040, ~0U, 0x80000000, 3000))
+        nv_err(nv, "the firmware does not stop\n");
 
     nv_falcon_reset(&nv->gsp);
     nv_fwsec_run(nv, NV_FWSEC_SB);

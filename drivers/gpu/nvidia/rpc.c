@@ -104,6 +104,7 @@ static rpc_message_header_v* receive(struct nv* nv) {
 
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     *queue->read = (read + pages) % queue->count;
+    nv->heard = true;
 
     return &((GSP_MSG_QUEUE_ELEMENT*)nv->message)->rpc;
 }
@@ -270,6 +271,24 @@ int nv_rpc_call(struct nv* nv, u32 function, void* data, usize size) {
     mutex_unlock(&nv->lock);
 
     return error;
+}
+
+bool nv_rpc_unload(struct nv* nv) {
+    rpc_unloading_guest_driver_v1F_07 rpc = { 0 };
+
+    if (!nv->running && !nv->heard) return false;
+
+    mutex_lock(&nv->lock);
+
+    int error = send(nv, NV_VGPU_MSG_FUNCTION_UNLOADING_GUEST_DRIVER, &rpc, sizeof(rpc), NULL, 0);
+
+    if (!error)
+        error = wait_for(nv, NV_VGPU_MSG_FUNCTION_UNLOADING_GUEST_DRIVER, NULL, 0, nv->running ? 10000 : 2000);
+
+    nv->running = nv->heard = false;
+    mutex_unlock(&nv->lock);
+
+    return !error;
 }
 
 static int to_errno(u32 status) {
