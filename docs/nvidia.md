@@ -12,7 +12,7 @@ One driver, `nvkms`, for all cards whose firmware does most of the work:
 
 It shows a picture on all monitors, in all their modes. Programs use it like any other [graphics card](drm.md), and draw with the processor, as there is no 3D. Older cards and those from RTX 50xx on have `simpledrm`, so one monitor in the mode of the BIOS.
 
-> **Not confirmed on a real card yet.** On an RTX 4070 SUPER, a first version could load and start the firmware, which then stopped with an error. The likely cause is fixed, but that was only tested with [a program that behaves like a card](#how-it-was-tested). If the screen stays dark, boot with `nvidia.modeset=0`.
+> **Not confirmed on a real card yet.** On an RTX 4070 SUPER, two versions could load and start the firmware, which then stopped with error 0x59. The cause is not known. Since then, the driver does more of what NVIDIA's own one does before the start, but that was only tested with [a program that behaves like a card](#how-it-was-tested). If the screen stays dark, boot with `nvidia.modeset=0`.
 
 ## The firmware
 
@@ -53,15 +53,16 @@ It has to be exactly version 570.144, since the messages for the firmware are di
 
 1. A thread waits for the root filesystem and loads the files.
 2. `simpledrm` stops writing to the screen, as its memory cannot be reached in the meantime.
-3. The card gets a page of normal memory. It reads that page to be sure that everything it wrote before has arrived, and the firmware expects that.
-4. A program from the BIOS (FWSEC) protects the end of the memory. Another one (the booter) checks the firmware, copies it there and starts it.
-5. The driver tells the firmware about the computer, and asks which connectors there are.
-6. It takes the screens over. Programs draw into normal memory, and `shadow.c` copies what has changed.
-7. Every 200 ms, the driver looks for messages, for example that a monitor was plugged in.
+3. The clock of the card is set, as the firmware uses it, and interrupts that the BIOS has left on are switched off.
+4. The card gets a page of normal memory. It reads that page to be sure that everything it wrote before has arrived, and the firmware expects that.
+5. A program from the BIOS (FWSEC) protects the end of the memory. Another one (the booter) checks the firmware, copies it there and starts it.
+6. The driver tells the firmware about the computer, and asks which connectors there are.
+7. It takes the screens over. Programs draw into normal memory, and `shadow.c` copies what has changed.
+8. Every 200 ms, the driver looks for messages, for example that a monitor was plugged in.
 
 Before a shutdown, the firmware is stopped and the protection removed, so that the next system can use the card.
 
-If something fails before step 6, the mode of the BIOS stays. If it fails later, the screen is dark, but the system runs, and the reason is in the log.
+If something fails before step 7, the mode of the BIOS stays. If it fails later, the screen is dark, but the system runs, and the reason is in the log.
 
 ## If it does not work
 
@@ -73,6 +74,7 @@ If something fails before step 6, the mode of the BIOS stays. If it fails later,
 | `FWSEC …`, `SEC2: a program has failed` | The firmware was not accepted or could not be loaded |
 | `the firmware says: …` | An error inside of the firmware, in its own words |
 | `request 0x1001 has failed: 0x59` | The firmware runs, but could not set up the card. The second number is from [`nvstatuscodes.h`](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/common/sdk/nvidia/inc/nvstatuscodes.h) |
+| `memory …`, `register …`, `message …`, `record …` | The state of the card and the data of all errors, if the firmware could not start. Please send the whole log |
 | `there is already firmware on the card` | It was not stopped the last time. Switch the computer off and on again |
 
 ## Limitations
@@ -91,6 +93,6 @@ QEMU has no such card. The driver ran with a program that took its place over `v
 - cards of all three generations, with up to three monitors, over DisplayPort and HDMI
 - every mode of three monitors, and the picture on the screen, pixel by pixel
 - monitors that are plugged in and out, and cables that are too bad for the full speed
-- 19 kinds of failures, from damaged files to a display engine that does not answer
+- 22 kinds of failures, from damaged files to a display engine that does not answer
 
 This finds mistakes in the driver, but not wrong assumptions about the hardware. These come from nouveau, the driver of Linux.
