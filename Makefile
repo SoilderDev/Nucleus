@@ -7,7 +7,7 @@ ARCH ?= x86_64
 MAJOR = 3
 MINOR = 0
 PATCH = 0
-EXTRA = rc1
+EXTRA = rc2
 NAME  = Lyra
 
 

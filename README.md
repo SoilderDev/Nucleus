@@ -4,7 +4,7 @@ Nucleus is a 64-bit hobby operating system kernel for x86_64, written in C99 and
 
 It runs unmodified x86_64 Linux programs, static or dynamically linked, through a Linux-compatible system call interface. It has a text console with a keyboard, pseudo terminals, `/proc` and `/sys`, so shells and tools such as `ps`, `lsblk` and `gdb` work. It starts from an initramfs and can mount disks with ext2, ext3, ext4, FAT or exFAT. It speaks IPv4 and IPv6, plays sound, and has drivers for graphics cards.
 
-The current version is **3.0.0-rc1 (Lyra)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
+The current version is **3.0.0-rc2 (Lyra)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
 
 ## Status
 
