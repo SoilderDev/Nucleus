@@ -186,8 +186,7 @@ static inline void nv_flcn_wr32(struct nv_falcon* falcon, u32 reg, u32 value) {
 }
 
 // The firmware (gsp.c)
-void nv_layout_init(struct nv_layout* fb, enum nv_family family, u64 size, u64 vga, u64 locked, u64 boot_size,
-                    u64 elf_size);
+void nv_layout_init(struct nv_layout* fb, enum nv_family family, u64 size, u64 vga, u64 boot_size, u64 elf_size);
 int nv_gsp_start(struct nv* nv);
 void nv_gsp_stop(struct nv* nv);
 void nv_gsp_free(struct nv* nv);

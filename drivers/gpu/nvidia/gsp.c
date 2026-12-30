@@ -16,7 +16,6 @@
 #define CLOCK_ACCESS 0x009430
 #define IRQ_OFF      0xB81610
 
-#define LOCK_ACCESS  0x1FA7C8
 #define LOCK_LOW     0x1FA82C
 #define LOCK_HIGH    0x1FA830
 
@@ -37,7 +36,7 @@
 // locked memory, the graphics and display engines, and what the GSP has left behind
 static const u32 state_regs[] = {
     0x000000, CLOCK_LOW, CLOCK_HIGH, CLOCK_ACCESS, 0x088004, 0x088010, 0x088014, 0x088018, FLUSH_PAGE, FLUSH_HIGH,
-    0x1180FC, LOCK_ACCESS, LOCK_LOW, LOCK_HIGH, WPR2_LOW, WPR2_HIGH, 0x400100, 0x400108, DISP_VGA, 0x110040, 0x110044,
+    0x1180FC, LOCK_LOW, LOCK_HIGH, WPR2_LOW, WPR2_HIGH, 0x400100, 0x400108, DISP_VGA, 0x110040, 0x110044,
     0x110094, 0x110100, 0xB80F40,
 };
 
@@ -133,23 +132,10 @@ static u64 vga_workspace(struct nv* nv, u64 size) {
     return value < base ? size - 0x20000 : value;
 }
 
-// The BIOS can lock a part of the memory, and the firmware has to be below it. Returns its start, or `size`.
-static u64 locked_memory(struct nv* nv, u64 size) {
-    if (nv->chip->family == NV_TURING || !(nv_rd32(nv, LOCK_ACCESS) & 1)) return size;
-
-    u64 low = (u64)(nv_rd32(nv, LOCK_LOW) >> 4) << 12, high = (u64)(nv_rd32(nv, LOCK_HIGH) >> 4) << 12;
-
-    if (!low || high < low || low >= size) return size;
-
-    nv_info(nv, "the BIOS has locked %llx to %llx of %llx\n", low, high, size);
-
-    // Only the end of the memory is empty from the start, and the firmware needs that
-    return size - low < 32 * MB ? low : size;
-}
-
-// From the end: what the BIOS uses, the region of FWSEC, the loader, the firmware and its heap
-void nv_layout_init(struct nv_layout* fb, enum nv_family family, u64 size, u64 vga, u64 locked, u64 boot_size,
-                    u64 elf_size) {
+// From the end: what the BIOS uses, the region of FWSEC, the loader, the firmware and its heap. At
+// first, only the last 256 MB of the memory can be used, the rest is locked until it is cleared. The
+// firmware needs a part of them for the engines, so its heap must not be larger than necessary.
+void nv_layout_init(struct nv_layout* fb, enum nv_family family, u64 size, u64 vga, u64 boot_size, u64 elf_size) {
     bool old = family == NV_TURING;
     u64 heap = (old ? GSP_FW_HEAP_PARAM_OS_SIZE_LIBOS2 : GSP_FW_HEAP_PARAM_OS_SIZE_LIBOS3_BAREMETAL) +
                GSP_FW_HEAP_PARAM_BASE_RM_SIZE_TU10X +
@@ -162,7 +148,7 @@ void nv_layout_init(struct nv_layout* fb, enum nv_family family, u64 size, u64 v
 
     fb->size = size;
     fb->vga = vga;
-    fb->end = nv_align_down(locked < vga ? locked : vga, 0x20000);
+    fb->end = nv_align_down(vga, 0x20000);
     fb->frts = fb->end - MB;
     fb->boot = nv_align_down(fb->frts - boot_size, 0x1000);
     fb->elf_size = elf_size;
@@ -395,8 +381,7 @@ static int prepare(struct nv* nv) {
 
     nv->app_version = desc->appVersion;
     nv->boot_size = header[5];
-    nv_layout_init(&nv->fb, nv->chip->family, size, vga_workspace(nv, size), locked_memory(nv, size),
-                   nv->boot_size, image_size);
+    nv_layout_init(&nv->fb, nv->chip->family, size, vga_workspace(nv, size), nv->boot_size, image_size);
 
     int error = make_radix3(&nv->image, image, image_size);
 
