@@ -20,6 +20,7 @@
 #define HANDLE_NOTIFIER 0xF0000000
 #define HANDLE_VRAM     0xF0000001
 #define HANDLE_SCREEN   0xFB000000
+#define HANDLE_BLOCKS   0xFB000006
 #define INSTANCE_SIZE   0x10000
 #define HASH_SIZE       0x2000
 #define HASH_BITS       10
@@ -28,6 +29,7 @@
 #define USER_CORE     0x680000
 #define USER_WINDOW   0x690000
 #define USER_POSITION 0x6B0000
+#define USER_CURSOR   0x6D8000
 #define USER_PUT      0
 #define USER_GET      4
 
@@ -41,7 +43,11 @@
 
 #define EXCEPTION 0x611020
 
+#define NOTIFIER_BEGUN    1U
 #define NOTIFIER_FINISHED 2U
+#define NOTIFIER_SIZE     16
+
+#define SCAN_LINE(head) (0x616330 + (head) * 0x800)
 
 // Methods of the core
 #define CORE_UPDATE            0x200
@@ -66,12 +72,16 @@
 #define HEAD_VIEW_OUT   0x2058
 #define HEAD_RASTER     0x2064
 #define HEAD_BLANK2     0x2074
+#define HEAD_CURSOR_MEMORY 0x2088
+#define HEAD_CURSOR_OFFSET 0x2090
+#define HEAD_CURSOR     0x209C          // and how it is mixed with the rest
 #define HEAD_LUT        0x2280
 #define HEAD_LUT_MEMORY 0x2288
 
 // Methods of windows
 #define WINDOW_UPDATE          0x200
 #define WINDOW_SEMAPHORE       0x218    // and a notifier
+#define WINDOW_NOTIFIER        0x21C    // and where in it
 #define WINDOW_SIZE            0x224
 #define WINDOW_MEMORY          0x240
 #define WINDOW_OFFSET          0x260
@@ -87,6 +97,12 @@
 
 #define POSITION_POINT_OUT     0x208
 
+#define CURSOR_POINT_OUT       0x208    // a register, like CURSOR_UPDATE
+#define CURSOR_UPDATE          0x200
+#define CURSOR_ARGB            0xCFU
+#define CURSOR_ON              0x80000000U
+#define CURSOR_BLEND           0x72FF   // the colors have the alpha in them already
+
 #define FORMAT_XRGB 0xE6
 #define LINEAR      0x10               // only for Turing, the others see it from the memory
 
@@ -98,13 +114,13 @@
 #define LUT_SIZE    0x4000
 
 struct classes {
-    u32 root, core, window, position;
+    u32 root, core, window, position, cursor;
 };
 
 static const struct classes classes[] = {
-    [NV_TURING] = { 0xC570, 0xC57D, 0xC57E, 0xC57B },
-    [NV_AMPERE] = { 0xC670, 0xC67D, 0xC67E, 0xC67B },
-    [NV_ADA]    = { 0xC770, 0xC77D, 0xC67E, 0xC67B },
+    [NV_TURING] = { 0xC570, 0xC57D, 0xC57E, 0xC57B, 0xC57A },
+    [NV_AMPERE] = { 0xC670, 0xC67D, 0xC67E, 0xC67B, 0xC67A },
+    [NV_ADA]    = { 0xC770, 0xC77D, 0xC67E, 0xC67B, 0xC67A },
 };
 
 int nv_disp_control(struct nv* nv, u32 command, void* params, usize size) {
@@ -279,15 +295,18 @@ static void make_objects(struct nv* nv) {
     // 1: video memory, 4: can be written, 0x40: small pages
     u32 notifier = add_object(nv, 0x45, disp->notifier.addr, disp->notifier.addr + 0xFFF);
     u32 vram = add_object(nv, 0x45, 0, nv->fb.size - 1);
+    u32 flips = add_object(nv, 0x45, disp->flips.addr, disp->flips.addr + 0xFFF);
     u32 screen = add_object(nv, 0x05, 0, nv->fb.size - 1);
+    u32 blocks = add_object(nv, 0x100005, 0, nv->fb.size - 1);
 
     bind_object(nv, CHANNEL_CORE, HANDLE_NOTIFIER, notifier);
     bind_object(nv, CHANNEL_CORE, HANDLE_VRAM, vram);
 
     for (u32 i = 0; i < disp->num_heads; i++) {
-        bind_object(nv, CHANNEL_WINDOW(2 * i), HANDLE_NOTIFIER, notifier);
+        bind_object(nv, CHANNEL_WINDOW(2 * i), HANDLE_NOTIFIER, flips);
         bind_object(nv, CHANNEL_WINDOW(2 * i), HANDLE_VRAM, vram);
         bind_object(nv, CHANNEL_WINDOW(2 * i), HANDLE_SCREEN, screen);
+        bind_object(nv, CHANNEL_WINDOW(2 * i), HANDLE_BLOCKS, blocks);
     }
 
     nv_vram_rd32(nv, disp->instance.addr);
@@ -343,17 +362,30 @@ static void push_timings(struct nv_channel* core, u32 head, const struct drm_mod
     PUSH(core, HEAD(head, HEAD_USAGE), 4 | 1U << 4 | 1U << 8 | 1U << 12);
 }
 
+static void push_surface(struct nv* nv, struct nv_channel* window, const struct nv_surface* surface, u32 x, u32 y) {
+    u32 linear = !surface->blocks && nv->chip->family == NV_TURING ? LINEAR : 0;
+
+    // At a vblank, and not before the next one
+    PUSH(window, WINDOW_PRESENT, 1);
+    PUSH(window, WINDOW_SIZE, surface->width | surface->height << 16, linear | surface->block_height, FORMAT_XRGB,
+         surface->pitch >> 6);
+    PUSH(window, WINDOW_MEMORY, surface->blocks ? HANDLE_BLOCKS : HANDLE_SCREEN);
+    PUSH(window, WINDOW_OFFSET, surface->addr >> 8);
+    PUSH(window, WINDOW_POINT_IN, x | y << 16);
+}
+
+static struct nv_surface own_screen(const struct nv_head* head, u32 width, u32 height) {
+    return (struct nv_surface) { .addr = head->memory.addr, .width = width, .height = height, .pitch = head->pitch };
+}
+
 static void push_window(struct nv* nv, struct nv_head* head, const struct nv_mode* mode) {
     static const u32 identity[12] = { 0x10000, 0, 0, 0, 0, 0x10000, 0, 0, 0, 0, 0x10000, 0 };
     struct nv_channel* window = &head->window;
+    struct nv_surface screen = own_screen(head, mode->info->hdisplay, mode->info->vdisplay);
     u32 size = mode->info->hdisplay | (u32)mode->info->vdisplay << 16;
 
     PUSH(window, WINDOW_SEMAPHORE, 0, 0);
-    PUSH(window, WINDOW_PRESENT, 1);
-    PUSH(window, WINDOW_SIZE, size, nv->chip->family == NV_TURING ? LINEAR : 0, FORMAT_XRGB, mode->pitch >> 6);
-    PUSH(window, WINDOW_MEMORY, HANDLE_SCREEN);
-    PUSH(window, WINDOW_OFFSET, head->memory.addr >> 8);
-    PUSH(window, WINDOW_POINT_IN, 0);
+    push_surface(nv, window, &screen, 0, 0);
     PUSH(window, WINDOW_SIZE_IN, size);
     PUSH(window, WINDOW_SIZE_OUT, size);
     // Entries with 10 bits: header, 1024 and one more
@@ -361,6 +393,13 @@ static void push_window(struct nv* nv, struct nv_head* head, const struct nv_mod
     push(window, WINDOW_COLORS, identity, 12);
     // Covers everything: depth, alpha, factors K1 and 1 - K1, and no color keys
     PUSH(window, WINDOW_COMPOSITION, 255 << 4, 0xFF, 0x4422, 0xFFFF0000, 0xFFFF0000, 0xFFFF0000, 0xFFFF0000);
+}
+
+static void set_timing(struct nv_head* head, const struct drm_mode_modeinfo* info) {
+    // As in push_timings(), and the picture comes after the blank lines
+    head->lines = info->vtotal;
+    head->blank_line = info->vtotal - info->vsync_start - 1 + info->vdisplay;
+    head->line_ns = (u64)info->htotal * 1000000 / info->clock;
 }
 
 int nv_head_enable(struct nv* nv, struct nv_head* head, const struct nv_mode* mode) {
@@ -371,6 +410,12 @@ int nv_head_enable(struct nv* nv, struct nv_head* head, const struct nv_mode* mo
     int error = begin(nv, core);
 
     if (error || (error = begin(nv, &head->window)) || (error = begin(nv, position))) return error;
+
+    head->pitch = mode->pitch;
+    head->width = info->hdisplay;
+    head->height = info->vdisplay;
+    head->flipping = false;
+    set_timing(head, info);
 
     PUSH(core, HEAD(index, HEAD_DISPLAY), mode->display);
     PUSH(core, CORE_SOR(mode->sor), 1U << index | mode->protocol << 8);
@@ -406,6 +451,9 @@ int nv_head_disable(struct nv* nv, struct nv_head* head, u32 sor) {
     if (error || (error = begin(nv, window))) return error;
 
     PUSH(core, HEAD(head->index, HEAD_LUT_MEMORY), 0);
+    PUSH(core, HEAD(head->index, HEAD_CURSOR), CURSOR_ARGB);
+    PUSH(core, HEAD(head->index, HEAD_CURSOR_MEMORY), 0);
+    PUSH(window, WINDOW_NOTIFIER, 0);
     PUSH(window, WINDOW_PRESENT, 0);
     PUSH(window, WINDOW_MEMORY, 0);
     PUSH(window, WINDOW_LUT_MEMORY, 0);
@@ -414,6 +462,79 @@ int nv_head_disable(struct nv* nv, struct nv_head* head, u32 sor) {
     update_window(nv, head, false);
 
     return update_core(nv, 1U << window->instance);
+}
+
+// Pictures of programs -----------------------------------------------------------------------------------
+
+int nv_head_flip(struct nv* nv, struct nv_head* head, const struct nv_surface* surface, u32 x, u32 y) {
+    struct nv_channel* window = &head->window;
+    struct nv_surface screen = own_screen(head, head->width, head->height);
+    int error = begin(nv, window);
+
+    if (error) return error;
+
+    __atomic_store_n(&head->flipping, false, __ATOMIC_RELEASE);
+    head->notifier[0] = 0;
+    head->notifier[0];
+    __atomic_store_n(&head->flipping, true, __ATOMIC_RELEASE);
+
+    PUSH(window, WINDOW_NOTIFIER, HANDLE_NOTIFIER, head->index * NOTIFIER_SIZE);
+    push_surface(nv, window, surface ? surface : &screen, x, y);
+    // Without the core, as nothing changes for it
+    PUSH(window, WINDOW_INTERLOCK, 0, 0);
+    PUSH(window, WINDOW_UPDATE, 1);
+    kick(nv, window);
+
+    return 0;
+}
+
+bool nv_head_flip_done(struct nv_head* head) {
+    return !__atomic_load_n(&head->flipping, __ATOMIC_ACQUIRE) || head->notifier[0] >> 30 >= NOTIFIER_BEGUN;
+}
+
+i64 nv_head_vblank_time(struct nv* nv, struct nv_head* head) {
+    u32 line = nv_rd32(nv, SCAN_LINE(head->index)) & 0xFFFF;
+    i64 now = ktime_get_ns();
+
+    if (line >= head->lines) return 0;
+
+    return now - (i64)((line + head->lines - head->blank_line) % head->lines) * head->line_ns;
+}
+
+void nv_head_cursor(struct nv* nv, struct nv_head* head, const void* image, u32 size) {
+    struct nv_channel* core = &nv->disp->core;
+    u32 index = head->index, bytes = size * size * 4;
+    u64 offset = (u64)head->next_cursor * NV_CURSOR_SIZE * NV_CURSOR_SIZE * 4;
+
+    if (!head->cursor_user || begin(nv, core)) return;
+
+    if (image) {
+        memcpy(head->cursors + offset, image, bytes);
+        // Read, so that all of it is there
+        *(volatile u32*)(head->cursors + offset + bytes - 4);
+        head->next_cursor = (head->next_cursor + 1) % NV_CURSORS;
+
+        // 0 is 32x32, 1 is 64x64 and so on
+        PUSH(core, HEAD(index, HEAD_CURSOR), CURSOR_ON | (u32)(__builtin_ctz(size) - 5) << 8 | CURSOR_ARGB,
+             CURSOR_BLEND);
+        PUSH(core, HEAD(index, HEAD_CURSOR_MEMORY), HANDLE_VRAM);
+        PUSH(core, HEAD(index, HEAD_CURSOR_OFFSET), (head->cursor_memory.addr + offset) >> 8);
+    } else {
+        PUSH(core, HEAD(index, HEAD_CURSOR), CURSOR_ARGB);
+        PUSH(core, HEAD(index, HEAD_CURSOR_MEMORY), 0);
+    }
+
+    // Nobody waits for this, so a program can change it often
+    PUSH(core, CORE_INTERLOCK, 0, 0);
+    PUSH(core, CORE_UPDATE, 1);
+    kick(nv, core);
+}
+
+void nv_head_cursor_at(struct nv* nv, struct nv_head* head, int x, int y) {
+    if (!head->cursor_user) return;
+
+    nv_wr32(nv, head->cursor_user + CURSOR_POINT_OUT, (x & 0xFFFF) | (u32)y << 16);
+    nv_wr32(nv, head->cursor_user + CURSOR_UPDATE, 1);
 }
 
 // What the BIOS shows is switched off, as it uses the hardware in other ways
@@ -509,6 +630,11 @@ static int make_memory(struct nv* nv) {
         error = nv_vram_alloc(nv, 0x1000, 0x1000, false, &disp->notifier);
     if (!error)
         error = nv_vram_alloc(nv, 2 * LUT_SIZE, 0x1000, false, &disp->luts);
+    // The CPU looks at these in interrupts
+    if (!error)
+        error = nv_vram_alloc(nv, 0x1000, 0x1000, true, &disp->flips);
+    if (!error)
+        error = (disp->flip_map = nv_vram_map(nv, &disp->flips)) ? 0 : -ENOMEM;
     if (error) return error;
 
     make_luts(nv);
@@ -531,12 +657,48 @@ static int make_screens(struct nv* nv) {
         if (error) return error;
 
         head->index = i;
+        head->notifier = (volatile u32*)(disp->flip_map + i * NOTIFIER_SIZE);
         head->screen = nv_vram_map(nv, &head->memory);
 
         if (!head->screen) return -ENOMEM;
     }
 
     return 0;
+}
+
+// Without cursors, programs draw them into the picture
+static int make_cursor(struct nv* nv, struct nv_head* head) {
+    u32 class = classes[nv->chip->family].cursor;
+    NV2080_CTRL_INTERNAL_DISPLAY_CHANNEL_PUSHBUFFER_PARAMS no_ring = {
+        .hclass = class, .channelInstance = head->index,
+    };
+    NV50VAIO_CHANNELPIO_ALLOCATION_PARAMETERS params = { .channelInstance = head->index };
+    u32 size = NV_CURSORS * NV_CURSOR_SIZE * NV_CURSOR_SIZE * 4;
+    int error = nv_vram_alloc(nv, size, 0x10000, true, &head->cursor_memory);
+
+    if (!error)
+        error = (head->cursors = nv_vram_map(nv, &head->cursor_memory)) ? 0 : -ENOMEM;
+    if (!error)
+        error = internal_control(nv, NV2080_CTRL_CMD_INTERNAL_DISPLAY_CHANNEL_PUSHBUFFER, &no_ring, sizeof(no_ring));
+    if (!error)
+        error = nv_rm_alloc(nv, CLIENT, classes[nv->chip->family].root << 16, class << 16 | head->index, class,
+                            &params, sizeof(params));
+    if (!error)
+        head->cursor_user = USER_CURSOR + head->index * 0x1000;
+
+    return error;
+}
+
+static void make_cursors(struct nv* nv) {
+    int error = 0;
+
+    for (u32 i = 0; !error && i < nv->disp->num_heads; i++)
+        error = make_cursor(nv, &nv->disp->heads[i]);
+
+    if (error)
+        nv_err(nv, "there are no cursors: %d\n", error);
+    else
+        nv->shadow.cursor_size = NV_CURSOR_SIZE;
 }
 
 static int make_channels(struct nv* nv) {
@@ -588,8 +750,10 @@ int nv_disp_init(struct nv* nv) {
     make_objects(nv);
     error = make_channels(nv);
 
-    if (!error)
+    if (!error) {
+        make_cursors(nv);
         error = first_update(nv);
+    }
 
     return error ? error : nv_outputs_init(nv);
 }
@@ -602,6 +766,10 @@ void nv_disp_stop(struct nv* nv) {
     mutex_lock(&disp->lock);
 
     for (u32 i = 0; i < disp->num_heads; i++) {
+        if (disp->heads[i].cursor_user)
+            nv_rm_free(nv, CLIENT, classes[nv->chip->family].cursor << 16 | i);
+
+        disp->heads[i].cursor_user = 0;
         channel_fini(nv, &disp->heads[i].position);
         channel_fini(nv, &disp->heads[i].window);
     }
@@ -614,7 +782,12 @@ void nv_disp_free(struct nv* nv) {
     for (u32 i = 0; nv->disp && i < NV_MAX_HEADS; i++) {
         if (nv->disp->heads[i].screen)
             iounmap(nv->disp->heads[i].screen);
+        if (nv->disp->heads[i].cursors)
+            iounmap(nv->disp->heads[i].cursors);
     }
+
+    if (nv->disp && nv->disp->flip_map)
+        iounmap(nv->disp->flip_map);
 
     kfree(nv->disp);
     nv->disp = NULL;

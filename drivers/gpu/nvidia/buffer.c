@@ -172,6 +172,42 @@ static int fill_info(struct drm_gem_object* obj, struct drm_nouveau_gem_info* in
     return drm_gem_create_mmap_offset(obj, &info->map_handle);
 }
 
+// Pictures ---------------------------------------------------------------------------------------------
+
+#define KIND_GENERIC 6U             // pixels in blocks, not compressed
+#define GOB_LINES    8U
+
+int nv_fb_surface(const struct drm_framebuffer* fb, struct nv_surface* surface) {
+    const struct nv_buffer* buffer = nv_to_buffer(fb->obj[0]);
+    u32 kind = 0, block_height = 0;
+
+    if (fb->flags & DRM_MODE_FB_MODIFIERS) {
+        // See DRM_FORMAT_MOD_NVIDIA_BLOCK_LINEAR_2D(). Linear is 0.
+        kind = fb->modifier >> 12 & 0xFF;
+        block_height = fb->modifier & 0xF;
+    } else if (buffer) {
+        kind = buffer->tile_flags >> 8 & 0xFF;
+        block_height = buffer->tile_mode >> 4;
+    }
+
+    // Without blocks, the CPU can copy it
+    int otherwise = kind ? -EINVAL : 0;
+    u32 lines = GOB_LINES << block_height, align = kind ? lines * 64 : 256;
+
+    if (kind && (kind != KIND_GENERIC || block_height > 5)) return -EINVAL;
+    if (!buffer || buffer->num_pieces != 1 || fb->pitches[0] % 64 || fb->offsets[0] % align) return otherwise;
+    if (kind && fb->offsets[0] + nv_align(fb->height, lines) * fb->pitches[0] > buffer->base.size) return -EINVAL;
+
+    *surface = (struct nv_surface) {
+        .addr = buffer->pieces[0].addr + fb->offsets[0], .width = fb->width, .height = fb->height,
+        .pitch = fb->pitches[0], .block_height = kind ? block_height : 0, .blocks = kind,
+    };
+
+    return 1;
+}
+
+// For programs -----------------------------------------------------------------------------------------
+
 int nv_gem_new_ioctl(struct drm_device* dev, void* data, struct drm_file* file) {
     struct drm_nouveau_gem_new* args = data;
     struct nv_buffer* buffer;

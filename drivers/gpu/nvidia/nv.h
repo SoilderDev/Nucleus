@@ -233,7 +233,19 @@ int nv_rm_control(struct nv* nv, u32 client, u32 object, u32 command, void* para
 // The same without a message, for what can fail in a working system. `status` is that of the firmware.
 int nv_rm_try_control(struct nv* nv, u32 client, u32 object, u32 command, void* params, usize size, u32* status);
 
+// A picture in video memory. Those that the card has drawn are often not stored line by line,
+// but in blocks: 64 bytes wide, and 8 lines high, or that times a power of two.
+struct nv_surface {
+    u64 addr;
+    u32 width, height, pitch;
+    u32 block_height;               // the power of two
+    bool blocks;
+};
+
 #ifdef CONFIG_DRM_NVIDIA_RENDER
+
+// Whether it can be shown from where it is: 1, or 0 if it has to be copied, or an error (buffer.c)
+int nv_fb_surface(const struct drm_framebuffer* fb, struct nv_surface* surface);
 
 // Drawing them (render.c, channel.c)
 void nv_render_stop(struct nv* nv);
@@ -242,6 +254,12 @@ void nv_chan_check(struct nv* nv);                  // ends those that hang
 void nv_chan_failed(struct nv* nv, u32 id);         // the firmware says so
 
 #else
+
+static inline int nv_fb_surface(const struct drm_framebuffer* fb, struct nv_surface* surface) {
+    (void)fb, (void)surface;
+
+    return 0;
+}
 
 static inline void nv_render_stop(struct nv* nv) { (void)nv; }
 static inline void nv_render_fini(struct nv* nv) { (void)nv; }

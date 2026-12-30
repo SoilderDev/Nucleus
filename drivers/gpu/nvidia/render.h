@@ -13,7 +13,7 @@
 // uses the interface of the nouveau driver of Linux. See docs/nvidia.md.
 
 // Parts of an address space: programs have everything but what the kernel uses
-#define NV_KERNEL_START (1ULL << 38)
+#define NV_KERNEL_START (1ULL << 39)
 #define NV_SPACE_END    (1ULL << 40)
 
 // Memory as the card sees it: pieces of video memory or of that of the computer, or pages of it

@@ -63,9 +63,26 @@ static void nv_release(struct shadow_card* card) {
     free_card(to_nv(card));
 }
 
+static int check_fb(struct shadow_card* card, const struct drm_framebuffer* fb) {
+    struct nv_surface surface;
+
+    (void)card;
+
+    return nv_fb_surface(fb, &surface);
+}
+
 static const struct shadow_ops nv_shadow_ops = {
     .mode_valid = nv_mode_valid, .set_mode = nv_set_mode, .disable = nv_disable, .detect = nv_detect,
-    .release = nv_release,
+    .release = nv_release, .check_fb = check_fb, .scan_out = nv_scan_out, .panic = nv_panic,
+    .vblank_time = nv_vblank_time, .flip_done = nv_flip_done, .set_cursor = nv_set_cursor,
+    .move_cursor = nv_move_cursor,
+};
+
+// Blocks of 1 to 32 times 8 lines, for this generation of memory and the usual kind of pixels
+#define BLOCKS(height) (3ULL << 56 | 1ULL << 22 | 2ULL << 20 | 6ULL << 12 | 0x10 | (height))
+
+static const u64 modifiers[] = {
+    BLOCKS(0), BLOCKS(1), BLOCKS(2), BLOCKS(3), BLOCKS(4), BLOCKS(5), DRM_FORMAT_MOD_LINEAR,
 };
 
 static const struct drm_driver nv_drm_driver = {
@@ -139,6 +156,8 @@ static int start_display(struct nv* nv) {
     if (error) return error;
 
     nv->has_drm = true;
+    nv->shadow.modifiers = modifiers;
+    nv->shadow.modifier_count = sizeof(modifiers) / sizeof(modifiers[0]);
     snprintf(nv->shadow.drm.unique, sizeof(nv->shadow.drm.unique), "pci:%s", nv->pdev->dev.name);
     error = nv_disp_init(nv);
 

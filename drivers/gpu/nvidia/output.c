@@ -566,6 +566,72 @@ void nv_disable(struct shadow_output* output) {
     mutex_unlock(&nv->disp->lock);
 }
 
+// Pictures of programs -----------------------------------------------------------------------------------------
+
+static struct nv_head* head_of(struct shadow_output* output) {
+    struct connector* connector = output->priv;
+
+    return connector ? connector->head : NULL;
+}
+
+void nv_scan_out(struct shadow_output* output, const struct drm_framebuffer* fb, u32 x, u32 y) {
+    struct nv* nv = to_nv(output->card);
+    struct nv_head* head = head_of(output);
+    struct nv_surface surface;
+
+    mutex_lock(&nv->disp->lock);
+
+    if (head && nv->running && (!fb || nv_fb_surface(fb, &surface) > 0))
+        nv_head_flip(nv, head, fb ? &surface : NULL, x, y);
+
+    mutex_unlock(&nv->disp->lock);
+}
+
+void nv_panic(struct shadow_output* output) {
+    struct nv* nv = to_nv(output->card);
+    struct nv_head* head = head_of(output);
+
+    // If somebody has the lock, then for ever
+    if (head && nv->running && !nv->disp->lock.owner)
+        nv_head_flip(nv, head, NULL, 0, 0);
+}
+
+i64 nv_vblank_time(struct shadow_output* output) {
+    struct nv_head* head = head_of(output);
+
+    return head ? nv_head_vblank_time(to_nv(output->card), head) : 0;
+}
+
+bool nv_flip_done(struct shadow_output* output) {
+    struct nv_head* head = head_of(output);
+
+    return !head || nv_head_flip_done(head);
+}
+
+void nv_set_cursor(struct shadow_output* output, const struct drm_framebuffer* fb) {
+    struct nv* nv = to_nv(output->card);
+    struct nv_head* head = head_of(output);
+
+    mutex_lock(&nv->disp->lock);
+
+    if (head && nv->running)
+        nv_head_cursor(nv, head, fb ? (u8*)fb->obj[0]->vaddr + fb->offsets[0] : NULL, fb ? fb->width : 0);
+
+    mutex_unlock(&nv->disp->lock);
+}
+
+void nv_move_cursor(struct shadow_output* output, int x, int y) {
+    struct nv* nv = to_nv(output->card);
+    struct nv_head* head = head_of(output);
+
+    mutex_lock(&nv->disp->lock);
+
+    if (head && nv->running)
+        nv_head_cursor_at(nv, head, x, y);
+
+    mutex_unlock(&nv->disp->lock);
+}
+
 // Finding monitors --------------------------------------------------------------------------------------------
 
 static bool is_connected(struct nv* nv, u32 display) {

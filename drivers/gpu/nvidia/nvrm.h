@@ -732,6 +732,13 @@ typedef struct
     NvU32    subDeviceId;
 } NV50VAIO_CHANNELDMA_ALLOCATION_PARAMETERS;
 
+typedef struct
+{
+    NvV32    channelInstance;
+    NvHandle hObjectNotify;
+    NvP64    pControl NV_ALIGN_BYTES(8);
+} NV50VAIO_CHANNELPIO_ALLOCATION_PARAMETERS;
+
 #define NV2080_CTRL_CMD_INTERNAL_DISPLAY_GET_STATIC_INFO (0x20800a01)
 typedef struct NV2080_CTRL_INTERNAL_DISPLAY_GET_STATIC_INFO_PARAMS {
     NvU32  feHwSysCap;
