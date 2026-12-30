@@ -32,4 +32,13 @@ config DRM_VMSVGA
 	  The card of VMware, "VMSVGA" of VirtualBox and "qemu -vga vmware".
 	  Without 3D.
 
+config DRM_NVIDIA
+	bool "NVIDIA GeForce GTX 16, RTX 20, 30 and 40"
+	default y
+	help
+	  Cards of the generations Turing, Ampere and Ada. All monitors in
+	  all modes, without 3D. Needs the firmware of NVIDIA in
+	  /lib/firmware/nvidia, and does nothing without it. It can be
+	  switched off with nvidia.modeset=0 on the command line.
+
 endmenu
