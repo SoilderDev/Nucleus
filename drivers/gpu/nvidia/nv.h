@@ -74,6 +74,15 @@ struct nv_vram {                    // of the card
     usize size;
 };
 
+#define NV_MAX_RECORDS 16
+#define NV_MAX_EVENTS  32
+
+struct nv_start_log {               // what the firmware sent while it started, in case that it fails
+    u32 num_records, num_events;
+    u16 events[NV_MAX_EVENTS];
+    NV2080CtrlNocatJournalInsertRecord records[NV_MAX_RECORDS];
+};
+
 struct nv_disp;
 
 struct nv {
@@ -95,6 +104,7 @@ struct nv {
     u32 app_version, boot_size;
     u32 fwsec_command;
     bool loaded, running;           // the firmware is in video memory, and answers
+    struct nv_start_log* start_log; // or NULL
     mutex_t lock;                   // one request at a time
     void* message;                  // NV_MESSAGE_SIZE, for the one that is written or read
     bool monitors_changed;
@@ -188,6 +198,7 @@ int nv_rpc_send(struct nv* nv, u32 function, const void* data, usize size);
 // Also handles all other messages. Without a function, that is all.
 int nv_rpc_wait(struct nv* nv, u32 function, void* answer, usize size, u32 ms);
 int nv_rpc_call(struct nv* nv, u32 function, void* data, usize size);           // the answer goes to `data`
+void nv_rpc_print_start(struct nv* nv);
 int nv_rm_alloc(struct nv* nv, u32 client, u32 parent, u32 handle, u32 class, const void* params, usize size);
 void nv_rm_free(struct nv* nv, u32 client, u32 handle);
 // -EAGAIN if it should be tried again, then `params` can tell when

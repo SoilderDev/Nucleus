@@ -33,6 +33,14 @@
 
 #define MB 0x100000ULL
 
+// Printed if the firmware cannot start: the chip, its clock, PCI, the page for flushes, protected and
+// locked memory, the graphics and display engines, and what the GSP has left behind
+static const u32 state_regs[] = {
+    0x000000, CLOCK_LOW, CLOCK_HIGH, CLOCK_ACCESS, 0x088004, 0x088010, 0x088014, 0x088018, FLUSH_PAGE, FLUSH_HIGH,
+    0x1180FC, LOCK_ACCESS, LOCK_LOW, LOCK_HIGH, WPR2_LOW, WPR2_HIGH, 0x400100, 0x400108, DISP_VGA, 0x110040, 0x110044,
+    0x110094, 0x110100, 0xB80F40,
+};
+
 #define QUEUE_SIZE 0x40000U
 #define LOG_SIZE   0x10000U
 
@@ -584,6 +592,18 @@ static int read_static_info(struct nv* nv) {
     return error;
 }
 
+static void print_state(struct nv* nv) {
+    const struct nv_layout* fb = &nv->fb;
+
+    nv_info(nv, "memory %llx, vga %llx, end %llx, firmware %llx, heap %llx, start %llx\n", fb->size, fb->vga, fb->end,
+            fb->elf, fb->heap, fb->rsvd);
+
+    for (u32 i = 0; i < sizeof(state_regs) / sizeof(state_regs[0]); i++)
+        nv_info(nv, "register %06x is %08x\n", state_regs[i], nv_rd32(nv, state_regs[i]));
+
+    nv_rpc_print_start(nv);
+}
+
 int nv_gsp_start(struct nv* nv) {
     if (!wait_ready(nv)) {
         nv_err(nv, "the card is not ready: %x %x\n", nv_rd32(nv, BOOT_LOCK), nv_rd32(nv, BOOT_STATE));
@@ -636,7 +656,14 @@ int nv_gsp_start(struct nv* nv) {
         return -EIO;
     }
 
+    nv->start_log = kvzalloc(sizeof(*nv->start_log));
     error = nv_rpc_wait(nv, NV_VGPU_MSG_EVENT_GSP_INIT_DONE, NULL, 0, 20000);
+
+    if (error)
+        print_state(nv);
+
+    kvfree(nv->start_log);
+    nv->start_log = NULL;
 
     if (error) return error;
 

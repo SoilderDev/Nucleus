@@ -116,9 +116,54 @@ static void print_record(struct nv* nv, NV2080CtrlNocatJournalInsertRecord* reco
            record->errorCode, record->source, record->faultingEngine, record->bugcheck, record->subsystem);
 }
 
+static void keep_event(struct nv* nv, u32 function, const void* data, usize size) {
+    struct nv_start_log* log = nv->start_log;
+
+    if (!log) return;
+
+    if (log->num_events < NV_MAX_EVENTS)
+        log->events[log->num_events++] = function;
+
+    // The end of the last part is missing if it is not used
+    if (function == NV_VGPU_MSG_EVENT_GSP_POST_NOCAT_RECORD && log->num_records < NV_MAX_RECORDS)
+        memcpy(&log->records[log->num_records++], data, size < sizeof(log->records[0]) ? size : sizeof(log->records[0]));
+}
+
+static void print_hex(struct nv* nv, u32 index, const u8* data, u32 size) {
+    char line[2 * 32 + 1];
+
+    for (u32 at = 0; at < size; at += 32) {
+        for (u32 i = 0; i < 32 && at + i < size; i++)
+            snprintf(line + 2 * i, 3, "%02x", data[at + i]);
+
+        nv_info(nv, "record %u, %03x: %s\n", index, at, line);
+    }
+}
+
+// Only NVIDIA knows what is in the data of a record, but parts of it can be recognized
+void nv_rpc_print_start(struct nv* nv) {
+    const struct nv_start_log* log = nv->start_log;
+
+    if (!log) return;
+
+    for (u32 i = 0; i < log->num_events; i++)
+        nv_info(nv, "message %u was %x\n", i, log->events[i]);
+
+    for (u32 i = 0; i < log->num_records; i++) {
+        const NV2080CtrlNocatJournalInsertRecord* record = &log->records[i];
+        u32 size = record->diagBufferLen;
+
+        nv_info(nv, "record %u: flags %x, time %llu, reason %x, %u bytes\n", i, record->flags, record->timestamp,
+                record->tdrReason, size);
+        print_hex(nv, i, record->diagBuffer, size < sizeof(record->diagBuffer) ? size : sizeof(record->diagBuffer));
+    }
+}
+
 static int handle_event(struct nv* nv, rpc_message_header_v* rpc) {
     void* data = rpc + 1;
     usize size = rpc->length - sizeof(*rpc);
+
+    keep_event(nv, rpc->function, data, size);
 
     if (rpc->function == NV_VGPU_MSG_EVENT_GSP_RUN_CPU_SEQUENCER)
         return nv_gsp_sequencer(nv, data, size);
