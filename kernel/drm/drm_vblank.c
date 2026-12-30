@@ -6,6 +6,7 @@
 //
 // dev->event_lock is taken before the lock of a vblank.
 
+#define LATE_FRAMES   10                                // then a picture counts as shown
 #define DISABLE_TICKS ns_to_ticks(5000000000ULL)    // since the last one was interested
 
 static struct drm_vblank_crtc* get_vblank(const struct drm_crtc* crtc) {
@@ -24,14 +25,19 @@ static bool passed(u64 count, u64 sequence) {
     return (i64)(count - sequence) >= 0;
 }
 
-// Counts those that nobody has told us about
-static void catch_up(struct drm_vblank_crtc* vblank) {
-    i64 frames = ((i64)ktime_get_ns() - vblank->time) / vblank->framedur_ns;
+// Counts those that nobody has told us about. The clock of the card is not exactly ours, so if
+// it can tell when the last one was, that is better than an ideal time.
+static bool catch_up(struct drm_vblank_crtc* vblank) {
+    struct drm_crtc* crtc = vblank_crtc(vblank);
+    i64 frame = vblank->framedur_ns, last = crtc->funcs->vblank_time ? crtc->funcs->vblank_time(crtc) : 0;
+    i64 frames = last ? (last - vblank->time + frame / 2) / frame : ((i64)ktime_get_ns() - vblank->time) / frame;
 
-    if (frames > 0) {
-        vblank->count += frames;
-        vblank->time += frames * vblank->framedur_ns;
-    }
+    if (frames <= 0) return false;
+
+    vblank->count += frames;
+    vblank->time = last ? last : vblank->time + frames * frame;
+
+    return true;
 }
 
 static void disable_locked(struct drm_vblank_crtc* vblank) {
@@ -162,25 +168,34 @@ void drm_crtc_arm_vblank_event(struct drm_crtc* crtc, struct drm_pending_vblank_
     lock_release_irqrestore(&vblank->lock, flags);
 }
 
-// Sends what is due, or all. With both locks.
-static void send_events(struct drm_vblank_crtc* vblank, bool all) {
+// The picture can be late. But a screen that hangs should not take the programs with it.
+static bool is_shown(struct drm_vblank_crtc* vblank, const struct drm_pending_vblank_event* event) {
+    struct drm_crtc* crtc = vblank_crtc(vblank);
+
+    return event->event.base.type != DRM_EVENT_FLIP_COMPLETE || !crtc->funcs->flip_done ||
+           crtc->funcs->flip_done(crtc) || passed(vblank->count, event->sequence + LATE_FRAMES);
+}
+
+// Sends what is due, or all, and returns whether something is late. With both locks.
+static bool send_events(struct drm_vblank_crtc* vblank, bool all) {
     struct drm_pending_vblank_event* event;
     struct drm_pending_vblank_event* next;
+    bool late = false;
 
     list_for_each_entry_safe(event, next, &vblank->events, base.link) {
         if (!all && !passed(vblank->count, event->sequence)) continue;
+
+        if (!all && !is_shown(vblank, event)) {
+            late = true;
+            continue;
+        }
 
         list_del(&event->base.link);
         put_locked(vblank);
         send_event(vblank->dev, event, vblank->count, vblank->time);
     }
-}
 
-static void next_vblank(struct drm_vblank_crtc* vblank, u32 frames, i64 time) {
-    vblank->count += frames;
-    vblank->time = time;
-    send_events(vblank, false);
-    wake_up_all(&vblank->queue);
+    return late;
 }
 
 void drm_crtc_handle_vblank(struct drm_crtc* crtc) {
@@ -189,8 +204,12 @@ void drm_crtc_handle_vblank(struct drm_crtc* crtc) {
 
     lock_acquire(&vblank->lock);
 
-    if (vblank->enabled)
-        next_vblank(vblank, 1, ktime_get_ns());
+    if (vblank->enabled) {
+        vblank->count++;
+        vblank->time = ktime_get_ns();
+        send_events(vblank, false);
+        wake_up_all(&vblank->queue);
+    }
 
     lock_release(&vblank->lock);
     lock_release_irqrestore(&crtc->dev->event_lock, flags);
@@ -295,18 +314,13 @@ static void timer_vblank(struct timer_list* timer) {
     lock_acquire(&vblank->lock);
 
     if (vblank->enabled) {
-        // Ideal times, so that the delay of the timer does not add up
-        i64 late = (i64)ktime_get_ns() - vblank->timer_next;
+        if (catch_up(vblank))
+            wake_up_all(&vblank->queue);
 
-        if (late >= 0) {
-            u32 frames = late / vblank->framedur_ns + 1;
-            i64 time = vblank->timer_next + (i64)(frames - 1) * vblank->framedur_ns;
+        // Something late is looked at with every tick
+        bool late = send_events(vblank, false);
 
-            vblank->timer_next = time + vblank->framedur_ns;
-            next_vblank(vblank, frames, time);
-        }
-
-        mod_timer(&vblank->timer, ticks_until(vblank->timer_next));
+        mod_timer(&vblank->timer, late ? timer_ticks() + 1 : ticks_until(vblank->time + vblank->framedur_ns));
     }
 
     lock_release(&vblank->lock);
@@ -317,8 +331,7 @@ int drm_crtc_vblank_start_timer(struct drm_crtc* crtc) {
     struct drm_vblank_crtc* vblank = get_vblank(crtc);
 
     catch_up(vblank);
-    vblank->timer_next = vblank->time + vblank->framedur_ns;
-    mod_timer(&vblank->timer, ticks_until(vblank->timer_next));
+    mod_timer(&vblank->timer, ticks_until(vblank->time + vblank->framedur_ns));
 
     return 0;
 }

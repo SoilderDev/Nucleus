@@ -421,6 +421,12 @@ int drm_mode_dirtyfb_ioctl(struct drm_device* dev, void* data, struct drm_file* 
 
     if (!fb) return -ENOENT;
 
+    // What a program gets on Linux if there is nothing to do. It does not try again.
+    if (dev->mode_config->is_live && dev->mode_config->is_live(fb)) {
+        drm_framebuffer_put(fb);
+        return -ENOSYS;
+    }
+
     struct drm_mode_rect* clips = NULL;
     u32 count = args->num_clips / step;
     int error = 0;

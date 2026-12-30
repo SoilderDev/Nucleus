@@ -121,6 +121,9 @@ void shadow_panic_flush(struct drm_device* dev, struct drm_framebuffer* fb) {
             all.y2 = state->mode.vdisplay;
 
         copy_part(output, fb, &all, 0, 0);
+
+        if (output->scans_out && card->ops->panic)
+            card->ops->panic(output);
     }
 }
 
@@ -144,18 +147,32 @@ void shadow_card_pause(struct shadow_card* card, bool pause) {
 
 // Planes --------------------------------------------------------------------------------------------------
 
+static int check_fb(struct drm_device* dev, const struct drm_framebuffer* fb) {
+    struct shadow_card* card = to_shadow_card(dev);
+
+    return card->ops->check_fb ? card->ops->check_fb(card, fb) : 0;
+}
+
+static bool is_live(const struct drm_framebuffer* fb) {
+    return check_fb(fb->dev, fb) > 0;
+}
+
 static int primary_check(struct drm_plane* plane, struct drm_atomic_state* state) {
     struct drm_plane_state* new = state->planes[plane->index].new_state;
 
     if (!new->crtc) return 0;
 
+    int error = check_fb(plane->dev, new->fb);
+
+    if (error < 0) return error;
+
     return drm_atomic_helper_check_plane_state(new, state->crtcs[new->crtc->index].new_state, false, true);
 }
 
 static int primary_prepare(struct drm_plane* plane, struct drm_plane_state* state) {
-    (void)plane;
+    if (!state->fb || check_fb(plane->dev, state->fb) > 0) return 0;
 
-    return !state->fb || drm_gem_vmap(state->fb->obj[0]) ? 0 : -ENOMEM;
+    return drm_gem_vmap(state->fb->obj[0]) ? 0 : -ENOMEM;
 }
 
 static void primary_update(struct drm_plane* plane, struct drm_atomic_state* state) {
@@ -169,9 +186,17 @@ static void primary_update(struct drm_plane* plane, struct drm_atomic_state* sta
     bool modeset = drm_atomic_crtc_needs_modeset(state->crtcs[new->crtc->index].new_state);
     bool same = !modeset && old->fb == new->fb && old->visible && !memcmp(&old->src, &new->src, sizeof(old->src));
 
+    if (check_fb(plane->dev, new->fb) > 0) {
+        if (!same || !output->scans_out)
+            output->card->ops->scan_out(output, new->fb, new->src.x1, new->src.y1);
+
+        output->scans_out = true;
+        return;
+    }
+
     // Other buffers can tell what has changed as well, but only since the last one was shown
-    if (!same && (modeset || !old->fb || !old->visible || !new->damage ||
-                  memcmp(&old->src, &new->src, sizeof(old->src))))
+    if (output->scans_out || (!same && (modeset || !old->fb || !old->visible || !new->damage ||
+                  memcmp(&old->src, &new->src, sizeof(old->src)))))
         damage = new->src;
     else if (!drm_atomic_helper_damage_merged(old, new, &damage))
         return;
@@ -183,10 +208,51 @@ static void primary_update(struct drm_plane* plane, struct drm_atomic_state* sta
                   damage.y1 - new->src.y1 + new->dst.y1);
 
     mutex_unlock(&output->card->copy_lock);
+
+    if (output->scans_out)
+        output->card->ops->scan_out(output, NULL, 0, 0);
+
+    output->scans_out = false;
 }
 
 static const struct drm_plane_funcs primary_funcs = {
     .atomic_check = primary_check, .prepare_fb = primary_prepare, .atomic_update = primary_update,
+};
+
+static int cursor_check(struct drm_plane* plane, struct drm_atomic_state* state) {
+    struct drm_plane_state* new = state->planes[plane->index].new_state;
+    u32 size = new->fb ? new->fb->width : 0;
+
+    if (!new->crtc) return 0;
+
+    // 32, 64, 128 and so on, without anything between the lines
+    if (size != new->fb->height || size != new->crtc_w || size != new->crtc_h || new->src_x || new->src_y ||
+        size < 32 || size & (size - 1) || new->fb->pitches[0] != size * 4)
+        return -EINVAL;
+
+    return drm_atomic_helper_check_plane_state(new, state->crtcs[new->crtc->index].new_state, true, true);
+}
+
+static int cursor_prepare(struct drm_plane* plane, struct drm_plane_state* state) {
+    (void)plane;
+
+    return !state->fb || drm_gem_vmap(state->fb->obj[0]) ? 0 : -ENOMEM;
+}
+
+static void cursor_update(struct drm_plane* plane, struct drm_atomic_state* state) {
+    struct shadow_output* output = container_of(plane, struct shadow_output, cursor);
+    const struct drm_plane_state* old = state->planes[plane->index].old_state;
+    const struct drm_plane_state* new = state->planes[plane->index].new_state;
+    const struct drm_crtc_state* crtc = state->crtcs[output->crtc.index].new_state;
+
+    if (new->fb)
+        output->card->ops->move_cursor(output, new->crtc_x, new->crtc_y);
+    if (old->fb != new->fb || (crtc && drm_atomic_crtc_needs_modeset(crtc)))
+        output->card->ops->set_cursor(output, new->fb);
+}
+
+static const struct drm_plane_funcs cursor_funcs = {
+    .atomic_check = cursor_check, .prepare_fb = cursor_prepare, .atomic_update = cursor_update,
 };
 
 // CRTCs -----------------------------------------------------------------------------------------------------
@@ -214,6 +280,7 @@ static void crtc_enable(struct drm_crtc* crtc, struct drm_atomic_state* state) {
         output->screen = NULL;
     }
 
+    output->scans_out = false;
     drm_crtc_vblank_on(crtc);
 }
 
@@ -240,9 +307,22 @@ static void crtc_disable(struct drm_crtc* crtc, struct drm_atomic_state* state) 
         clear_screen(output, &state->crtcs[crtc->index].old_state->mode);
 }
 
+static i64 vblank_time(struct drm_crtc* crtc) {
+    struct shadow_output* output = crtc_to_output(crtc);
+
+    return output->card->ops->vblank_time ? output->card->ops->vblank_time(output) : 0;
+}
+
+static bool flip_done(struct drm_crtc* crtc) {
+    struct shadow_output* output = crtc_to_output(crtc);
+
+    return !output->card->ops->flip_done || output->card->ops->flip_done(output);
+}
+
 static const struct drm_crtc_funcs crtc_funcs = {
     .mode_valid = crtc_mode_valid, .atomic_enable = crtc_enable, .atomic_disable = crtc_disable,
     .enable_vblank = drm_crtc_vblank_start_timer, .disable_vblank = drm_crtc_vblank_cancel_timer,
+    .vblank_time = vblank_time, .flip_done = flip_done,
 };
 
 // Connectors ---------------------------------------------------------------------------------------------------
@@ -293,7 +373,7 @@ static const struct drm_connector_funcs connector_funcs = {
 // Setting up ------------------------------------------------------------------------------------------------------
 
 struct shadow_output* shadow_add_output(struct shadow_card* card, u32 connector_type, u32 encoder_type) {
-    static const u32 formats[] = { DRM_FORMAT_XRGB8888 };
+    static const u32 formats[] = { DRM_FORMAT_XRGB8888 }, cursor_formats[] = { DRM_FORMAT_ARGB8888 };
     struct drm_device* dev = &card->drm;
     struct shadow_output* output = card->num_outputs < SHADOW_MAX_OUTPUTS ? kzalloc(sizeof(*output)) : NULL;
 
@@ -309,12 +389,17 @@ struct shadow_output* shadow_add_output(struct shadow_card* card, u32 connector_
     output->green = (struct fb_bitfield) { 8, 8, 0 };
     output->blue = (struct fb_bitfield) { 0, 8, 0 };
 
-    if (drm_plane_init(dev, &output->primary, DRM_PLANE_TYPE_PRIMARY, 1U << index, &primary_funcs, formats, 1, NULL, 0))
+    if (drm_plane_init(dev, &output->primary, DRM_PLANE_TYPE_PRIMARY, 1U << index, &primary_funcs, formats, 1,
+                       card->modifiers, card->modifier_count))
+        return NULL;
+
+    if (card->cursor_size && drm_plane_init(dev, &output->cursor, DRM_PLANE_TYPE_CURSOR, 1U << index, &cursor_funcs,
+                                            cursor_formats, 1, NULL, 0))
         return NULL;
 
     drm_plane_enable_fb_damage_clips(&output->primary);
 
-    if (drm_crtc_init(dev, &output->crtc, &output->primary, NULL, &crtc_funcs) ||
+    if (drm_crtc_init(dev, &output->crtc, &output->primary, card->cursor_size ? &output->cursor : NULL, &crtc_funcs) ||
         drm_connector_init(dev, &output->connector, connector_type, &connector_funcs) ||
         drm_encoder_init(dev, &output->encoder, encoder_type, 1U << index, NULL))
         return NULL;
@@ -345,13 +430,16 @@ int shadow_card_init(struct shadow_card* card, const struct drm_driver* driver, 
     config->max_width = max_width;
     config->max_height = max_height;
     config->preferred_depth = 24;
-    config->fb_modifiers_not_supported = true;
+    config->fb_modifiers_not_supported = !ops->check_fb;
+    config->is_live = is_live;
 
     return 0;
 }
 
 int shadow_card_register(struct shadow_card* card) {
     int error = drm_vblank_init(&card->drm, card->num_outputs);
+
+    card->drm.mode_config->cursor_width = card->drm.mode_config->cursor_height = card->cursor_size;
 
     if (!error)
         error = drm_dev_register(&card->drm);

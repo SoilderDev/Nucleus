@@ -6,7 +6,8 @@
 #include <nucleus/video/fb.h>
 
 // Graphics cards that show a part of their own memory. Programs draw into normal memory, and
-// what has changed is copied to the card. All that is left for a driver is to set modes.
+// what has changed is copied to the card. All that is left for a driver is to set modes. If it
+// can also draw, pictures in the memory of the card are shown as they are.
 
 #define SHADOW_MAX_OUTPUTS 8
 
@@ -15,7 +16,7 @@ struct shadow_card;
 struct shadow_output {
     struct shadow_card* card;
     u32 index;
-    struct drm_plane primary;
+    struct drm_plane primary, cursor;
     struct drm_crtc crtc;
     struct drm_encoder encoder;
     struct drm_connector connector;
@@ -24,6 +25,7 @@ struct shadow_output {
     u8* screen;
     u32 pitch, bits_per_pixel;
     struct fb_bitfield red, green, blue;
+    bool scans_out;                 // a framebuffer, and not `screen`
 
     // Of the monitor; with mode_config->mutex
     bool disconnected;
@@ -43,6 +45,19 @@ struct shadow_ops {
     // Finds out what is connected: sets the fields above. Optional.
     void (*detect)(struct shadow_output* output);
     void (*release)(struct shadow_card* card);  // frees everything of the driver, and the card
+
+    // For framebuffers in the memory of the card, all optional. The first returns 1 if it can be
+    // shown as it is, 0 if it has to be copied, or an error if neither is possible.
+    int (*check_fb)(struct shadow_card* card, const struct drm_framebuffer* fb);
+    // Shows the part from (x, y) on, or `screen` again if there is no framebuffer
+    void (*scan_out)(struct shadow_output* output, const struct drm_framebuffer* fb, u32 x, u32 y);
+    void (*panic)(struct shadow_output* output);    // `screen` again, when nothing else works any more
+    // Like those of struct drm_crtc_funcs
+    i64 (*vblank_time)(struct shadow_output* output);
+    bool (*flip_done)(struct shadow_output* output);
+    // With `cursor_size`. The framebuffer can be read at `vaddr`; without one, there is no cursor.
+    void (*set_cursor)(struct shadow_output* output, const struct drm_framebuffer* fb);
+    void (*move_cursor)(struct shadow_output* output, int x, int y);
 };
 
 struct shadow_card {
@@ -51,6 +66,10 @@ struct shadow_card {
     struct shadow_output* outputs[SHADOW_MAX_OUTPUTS];
     u32 num_outputs;
     bool fixed;                     // there is only one mode
+    // Set before the outputs are added: the largest cursor, or 0, and what check_fb() knows
+    u32 cursor_size;
+    const u64* modifiers;
+    u32 modifier_count;
     bool paused;                    // with copy_lock
     mutex_t copy_lock;
 };

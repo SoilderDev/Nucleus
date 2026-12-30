@@ -238,6 +238,11 @@ struct drm_crtc_funcs {
     // Interrupts for vblanks: from now on drm_crtc_handle_vblank() is called. With interrupts off.
     int (*enable_vblank)(struct drm_crtc* crtc);
     void (*disable_vblank)(struct drm_crtc* crtc);
+    // For the timer that is there instead of interrupts, if the hardware can be asked. Both are
+    // optional, and called with interrupts off. When the last vblank was, or 0; and whether the
+    // last picture is on the screen, as it can take longer than the next vblank.
+    i64 (*vblank_time)(struct drm_crtc* crtc);
+    bool (*flip_done)(struct drm_crtc* crtc);
 };
 
 struct drm_encoder_funcs {
@@ -340,6 +345,8 @@ struct drm_mode_config {
     bool prefer_shadow;                 // reading from buffers is slow
     bool async_page_flip;
     bool fb_modifiers_not_supported;    // only linear buffers, and there is no way to ask
+    // Whether changes in a framebuffer are seen without DIRTYFB, which programs like to know. Optional.
+    bool (*is_live)(const struct drm_framebuffer* fb);
 
     // Properties that all drivers have
     struct drm_property *plane_type, *in_formats;
@@ -428,7 +435,6 @@ struct drm_vblank_crtc {
 
     // For hardware without interrupts
     struct timer_list timer;
-    i64 timer_next;
 };
 
 int drm_vblank_init(struct drm_device* dev, u32 num_crtcs);
