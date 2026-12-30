@@ -108,6 +108,14 @@ static rpc_message_header_v* receive(struct nv* nv) {
     return &((GSP_MSG_QUEUE_ELEMENT*)nv->message)->rpc;
 }
 
+// What went wrong inside of it. It also sends these for small things, so only the start is interesting.
+static void print_record(struct nv* nv, NV2080CtrlNocatJournalInsertRecord* record) {
+    record->source[sizeof(record->source) - 1] = '\0';
+    record->faultingEngine[sizeof(record->faultingEngine) - 1] = '\0';
+    nv_err(nv, "the firmware says: type %u, code %llx, \"%s\" \"%s\", bugcheck %x, subsystem %x\n", record->recType,
+           record->errorCode, record->source, record->faultingEngine, record->bugcheck, record->subsystem);
+}
+
 static int handle_event(struct nv* nv, rpc_message_header_v* rpc) {
     void* data = rpc + 1;
     usize size = rpc->length - sizeof(*rpc);
@@ -123,6 +131,9 @@ static int handle_event(struct nv* nv, rpc_message_header_v* rpc) {
 
         log->errString[sizeof(log->errString) - 1] = '\0';
         nv_err(nv, "the firmware says: Xid %u %s\n", log->exceptType, log->errString);
+    } else if (rpc->function == NV_VGPU_MSG_EVENT_GSP_POST_NOCAT_RECORD && !nv->running &&
+               size >= offsetof(NV2080CtrlNocatJournalInsertRecord, diagBuffer)) {
+        print_record(nv, data);
     }
 
     return 0;
@@ -157,14 +168,14 @@ static int wait_for(struct nv* nv, u32 function, void* answer, usize size, u32 m
         }
 
         if (rpc->rpc_result) {
-            nv_err(nv, "request %u has failed: %x\n", function, rpc->rpc_result);
+            nv_err(nv, "request 0x%x has failed: 0x%x\n", function, rpc->rpc_result);
             return -EIO;
         }
 
         usize length = rpc->length - sizeof(*rpc);
 
         if (length < size) {
-            nv_err(nv, "the answer to request %u is too short: %zu, not %zu\n", function, length, size);
+            nv_err(nv, "the answer to request 0x%x is too short: %zu, not %zu\n", function, length, size);
             return -EIO;
         }
 
@@ -176,7 +187,7 @@ static int wait_for(struct nv* nv, u32 function, void* answer, usize size, u32 m
 
     if (!function) return 0;
 
-    nv_err(nv, "there is no answer to request %u\n", function);
+    nv_err(nv, "there is no answer to request 0x%x\n", function);
 
     return -ETIMEDOUT;
 }

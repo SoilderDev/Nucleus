@@ -311,6 +311,23 @@ typedef struct rpc_os_error_log_v17_00
     NvU32      preemptiveRemovalPreviousXid;
 } rpc_os_error_log_v17_00;
 
+#define NV2080_NOCAT_JOURNAL_MAX_DIAG_BUFFER     1024
+#define NV2080_NOCAT_JOURNAL_MAX_STR_LEN         65
+
+typedef struct NV2080CtrlNocatJournalInsertRecord {
+    NvU32 flags;
+    NV_DECLARE_ALIGNED(NvU64 timestamp, 8);
+    NvU8  recType;
+    NvU32 bugcheck;
+    char  source[NV2080_NOCAT_JOURNAL_MAX_STR_LEN];
+    NvU32 subsystem;
+    NV_DECLARE_ALIGNED(NvU64 errorCode, 8);
+    char  faultingEngine[NV2080_NOCAT_JOURNAL_MAX_STR_LEN];
+    NvU32 tdrReason;
+    NvU32 diagBufferLen;
+    NvU8  diagBuffer[NV2080_NOCAT_JOURNAL_MAX_DIAG_BUFFER];
+} NV2080CtrlNocatJournalInsertRecord;
+
 typedef enum GSP_SEQ_BUF_OPCODE
 {
     GSP_SEQ_BUF_OPCODE_REG_WRITE = 0,
@@ -1035,5 +1052,6 @@ typedef struct NV2080_CTRL_EVENT_SET_NOTIFICATION_PARAMS {
 #define NV_VGPU_MSG_EVENT_GSP_RUN_CPU_SEQUENCER 0x1002
 #define NV_VGPU_MSG_EVENT_POST_EVENT            0x1003
 #define NV_VGPU_MSG_EVENT_OS_ERROR_LOG          0x1006
+#define NV_VGPU_MSG_EVENT_GSP_POST_NOCAT_RECORD 0x1020
 
 #endif // _NVRM_H
