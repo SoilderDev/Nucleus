@@ -88,7 +88,7 @@
 #define POSITION_POINT_OUT     0x208
 
 #define FORMAT_XRGB 0xE6
-#define LINEAR      0x10
+#define LINEAR      0x10               // only for Turing, the others see it from the memory
 
 #define DEPTH_24 4
 
@@ -344,7 +344,7 @@ static void push_window(struct nv* nv, struct nv_head* head, const struct nv_mod
 
     PUSH(window, WINDOW_SEMAPHORE, 0, 0);
     PUSH(window, WINDOW_PRESENT, 1);
-    PUSH(window, WINDOW_SIZE, size, LINEAR, FORMAT_XRGB, mode->pitch >> 6);
+    PUSH(window, WINDOW_SIZE, size, nv->chip->family == NV_TURING ? LINEAR : 0, FORMAT_XRGB, mode->pitch >> 6);
     PUSH(window, WINDOW_MEMORY, HANDLE_SCREEN);
     PUSH(window, WINDOW_OFFSET, head->memory.addr >> 8);
     PUSH(window, WINDOW_POINT_IN, 0);
