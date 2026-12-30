@@ -400,18 +400,21 @@ static struct task_struct* copy_process(struct kernel_clone_args* args) {
     task->cpus_mask = args->cpu >= 0 ? 1ULL << args->cpu :
                       args->fn || (current->flags & PF_IDLE) ? ~0ULL : current->cpus_mask;
 
+    // Threads of the kernel often start while a program waits for something, but its files are not theirs
+    const struct task_struct* from = args->fn ? &init_task : current;
+
     if (flags & CLONE_FILES) {
-        __atomic_add_fetch(&current->files->count, 1, __ATOMIC_RELAXED);
-        task->files = current->files;
+        __atomic_add_fetch(&from->files->count, 1, __ATOMIC_RELAXED);
+        task->files = from->files;
     } else {
-        task->files = dup_files(current->files);
+        task->files = dup_files(from->files);
     }
 
     if (flags & CLONE_FS) {
-        __atomic_add_fetch(&current->fs->count, 1, __ATOMIC_RELAXED);
-        task->fs = current->fs;
+        __atomic_add_fetch(&from->fs->count, 1, __ATOMIC_RELAXED);
+        task->fs = from->fs;
     } else {
-        task->fs = dup_fs(current->fs);
+        task->fs = dup_fs(from->fs);
     }
 
     task->sighand = copy_sighand(flags);
