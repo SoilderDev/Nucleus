@@ -12,7 +12,7 @@ One driver, `nvkms`, for all cards whose firmware does most of the work:
 
 It shows a picture on all monitors, in all their modes. Programs use it like any other [graphics card](drm.md), and draw with the processor, as there is no 3D. Older cards and those from RTX 50xx on have `simpledrm`, so one monitor in the mode of the BIOS.
 
-> **Not confirmed on a real card yet.** On an RTX 4070 SUPER, three versions could load and start the firmware, which then stopped with error 0x59 while it set up the graphics engine. The likely cause, too little free video memory, is fixed, but that was only tested with [a program that behaves like a card](#how-it-was-tested). If the screen stays dark, boot with `nvidia.modeset=0`.
+> On a real card, it was tried with an RTX 4070 SUPER: the firmware starts, and the console is on two monitors with DisplayPort. The other cards were only tested with [a program that behaves like a card](#how-it-was-tested). If the screen stays dark, boot with `nvidia.modeset=0`.
 
 ## The firmware
 
@@ -77,6 +77,7 @@ If something fails before step 7, the mode of the BIOS stays. If it fails later,
 | `the card is not ready` | The card has not finished its own start |
 | `FWSEC …`, `SEC2: a program has failed` | The firmware was not accepted or could not be loaded |
 | `the firmware says: …` | An error inside of the firmware, in its own words |
+| `the firmware says: Xid 56 CMDre 1 228 10 …` | The display engine did not accept a value: channel, method and data, in hexadecimal. A mistake in `disp.c` |
 | `request 0x1001 has failed: 0x59` | The firmware runs, but could not set up the card. The second number is from [`nvstatuscodes.h`](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/common/sdk/nvidia/inc/nvstatuscodes.h) |
 | `memory …`, `register …`, `message …`, `record …` | The state of the card and the data of all errors, if the firmware could not start. Please send the whole log |
 | `there is already firmware on the card` | It was not stopped the last time. Switch the computer off and on again |
