@@ -58,6 +58,7 @@ struct nv_dp_stream {
 
 // A command for the object that has the monitors
 int nv_disp_control(struct nv* nv, u32 command, void* params, usize size);
+int nv_disp_try_control(struct nv* nv, u32 command, void* params, usize size);     // without a message
 int nv_head_enable(struct nv* nv, struct nv_head* head, const struct nv_mode* mode);
 int nv_head_disable(struct nv* nv, struct nv_head* head, u32 sor);
 // False if the link is too slow

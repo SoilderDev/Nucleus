@@ -111,6 +111,12 @@ int nv_disp_control(struct nv* nv, u32 command, void* params, usize size) {
     return nv_rm_control(nv, CLIENT, DISPLAY, command, params, size);
 }
 
+int nv_disp_try_control(struct nv* nv, u32 command, void* params, usize size) {
+    u32 status;
+
+    return nv_rm_try_control(nv, CLIENT, DISPLAY, command, params, size, &status);
+}
+
 static int internal_control(struct nv* nv, u32 command, void* params, usize size) {
     return nv_rm_control(nv, nv->internal_client, nv->internal_subdevice, command, params, size);
 }

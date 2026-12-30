@@ -205,6 +205,8 @@ int nv_rm_alloc(struct nv* nv, u32 client, u32 parent, u32 handle, u32 class, co
 void nv_rm_free(struct nv* nv, u32 client, u32 handle);
 // -EAGAIN if it should be tried again, then `params` can tell when
 int nv_rm_control(struct nv* nv, u32 client, u32 object, u32 command, void* params, usize size);
+// The same without a message, for what can fail in a working system. `status` is that of the firmware.
+int nv_rm_try_control(struct nv* nv, u32 client, u32 object, u32 command, void* params, usize size, u32* status);
 
 // Showing pictures (disp.c, output.c)
 int nv_disp_init(struct nv* nv);

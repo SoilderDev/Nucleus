@@ -109,14 +109,7 @@ static rpc_message_header_v* receive(struct nv* nv) {
     return &((GSP_MSG_QUEUE_ELEMENT*)nv->message)->rpc;
 }
 
-// What went wrong inside of it. It also sends these for small things, so only the start is interesting.
-static void print_record(struct nv* nv, NV2080CtrlNocatJournalInsertRecord* record) {
-    record->source[sizeof(record->source) - 1] = '\0';
-    record->faultingEngine[sizeof(record->faultingEngine) - 1] = '\0';
-    nv_err(nv, "the firmware says: type %u, code %llx, \"%s\" \"%s\", bugcheck %x, subsystem %x\n", record->recType,
-           record->errorCode, record->source, record->faultingEngine, record->bugcheck, record->subsystem);
-}
-
+// It also sends errors for small things, so they are only printed if it cannot start
 static void keep_event(struct nv* nv, u32 function, const void* data, usize size) {
     struct nv_start_log* log = nv->start_log;
 
@@ -143,7 +136,7 @@ static void print_hex(struct nv* nv, u32 index, const u8* data, u32 size) {
 
 // Only NVIDIA knows what is in the data of a record, but parts of it can be recognized
 void nv_rpc_print_start(struct nv* nv) {
-    const struct nv_start_log* log = nv->start_log;
+    struct nv_start_log* log = nv->start_log;
 
     if (!log) return;
 
@@ -151,9 +144,13 @@ void nv_rpc_print_start(struct nv* nv) {
         nv_info(nv, "message %u was %x\n", i, log->events[i]);
 
     for (u32 i = 0; i < log->num_records; i++) {
-        const NV2080CtrlNocatJournalInsertRecord* record = &log->records[i];
+        NV2080CtrlNocatJournalInsertRecord* record = &log->records[i];
         u32 size = record->diagBufferLen;
 
+        record->source[sizeof(record->source) - 1] = '\0';
+        record->faultingEngine[sizeof(record->faultingEngine) - 1] = '\0';
+        nv_err(nv, "the firmware says: type %u, code %llx, \"%s\" \"%s\", bugcheck %x, subsystem %x\n", record->recType,
+               record->errorCode, record->source, record->faultingEngine, record->bugcheck, record->subsystem);
         nv_info(nv, "record %u: flags %x, time %llu, reason %x, %u bytes\n", i, record->flags, record->timestamp,
                 record->tdrReason, size);
         print_hex(nv, i, record->diagBuffer, size < sizeof(record->diagBuffer) ? size : sizeof(record->diagBuffer));
@@ -177,9 +174,6 @@ static int handle_event(struct nv* nv, rpc_message_header_v* rpc) {
 
         log->errString[sizeof(log->errString) - 1] = '\0';
         nv_err(nv, "the firmware says: Xid %u %s\n", log->exceptType, log->errString);
-    } else if (rpc->function == NV_VGPU_MSG_EVENT_GSP_POST_NOCAT_RECORD && !nv->running &&
-               size >= offsetof(NV2080CtrlNocatJournalInsertRecord, diagBuffer)) {
-        print_record(nv, data);
     }
 
     return 0;
@@ -318,7 +312,7 @@ void nv_rm_free(struct nv* nv, u32 client, u32 handle) {
     nv_rpc_call(nv, NV_VGPU_MSG_FUNCTION_FREE, &rpc, sizeof(rpc));
 }
 
-int nv_rm_control(struct nv* nv, u32 client, u32 object, u32 command, void* params, usize size) {
+int nv_rm_try_control(struct nv* nv, u32 client, u32 object, u32 command, void* params, usize size, u32* status) {
     rpc_gsp_rm_control_v03_00 rpc = { .hClient = client, .hObject = object, .cmd = command, .paramsSize = size };
 
     mutex_lock(&nv->lock);
@@ -336,13 +330,17 @@ int nv_rm_control(struct nv* nv, u32 client, u32 object, u32 command, void* para
     }
 
     mutex_unlock(&nv->lock);
+    *status = error ? 0 : rpc.status;
 
-    if (error) return error;
+    return error ? error : to_errno(rpc.status);
+}
 
-    error = to_errno(rpc.status);
+int nv_rm_control(struct nv* nv, u32 client, u32 object, u32 command, void* params, usize size) {
+    u32 status;
+    int error = nv_rm_try_control(nv, client, object, command, params, size, &status);
 
-    if (error == -EIO)
-        nv_err(nv, "command %x has failed: %x\n", command, rpc.status);
+    if (error == -EIO && status)
+        nv_err(nv, "command %x has failed: %x\n", command, status);
 
     return error;
 }

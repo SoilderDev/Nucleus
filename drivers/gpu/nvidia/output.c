@@ -94,7 +94,8 @@ static int aux_transfer(struct nv* nv, u32 display, u32 command, u32 address, vo
         if (size && !(command & 1))
             memcpy(params.data, data, size);
 
-        int error = nv_disp_control(nv, NV0073_CTRL_CMD_DP_AUXCH_CTRL, &params, sizeof(params));
+        // Monitors do not have to answer
+        int error = nv_disp_try_control(nv, NV0073_CTRL_CMD_DP_AUXCH_CTRL, &params, sizeof(params));
 
         if (error == -EAGAIN) {
             timer_sleep_ms(params.retryTimeMs && params.retryTimeMs < 500 ? params.retryTimeMs : 1);
@@ -154,8 +155,8 @@ static int read_block(struct nv* nv, u32 display, u8* data, u32 block) {
             done += error;
     }
 
-    // Only an address: this is the end
-    aux_transfer(nv, display, AUX_I2C_WRITE, I2C_EDID, NULL, 0);
+    // Only an address: this is the end. It has to be a read like before, and some monitors refuse it anyway.
+    aux_transfer(nv, display, AUX_I2C_READ, I2C_EDID, NULL, 0);
 
     return error < 0 ? error : 0;
 }
