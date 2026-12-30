@@ -15,6 +15,10 @@
 #define WPR2_HIGH   0x1FA828
 #define DISP_VGA    0x625F04
 #define SEC2_STATUS 0x1180F8
+#define BOOT_LOCK   0x118128
+#define BOOT_STATE  0x118234
+#define FLUSH_PAGE  0x100C10
+#define FLUSH_HIGH  0x100C40
 
 #define MB 0x100000ULL
 
@@ -45,6 +49,34 @@ int nv_gsp_reset(struct nv* nv) {
 static void write_libos(struct nv* nv) {
     nv_flcn_wr32(&nv->gsp, 0x040, nv->libos.addr);
     nv_flcn_wr32(&nv->gsp, 0x044, nv->libos.addr >> 32);
+}
+
+// The card makes sure that its writes have arrived in the memory of the computer by reading a page
+// there. The programs on it rely on that, and the firmware expects that the driver has set it.
+static int set_flush_page(struct nv* nv) {
+    int error = nv_mem_alloc(&nv->flush, PAGE_SIZE);
+
+    if (error) return error;
+
+    if (nv->chip->family != NV_TURING)
+        nv_wr32(nv, FLUSH_HIGH, nv->flush.addr >> 40);
+
+    nv_wr32(nv, FLUSH_PAGE, nv->flush.addr >> 8);
+
+    return 0;
+}
+
+static void clear_flush_page(struct nv* nv) {
+    if (!nv->flush.data) return;
+
+    nv_wr32(nv, FLUSH_PAGE, 0);
+    nv_rd32(nv, FLUSH_PAGE);
+    nv_mem_free(&nv->flush);
+}
+
+// The card has firmware of its own, which sets it up after it was switched on
+static bool wait_ready(struct nv* nv) {
+    return nv_wait(nv, BOOT_LOCK, 1, 1, 4000) && nv_wait(nv, BOOT_STATE, 0xFF, 0xFF, 4000);
 }
 
 // Video memory ------------------------------------------------------------------------------------
@@ -432,7 +464,8 @@ int nv_gsp_sequencer(struct nv* nv, rpc_run_cpu_sequencer_v17_00* seq, usize siz
             nv_mask(nv, args[0], args[1], args[2]);
             break;
         case GSP_SEQ_BUF_OPCODE_REG_POLL:
-            nv_wait(nv, args[0], args[1], args[2], args[3] ? args[3] / 1000 + 1 : 4000);
+            if (!nv_wait(nv, args[0], args[1], args[2], args[3] ? args[3] / 1000 + 1 : 4000))
+                nv_err(nv, "register %x stays at %x, not %x (%x)\n", args[0], nv_rd32(nv, args[0]), args[2], args[4]);
             break;
         case GSP_SEQ_BUF_OPCODE_DELAY_US:
             if (args[0] >= 2000)
@@ -453,7 +486,8 @@ int nv_gsp_sequencer(struct nv* nv, rpc_run_cpu_sequencer_v17_00* seq, usize siz
             nv_falcon_start(&nv->gsp);
             break;
         case GSP_SEQ_BUF_OPCODE_CORE_WAIT_FOR_HALT:
-            nv_wait(nv, nv->gsp.base + 0x100, 0x10, 0x10, 4000);
+            if (!nv_wait(nv, nv->gsp.base + 0x100, 0x10, 0x10, 4000))
+                nv_err(nv, "%s: a program of the firmware does not end\n", nv->gsp.name);
             break;
         case GSP_SEQ_BUF_OPCODE_CORE_RESUME:
             error = resume_core(nv);
@@ -504,6 +538,11 @@ static int read_static_info(struct nv* nv) {
 }
 
 int nv_gsp_start(struct nv* nv) {
+    if (!wait_ready(nv)) {
+        nv_err(nv, "the card is not ready: %x %x\n", nv_rd32(nv, BOOT_LOCK), nv_rd32(nv, BOOT_STATE));
+        return -ETIMEDOUT;
+    }
+
     if (nv_rd32(nv, WPR2_HIGH)) {
         nv_err(nv, "there is already firmware on the card, it has to be switched off once\n");
         return -EBUSY;
@@ -511,6 +550,8 @@ int nv_gsp_start(struct nv* nv) {
 
     int error = prepare(nv);
 
+    if (!error)
+        error = set_flush_page(nv);
     if (!error)
         error = nv_fwsec_run(nv, NV_FWSEC_FRTS);
     if (error) return error;
@@ -576,10 +617,14 @@ void nv_gsp_stop(struct nv* nv) {
     if (nv_rd32(nv, WPR2_HIGH) && !nv_booter_run(nv, nv->fw_unload, 0xFF000000FFULL) && nv_rd32(nv, WPR2_HIGH))
         nv_err(nv, "the memory of the firmware is still protected\n");
 
-    nv->loaded = false;
+    nv->loaded = nv_rd32(nv, WPR2_HIGH);
 }
 
 void nv_gsp_free(struct nv* nv) {
+    // It could not be stopped, and may still write to its memory
+    if (nv->loaded) return;
+
+    clear_flush_page(nv);
     free_radix3(&nv->image);
 
     struct nv_mem* all[] = {

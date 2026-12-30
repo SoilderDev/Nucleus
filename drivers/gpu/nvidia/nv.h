@@ -89,7 +89,7 @@ struct nv {
     const struct firmware *fw_gsp, *fw_boot, *fw_load, *fw_unload, *fw_loader;
     struct nv_falcon gsp, sec2;
     struct nv_layout fb;
-    struct nv_mem boot, wpr_meta, signature, libos, logs[3], rmargs, shared;
+    struct nv_mem boot, wpr_meta, signature, libos, logs[3], rmargs, shared, flush;
     struct nv_radix3 image;
     struct nv_queue cmdq, msgq;
     u32 app_version, boot_size;
