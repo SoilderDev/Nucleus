@@ -12,7 +12,7 @@ One driver, `nvkms`, for all cards whose firmware does most of the work:
 
 It shows a picture on all monitors, in all their modes. Programs use it like any other [graphics card](drm.md), and draw with the processor, as there is no 3D. Older cards and those from RTX 50xx on have `simpledrm`, so one monitor in the mode of the BIOS.
 
-> **Not confirmed on a real card yet.** On an RTX 4070 SUPER, two versions could load and start the firmware, which then stopped with error 0x59. The cause is not known. Since then, the driver does more of what NVIDIA's own one does before the start, but that was only tested with [a program that behaves like a card](#how-it-was-tested). If the screen stays dark, boot with `nvidia.modeset=0`.
+> **Not confirmed on a real card yet.** On an RTX 4070 SUPER, three versions could load and start the firmware, which then stopped with error 0x59 while it set up the graphics engine. The likely cause, too little free video memory, is fixed, but that was only tested with [a program that behaves like a card](#how-it-was-tested). If the screen stays dark, boot with `nvidia.modeset=0`.
 
 ## The firmware
 
@@ -28,6 +28,10 @@ These cards have a processor of their own, the GSP, which runs the larger part o
 `*` stands for `gsp`, `bootloader`, `booter_load` and `booter_unload`. They are in [linux-firmware](https://gitlab.com/kernel-firmware/linux-firmware), and have to be unpacked if a distribution has compressed them. In Cytosol, install the package `nvidia-firmware`.
 
 It has to be exactly version 570.144, since the messages for the firmware are different in each one.
+
+## Video memory at the start
+
+A card first clears only the last 256 MB of its memory, and locks the rest until that is cleared as well. The firmware has to fit in there with its heap, and needs some of it for the engines. The heap is as large as with NVIDIA's own driver (`_kgspCalculateFwHeapSize()` in [`kernel_gsp.c`](https://github.com/NVIDIA/open-gpu-kernel-modules/blob/570.144/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c)): 128 MB for a card with 12 GB.
 
 ## Options
 
