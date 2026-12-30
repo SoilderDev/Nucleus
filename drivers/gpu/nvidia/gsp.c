@@ -11,6 +11,17 @@
 // Starting and stopping the firmware. FWSEC makes a region in video memory that only the
 // GSP can use ("WPR2"), then a program on SEC2 checks the firmware and copies it there.
 
+#define CLOCK_LOW    0x009400
+#define CLOCK_HIGH   0x009410
+#define CLOCK_ACCESS 0x009430
+#define IRQ_OFF      0xB81610
+
+#define LOCK_ACCESS  0x1FA7C8
+#define LOCK_LOW     0x1FA82C
+#define LOCK_HIGH    0x1FA830
+
+#define NO_METHOD    0xFFFF         // the status if ACPI does not have something
+
 #define WPR2_LOW    0x1FA824
 #define WPR2_HIGH   0x1FA828
 #define DISP_VGA    0x625F04
@@ -79,6 +90,20 @@ static bool wait_ready(struct nv* nv) {
     return nv_wait(nv, BOOT_LOCK, 1, 1, 4000) && nv_wait(nv, BOOT_STATE, 0xFF, 0xFF, 4000);
 }
 
+// The firmware takes its time from the card. Before that, the clock of the card starts at 0.
+static void set_clock(struct nv* nv) {
+    u64 now = ktime_get_real_ns();
+
+    if (!(nv_rd32(nv, CLOCK_ACCESS) & 0x10)) {
+        nv_info(nv, "the clock of the card cannot be set: %x\n", nv_rd32(nv, CLOCK_ACCESS));
+        return;
+    }
+
+    nv_wr32(nv, CLOCK_HIGH, now >> 32);
+    // This takes over both
+    nv_wr32(nv, CLOCK_LOW, now);
+}
+
 // Video memory ------------------------------------------------------------------------------------
 
 static u64 vram_size(struct nv* nv) {
@@ -100,8 +125,23 @@ static u64 vga_workspace(struct nv* nv, u64 size) {
     return value < base ? size - 0x20000 : value;
 }
 
+// The BIOS can lock a part of the memory, and the firmware has to be below it. Returns its start, or `size`.
+static u64 locked_memory(struct nv* nv, u64 size) {
+    if (nv->chip->family == NV_TURING || !(nv_rd32(nv, LOCK_ACCESS) & 1)) return size;
+
+    u64 low = (u64)(nv_rd32(nv, LOCK_LOW) >> 4) << 12, high = (u64)(nv_rd32(nv, LOCK_HIGH) >> 4) << 12;
+
+    if (!low || high < low || low >= size) return size;
+
+    nv_info(nv, "the BIOS has locked %llx to %llx of %llx\n", low, high, size);
+
+    // Only the end of the memory is empty from the start, and the firmware needs that
+    return size - low < 32 * MB ? low : size;
+}
+
 // From the end: what the BIOS uses, the region of FWSEC, the loader, the firmware and its heap
-void nv_layout_init(struct nv_layout* fb, enum nv_family family, u64 size, u64 vga, u64 boot_size, u64 elf_size) {
+void nv_layout_init(struct nv_layout* fb, enum nv_family family, u64 size, u64 vga, u64 locked, u64 boot_size,
+                    u64 elf_size) {
     bool old = family == NV_TURING;
     u64 heap = (old ? GSP_FW_HEAP_PARAM_OS_SIZE_LIBOS2 : GSP_FW_HEAP_PARAM_OS_SIZE_LIBOS3_BAREMETAL) +
                GSP_FW_HEAP_PARAM_BASE_RM_SIZE_TU10X +
@@ -114,7 +154,8 @@ void nv_layout_init(struct nv_layout* fb, enum nv_family family, u64 size, u64 v
 
     fb->size = size;
     fb->vga = vga;
-    fb->frts = nv_align_down(vga, 0x20000) - MB;
+    fb->end = nv_align_down(locked < vga ? locked : vga, 0x20000);
+    fb->frts = fb->end - MB;
     fb->boot = nv_align_down(fb->frts - boot_size, 0x1000);
     fb->elf_size = elf_size;
     fb->elf = nv_align_down(fb->boot - elf_size, 0x10000);
@@ -316,7 +357,7 @@ static int make_meta(struct nv* nv, const RM_RISCV_UCODE_DESC* desc, u64 signatu
         .gspFwRsvdStart = fb->rsvd, .nonWprHeapOffset = fb->rsvd, .nonWprHeapSize = MB,
         .gspFwWprStart = fb->wpr, .gspFwHeapOffset = fb->heap, .gspFwHeapSize = fb->heap_size,
         .gspFwOffset = fb->elf, .bootBinOffset = fb->boot, .frtsOffset = fb->frts, .frtsSize = MB,
-        .gspFwWprEnd = nv_align_down(fb->vga, 0x20000), .fbSize = fb->size,
+        .gspFwWprEnd = fb->end, .fbSize = fb->size,
         .vgaWorkspaceOffset = fb->vga, .vgaWorkspaceSize = fb->size - fb->vga,
     };
 
@@ -346,7 +387,8 @@ static int prepare(struct nv* nv) {
 
     nv->app_version = desc->appVersion;
     nv->boot_size = header[5];
-    nv_layout_init(&nv->fb, nv->chip->family, size, vga_workspace(nv, size), nv->boot_size, image_size);
+    nv_layout_init(&nv->fb, nv->chip->family, size, vga_workspace(nv, size), locked_memory(nv, size),
+                   nv->boot_size, image_size);
 
     int error = make_radix3(&nv->image, image, image_size);
 
@@ -376,6 +418,11 @@ static int send_system_info(struct nv* nv) {
         .PCIDeviceID = (u32)pdev->device << 16 | pdev->vendor,
         .PCISubDeviceID = (u32)pdev->subsystem_device << 16 | pdev->subsystem_vendor,
         .PCIRevisionID = pdev->revision, .bIsPrimary = 1,
+        // It was asked, and there is nothing. Otherwise the firmware does not know that.
+        .acpiMethodData = {
+            .bValid = 1, .dodMethodData.status = NO_METHOD, .jtMethodData.status = NO_METHOD,
+            .capsMethodData.status = NO_METHOD,
+        },
     };
 
     return nv_rpc_send(nv, NV_VGPU_MSG_FUNCTION_GSP_SET_SYSTEM_INFO, &info, sizeof(info));
@@ -547,6 +594,10 @@ int nv_gsp_start(struct nv* nv) {
         nv_err(nv, "there is already firmware on the card, it has to be switched off once\n");
         return -EBUSY;
     }
+
+    // Nobody handles those that the BIOS has left on
+    nv_wr32(nv, IRQ_OFF, 0xF);
+    set_clock(nv);
 
     int error = prepare(nv);
 
