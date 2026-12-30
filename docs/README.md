@@ -21,6 +21,7 @@
 | [Terminals](terminals.md) | Virtual, serial and pseudo terminals, the system console |
 | [Framebuffers and fonts](graphics.md) | `/dev/fb0`, drawing, font formats |
 | [Graphics cards](drm.md) | DRM: screens, buffers, 3D, writing a driver |
+| [NVIDIA graphics cards](nvidia.md) | Which cards work, their firmware, how the driver works |
 | [Sound](sound.md) | ALSA: cards, streams, controls, writing a driver |
 | [Input devices](input.md) | Keyboards, `/dev/input` |
 | [USB](usb.md) | Writing drivers for USB devices and controllers |

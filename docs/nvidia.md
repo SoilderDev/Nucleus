@@ -1,0 +1,83 @@
+# NVIDIA graphics cards
+
+`drivers/gpu/nvidia/`, `CONFIG_DRM_NVIDIA`
+
+One driver, `nvkms`, for all cards whose firmware does most of the work:
+
+| Generation | Cards |
+|---|---|
+| Turing | GeForce GTX 16xx and RTX 20xx, and the workstation cards of that time |
+| Ampere | GeForce RTX 30xx |
+| Ada | GeForce RTX 40xx |
+
+It shows a picture on all monitors, in all their modes. Programs use it like any other [graphics card](drm.md), and draw with the processor, as there is no 3D. Older cards and those from RTX 50xx on have `simpledrm`, so one monitor in the mode of the BIOS.
+
+> **Not tested on a real card yet.** So far, the driver has only run with [a program that behaves like a card](#how-it-was-tested). If the screen stays dark, boot with `nvidia.modeset=0`.
+
+## The firmware
+
+These cards have a processor of their own, the GSP, which runs the larger part of NVIDIA's driver. Its firmware is not part of the kernel. The driver looks for these files, and without them it leaves the card alone:
+
+| Cards | Files in `/lib/firmware/nvidia/` |
+|---|---|
+| RTX 20xx (TU102, TU104, TU106) | `tu102/gsp/*-570.144.bin`, `tu102/acr/bl.bin` |
+| GTX 16xx (TU116, TU117) | `tu116/gsp/*-570.144.bin`, `tu116/acr/bl.bin` |
+| Ampere | `ga102/gsp/*-570.144.bin` |
+| Ada | `ad102/gsp/*-570.144.bin` |
+
+`*` stands for `gsp`, `bootloader`, `booter_load` and `booter_unload`. They are in [linux-firmware](https://gitlab.com/kernel-firmware/linux-firmware), and have to be unpacked if a distribution has compressed them. In Cytosol, install the package `nvidia-firmware`.
+
+It has to be exactly version 570.144, since the messages for the firmware are different in each one.
+
+## Options
+
+| Kernel command line | Effect |
+|---|---|
+| `nvidia.modeset=0` | Leaves NVIDIA cards alone |
+| `video=DP-1:1920x1080` | The size of the console [on a connector](drm.md#trying-it) |
+
+## How it works
+
+| File | Contents |
+|---|---|
+| `device.c` | Finding the card, and the order of everything |
+| `bios.c` | The BIOS of the card, which contains a program that is needed |
+| `falcon.c` | Starting programs on the small processors of the card |
+| `gsp.c` | Preparing and starting the firmware |
+| `rpc.c` | Messages to the firmware and back |
+| `memory.c` | Memory of the card, and memory that it can read |
+| `disp.c` | The display engine: channels, heads, pictures |
+| `output.c` | Connectors: finding monitors, their EDID, DisplayPort and HDMI |
+| `nv.h`, `disp.h` | What these files share |
+| `nvrm.h` | Structures of the firmware, from NVIDIA's open driver |
+
+1. A thread waits for the root filesystem and loads the files.
+2. `simpledrm` stops writing to the screen, as its memory cannot be reached in the meantime.
+3. A program from the BIOS (FWSEC) protects the end of the memory. Another one (the booter) checks the firmware, copies it there and starts it.
+4. The driver tells the firmware about the computer, and asks which connectors there are.
+5. It takes the screens over. Programs draw into normal memory, and `shadow.c` copies what has changed.
+6. Every 200 ms, the driver looks for messages, for example that a monitor was plugged in.
+
+Before a shutdown, the firmware is stopped and the protection removed, so that the next system can use the card.
+
+If something fails before step 5, the mode of the BIOS stays. If it fails later, the screen is dark, but the system runs, and the reason is in the log.
+
+## Limitations
+
+- No 3D, no video decoding, and no mouse pointer in hardware.
+- No sound over HDMI and DisplayPort.
+- HDMI only up to 340 MHz, which is 4K at 30 Hz. DisplayPort is up to HBR3 (8.1 GBit/s for each lane), without compression, so 4K up to about 95 Hz.
+- No monitors that are chained (MST), 10 bits per color, HDR or variable refresh rates.
+- Fans and clocks are controlled by the firmware. There is nothing to read or set them.
+- Pictures can tear.
+
+## How it was tested
+
+QEMU has no such card. The driver ran with a program that took its place over `vfio-user`. It checked the original firmware files and their signatures, each message, all commands of the display engine and the tables in the memory of the card, and saved the picture:
+
+- cards of all three generations, with up to three monitors, over DisplayPort and HDMI
+- every mode of three monitors, and the picture on the screen, pixel by pixel
+- monitors that are plugged in and out, and cables that are too bad for the full speed
+- 17 kinds of failures, from damaged files to a display engine that does not answer
+
+This finds mistakes in the driver, but not wrong assumptions about the hardware. These come from nouveau, the driver of Linux.

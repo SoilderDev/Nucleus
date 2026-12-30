@@ -13,7 +13,7 @@ A driver describes its screen with a `struct fb_info` and calls `register_frameb
 | Driver | Option | Provides |
 |---|---|---|
 | `limine_fb.c` | `FB_LIMINE` | The mode set by the bootloader; fixed. In `/sys`, it belongs to the platform device `simple-framebuffer.0` |
-| `bochs_fb.c` | `FB_BOCHS` | QEMU's standard VGA; any resolution, set by `video=1280x720` or `FBIOPUT_VSCREENINFO` |
+| `bochs_fb.c` | `FB_BOCHS` | QEMU's standard VGA, if the kernel has no [`DRM_BOCHS`](drm.md); any resolution, set by `video=1280x720` or `FBIOPUT_VSCREENINFO` |
 | `virtual_fb.c` | `FB_VIRTUAL` | A screen in memory, for tests; off by default |
 | `kernel/drm/drm_fbdev.c` | `DRM_FBDEV_EMULATION` | The screen of a [graphics card](drm.md), as long as no program uses the card itself |
 

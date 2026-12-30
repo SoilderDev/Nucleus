@@ -88,7 +88,7 @@ A virtio [network card](networking.md) gets its addresses by itself, and reaches
 - Creating the disk needs `sfdisk`, `mkfs.fat` (dosfstools 4.2 or newer) and `mkfs.ext2`; the image needs `cpio`.
 - `QEMUFLAGS="..."` adds options for QEMU, for example `-display none`.
 - `SOUND=pipewire` plays the sound of the virtio [sound card](sound.md) on your computer; other drivers of QEMU are `pa` and `alsa`. Otherwise it is silent.
-- `GPU=virtio-vga-gl QEMUFLAGS="-display gtk,gl=on"` gives programs the 3D of your [graphics card](drm.md). `GPU=VGA` is a card without a driver.
+- `GPU=virtio-vga-gl QEMUFLAGS="-display gtk,gl=on"` gives programs the 3D of your [graphics card](drm.md). `GPU=VGA` and `GPU=vmware-svga` are cards with other drivers, and `GPU=cirrus-vga` is one without.
 - Files in `tests/rootfs/` are copied into the root filesystem.
 
 The automatic tests are separate: see [System calls](syscalls.md#testing).
@@ -124,6 +124,7 @@ The `cmdline` entry in `iso/limine.conf` accepts:
 | `console=NAME` | Where kernel messages go: `tty0` or `ttyS0`; see [Terminals](terminals.md#the-system-console) |
 | `video=1280x720` | Resolution, if the driver can change it. `video=NAME:1280x720` is for one [connector](drm.md#trying-it) |
 | `font=NAME`, `fontsize=N` | [Font](graphics.md#fonts) of the console, and its line height in pixels if it is TrueType |
+| `nvidia.modeset=0` | Leave [NVIDIA cards](nvidia.md) in the mode of the BIOS |
 | `norandmaps` | Do not randomise the addresses of programs |
 | `loglevel=N` | Show messages up to level N, from 0 (emergencies only) to 7 (everything, the default) |
 

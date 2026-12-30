@@ -24,6 +24,7 @@ Graphics cards work like the DRM and KMS of Linux: the same files, structures an
 | Driver | Option | Cards |
 |---|---|---|
 | `drivers/gpu/virtgpu_*.c` | `DRM_VIRTIO_GPU` | Virtual machines (`virtio-gpu-pci`, `virtio-vga` and their `-gl` variants in QEMU) |
+| `drivers/gpu/nvidia/` | `DRM_NVIDIA` | [NVIDIA GeForce GTX 16xx, RTX 20xx, 30xx and 40xx](nvidia.md), with their firmware |
 | `drivers/gpu/simpledrm.c` | `DRM_SIMPLE` | All others, by any vendor, in the mode that the firmware has set |
 | `drivers/gpu/bochs.c` | `DRM_BOCHS` | QEMU's standard card, Bochs, and `VBoxVGA` and `VBoxSVGA` of VirtualBox |
 | `drivers/gpu/vmsvga.c` | `DRM_VMSVGA` | VMware, and `VMSVGA` of VirtualBox |
@@ -47,6 +48,8 @@ Graphics cards work like the DRM and KMS of Linux: the same files, structures an
 Writing `on`, `off` or `detect` to `status` pretends that something is connected or not.
 
 `video=1280x720` on the [kernel command line](building.md#kernel-command-line) sets the mode of the console, and `video=Virtual-1:1280x720` that of one connector.
+
+With several monitors, each one has its own best mode, and the console is as large as the smallest of them. On the others, it is in the upper left corner.
 
 ## How a picture gets on the screen
 
@@ -164,6 +167,7 @@ drm_fbdev_setup(&card->drm);
 - Hardware with an interrupt for vertical blanks switches it on and off in `enable_vblank` and `disable_vblank`, and calls `drm_crtc_handle_vblank` in it. The functions above use a timer instead.
 - If monitors have an EDID, give it to `drm_connector_update_edid` in `get_modes`, which takes the modes from there. When something is plugged in, call `drm_helper_hpd_irq_event`.
 - If the hardware needs to know what has changed in a picture, call `drm_plane_enable_fb_damage_clips` and ask `drm_atomic_helper_damage_merged`.
+- If the driver needs [firmware](devices.md#firmware) and takes long to start, `simpledrm_pause` in `shadow.h` keeps the picture until then.
 - To remove the card, call `drm_dev_unplug`, `drm_atomic_helper_shutdown` and `drm_dev_put`. Programs can still have its files, and get `ENODEV`. Nothing calls the hardware any more after the first one.
 - `panic_flush` makes the last messages of a [panic](library.md#panic) visible. It may not wait, allocate memory or take locks.
 - Own ioctls for drawing are in a table made with `DRM_IOCTL_DEF_DRV`. `DRM_RENDER_ALLOW` allows them on the render node.
@@ -191,6 +195,7 @@ The host does not see what programs write into a buffer. They have to say what t
 
 ## Limitations
 
+- Real cards of AMD and Intel, and those of NVIDIA that `nvkms` is not for, only have `simpledrm`.
 - `simpledrm` cannot change the mode, or tell what is plugged in.
 - No mouse pointers in hardware except for virtio, and pictures can tear on the cards that `shadow.c` is for.
 - Planes cannot be scaled or rotated, and are linear unless a driver has other modifiers.

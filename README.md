@@ -25,7 +25,7 @@ The current version is **3.0.0-dev (Lyra)**. [Versions](CONTRIBUTING.md#versions
 | CD drives | On SATA, IDE and USB, for reading |
 | Devices | Bus/driver model with PCI, character and misc devices; `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom` |
 | Terminals | Virtual terminals on the screen, serial ports, pseudo terminals, job control |
-| Graphics | DRM and KMS for Xorg, Wayland and Mesa, with a driver for `virtio-gpu`, also for 3D. [No real graphics cards yet](docs/drm.md): these use `/dev/fb0` from the bootloader |
+| Graphics | DRM and KMS for Xorg, Wayland and Mesa, with [drivers](docs/drm.md) for `virtio-gpu`, also for 3D, VMware, VirtualBox and Bochs, and for [NVIDIA cards](docs/nvidia.md) from GTX 16xx to RTX 40xx. All others work in the mode of the firmware |
 | Console | On all framebuffers, with BDF, PSF and TrueType fonts |
 | Input | Keyboards for the console, mice in `/dev/input/mice`, and `/dev/input/eventN` for both; PS/2 and USB |
 | Sound | Interface of ALSA for playing and recording, controls and timers; drivers for [HD Audio, AC'97, USB and virtio](docs/sound.md) |
