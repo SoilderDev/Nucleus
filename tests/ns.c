@@ -295,6 +295,46 @@ static void test_mounts(void) {
     CHECK(EXITED(status, 0));
 }
 
+// Sandboxes forbid more user namespaces inside of them
+static void test_max_user_ns(void) {
+    int status = CHILD({
+        enter_user();
+        int fd = open("/proc/sys/user/max_user_namespaces", O_RDWR);
+        CHECK(fd >= 0 && write(fd, "1", 1) == 1);
+        CHECK(!unshare(CLONE_NEWUSER));
+        FAILS(unshare(CLONE_NEWUSER), ENOSPC);
+    });
+    CHECK(EXITED(status, 0));
+    int fd = open("/proc/sys/user/max_user_namespaces", O_RDONLY);
+    char text[32] = "";
+    CHECK(fd >= 0 && read(fd, text, sizeof(text) - 1) > 0 && atoi(text) > 1);
+    close(fd);
+}
+
+// A mount keeps a namespace, also when nobody is in it any more
+static void test_keep(void) {
+    int status = CHILD({
+        enter_mounts();
+        CHECK(!mount("none", "/tmp", "tmpfs", 0, NULL));
+        close(open("/tmp/uts", O_CREAT | O_WRONLY, 0600));
+        int inner = CHILD({
+            CHECK(!unshare(CLONE_NEWUTS) && !sethostname("kept", 4));
+            CHECK(!mount("/proc/self/ns/uts", "/tmp/uts", NULL, MS_BIND, NULL));
+        });
+        CHECK(EXITED(inner, 0));
+        CHECK(!mount(NULL, "/tmp/uts", NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL));
+        CHECK(count_mounts("- nsfs nsfs") == 1 && count_mounts("uts:[") == 1);
+        // A namespace cannot be mounted in itself
+        FAILS(mount("/proc/self/ns/mnt", "/tmp/uts", NULL, MS_BIND, NULL), EINVAL);
+        int fd = open("/tmp/uts", O_RDONLY);
+        struct utsname name;
+        CHECK(fd >= 0 && !setns(fd, CLONE_NEWUTS) && !uname(&name) && !strcmp(name.nodename, "kept"));
+        close(fd);
+        CHECK(!umount("/tmp/uts"));
+    });
+    CHECK(EXITED(status, 0));
+}
+
 static void test_locked(void) {
     int status = CHILD({
         enter_mounts();
@@ -661,7 +701,7 @@ static void test_creds_across(void) {
 
 static const struct test tests[] = {
     { "capget", test_capget }, { "user_ns", test_user_ns }, { "uts", test_uts }, { "setns", test_setns },
-    { "mounts", test_mounts }, { "locked", test_locked }, { "pivot", test_pivot },
+    { "mounts", test_mounts }, { "keep", test_keep }, { "max_user_ns", test_max_user_ns }, { "locked", test_locked }, { "pivot", test_pivot },
     { "pids", test_pids }, { "network", test_network }, { "subreaper", test_subreaper },
     { "set_caps", test_set_caps }, { "become_user", test_become_user }, { "creds_across", test_creds_across },
 };

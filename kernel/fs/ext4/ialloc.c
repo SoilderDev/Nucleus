@@ -187,6 +187,9 @@ int ext4_new_inode(struct inode* dir, mode_t mode, struct inode** out) {
 
     struct ext4_inode* ei = EXT4_I(inode);
 
+    // Now, so that a crash after this transaction does not leave it to root
+    inode_init_owner(inode, dir);
+
     inode->ino = ino;
     get_random_bytes(&inode->generation, sizeof(inode->generation));
     ei->fresh = true;

@@ -370,9 +370,11 @@ static void attach_clones(struct list_head* clones, struct mnt_namespace* ns) {
 
 static int do_bind(const struct path* from, const struct path* to, bool recursive, struct list_head* failed) {
     struct mnt_namespace* ns = current_ns();
+    struct inode* inode = from->dentry->inode;
+    bool pseudo = from->mnt == &pseudo_mount;       // from /proc/PID/ns
     struct mount* mnt;
 
-    if (from->mnt->ns != ns || to->mnt->ns != ns) return -EINVAL;
+    if (to->mnt->ns != ns || (pseudo ? !ns_can_mount(inode) : from->mnt->ns != ns)) return -EINVAL;
     if (S_ISDIR(from->dentry->inode->mode) != S_ISDIR(to->dentry->inode->mode)) return -ENOTDIR;
 
     u32 count = 1;
@@ -389,7 +391,7 @@ static int do_bind(const struct path* from, const struct path* to, bool recursiv
 
     if (ns->mounts + count > MAX_MOUNTS) return -ENOSPC;
 
-    struct mount* top = clone_mount(from->mnt, from->dentry);
+    struct mount* top = pseudo ? alloc_mount(inode->sb, from->dentry, "nsfs", 0) : clone_mount(from->mnt, from->dentry);
     LIST_HEAD(clones);
 
     if (!top) return -ENOMEM;

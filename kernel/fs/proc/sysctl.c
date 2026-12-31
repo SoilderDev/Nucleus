@@ -271,11 +271,18 @@ static const struct proc_entry dev_table[] = {
     { 0 },
 };
 
+static const struct proc_entry user_table[] = {
+    { .name = "max_user_namespaces", .mode = S_IFREG | 0666, .show = show_max_user_namespaces,
+      .write = write_max_user_namespaces },
+    { 0 },
+};
+
 const struct proc_entry proc_sys_table[] = {
     PROC_DIR("dev", dev_table),
     PROC_DIR("fs", fs_table),
     PROC_DIR("kernel", kernel_table),
     PROC_DIR("net", net_table),
+    PROC_DIR("user", user_table),
     PROC_DIR("vm", vm_table),
     { 0 },
 };

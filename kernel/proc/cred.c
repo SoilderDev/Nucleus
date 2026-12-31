@@ -9,6 +9,7 @@
 
 #define MAX_EXTENTS 340
 #define MAX_LEVEL   32
+#define MAX_USER_NAMESPACES 32768
 
 // Users, their capabilities, and namespaces of them
 
@@ -18,6 +19,7 @@ struct user_namespace init_user_ns = {
     .ns = { 1, CLONE_NEWUSER, PROC_USER_INIT_INO },
     .uid_map = { 1, &identity },
     .gid_map = { 1, &identity },
+    .max_inner = MAX_USER_NAMESPACES,
 };
 
 // Writing a map, and denying setgroups() before that
@@ -151,10 +153,30 @@ struct user_namespace* get_user_ns(struct user_namespace* ns) {
     return ns;
 }
 
+static void uncount_user_ns(struct user_namespace* ns, struct user_namespace* end) {
+    for (; ns != end; ns = ns->parent)
+        __atomic_sub_fetch(&ns->inner, 1, __ATOMIC_RELAXED);
+}
+
+// Counts a new one in all that it is inside of, if each still allows one
+static bool count_user_ns(struct user_namespace* parent) {
+    for (struct user_namespace* ns = parent; ns; ns = ns->parent) {
+        u32 max = __atomic_load_n(&ns->max_inner, __ATOMIC_RELAXED);
+
+        if (__atomic_add_fetch(&ns->inner, 1, __ATOMIC_RELAXED) > max) {
+            uncount_user_ns(parent, ns->parent);
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void put_user_ns(struct user_namespace* ns) {
     while (ns && ns != &init_user_ns && !__atomic_sub_fetch(&ns->ns.count, 1, __ATOMIC_ACQ_REL)) {
         struct user_namespace* parent = ns->parent;
 
+        uncount_user_ns(parent, NULL);
         kfree(ns->uid_map.extents);
         kfree(ns->gid_map.extents);
         kfree(ns);
@@ -171,9 +193,16 @@ struct user_namespace* create_user_ns(const struct cred* creator) {
     if (from_kuid(parent, creator->euid) == INVALID_ID || from_kgid(parent, creator->egid) == INVALID_ID)
         return ERR_PTR(-EPERM);
 
-    struct user_namespace* ns = kzalloc(sizeof(*ns));
-    if (!ns) return ERR_PTR(-ENOMEM);
+    if (!count_user_ns(parent)) return ERR_PTR(-ENOSPC);
 
+    struct user_namespace* ns = kzalloc(sizeof(*ns));
+
+    if (!ns) {
+        uncount_user_ns(parent, NULL);
+        return ERR_PTR(-ENOMEM);
+    }
+
+    ns->max_inner = MAX_USER_NAMESPACES;
     ns->ns = (struct ns_common) { 1, CLONE_NEWUSER, alloc_ns_id() };
     ns->parent = get_user_ns(parent);
     ns->level = parent->level + 1;
@@ -192,6 +221,10 @@ void cred_enter_user_ns(struct cred* cred, struct user_namespace* ns) {
 }
 
 // The files in /proc
+
+void show_max_user_namespaces(struct seq_file* m) {
+    seq_printf(m, "%u\n", current->cred.user_ns->max_inner);
+}
 
 void show_id_map(struct seq_file* m, struct task_struct* task, bool group) {
     struct user_namespace* ns = task->cred.user_ns;
@@ -229,6 +262,22 @@ static bool parse_number(char** text, u32* out) {
     *out = value;
 
     return true;
+}
+
+// Everybody can open it, as the owner of a namespace may write there, but not that of the file
+int write_max_user_namespaces(struct task_struct* task, char* text, usize size) {
+    struct user_namespace* ns = current->cred.user_ns;
+    u32 value;
+
+    (void)task;
+    (void)size;
+
+    if (!ns_capable(ns, CAP_SYS_RESOURCE)) return -EPERM;
+    if (!parse_number(&text, &value) || value > 0x7FFFFFFF) return -EINVAL;
+
+    __atomic_store_n(&ns->max_inner, value, __ATOMIC_RELAXED);
+
+    return 0;
 }
 
 static bool overlaps(const struct id_extent* a, const struct id_extent* b) {

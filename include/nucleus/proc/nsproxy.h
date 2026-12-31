@@ -9,6 +9,8 @@ struct path;
 struct task_struct;
 struct user_namespace;
 
+struct inode;
+
 // Start of every namespace. The type is its CLONE_NEW* flag.
 struct ns_common {
     u32 count;
@@ -54,6 +56,7 @@ int copy_namespaces(u64 flags, struct task_struct* task);
 
 // The link in /proc/PID/ns
 int ns_get_path(struct task_struct* task, u32 type, struct path* out);
+bool ns_can_mount(const struct inode* inode);
 
 // Names of the system
 struct uts_namespace {

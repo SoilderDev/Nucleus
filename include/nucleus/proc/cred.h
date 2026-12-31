@@ -96,6 +96,8 @@ struct user_namespace {
     gid_t group;
     bool setgroups_denied;
     struct id_map uid_map, gid_map;
+    u32 inner;          // user namespaces in it, at all levels, and how many there can be:
+    u32 max_inner;      // /proc/sys/user/max_user_namespaces
 };
 
 extern struct user_namespace init_user_ns;
@@ -145,6 +147,8 @@ void cred_exec(struct cred* cred, const struct cred* old, bool set_id);
 void commit_creds(const struct cred* new);
 
 // /proc/PID/uid_map, gid_map and setgroups
+void show_max_user_namespaces(struct seq_file* m);
+int write_max_user_namespaces(struct task_struct* task, char* text, usize size);
 void show_id_map(struct seq_file* m, struct task_struct* task, bool group);
 int write_id_map(struct task_struct* task, char* text, bool group);
 int write_setgroups(struct task_struct* task, const char* text);

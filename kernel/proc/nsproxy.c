@@ -406,8 +406,9 @@ static void nsfs_evict(struct inode* inode) {
 }
 
 static const struct super_operations nsfs_ops = { .evict_inode = nsfs_evict };
+static struct file_system_type nsfs_type = { .name = "nsfs" };
 static struct super_block nsfs_sb = {
-    .s_op = &nsfs_ops, .count = 1, .next_ino = 1, .magic = NSFS_MAGIC, .dev = MKDEV(0, 0xFFFF2),
+    .type = &nsfs_type, .s_op = &nsfs_ops, .count = 1, .next_ino = 1, .magic = NSFS_MAGIC, .dev = MKDEV(0, 0xFFFF2),
 };
 
 static const struct file_operations ns_fops;
@@ -447,6 +448,16 @@ int ns_get_path(struct task_struct* task, u32 type, struct path* out) {
     struct inode* inode = ns_inode(ns);
 
     return inode ? pseudo_path(inode, type_name(type), out) : -ENOMEM;
+}
+
+// Whether it can be mounted, which keeps the namespace. One of mounts must be older than that
+// which it gets into, as the two could otherwise keep each other forever.
+bool ns_can_mount(const struct inode* inode) {
+    if (inode->sb != &nsfs_sb) return false;
+
+    const struct ns_common* ns = inode->private_data;
+
+    return ns->type != CLONE_NEWNS || ns->id < current->nsproxy->mnt_ns->ns.id;
 }
 
 static int open_ns(struct ns_common* ns) {
