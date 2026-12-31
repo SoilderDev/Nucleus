@@ -204,7 +204,11 @@ int ptrace_stop(int code, int why, u64 message, siginfo_t* info) {
     current->last_siginfo = NULL;
     current->ptrace_message = 0;
     current->listening = false;
-    recalc_sigpending_locked();
+
+    // For what the tracer has sent. It is only cleared by get_signal(): if this
+    // stop is at the end of a system call that was interrupted for it, that one
+    // still has to be restarted.
+    __atomic_store_n(&current->sigpending, true, __ATOMIC_SEQ_CST);
 
     return code;
 }

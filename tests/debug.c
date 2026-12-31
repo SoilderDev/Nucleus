@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include <stddef.h>
 #include <sys/mman.h>
+#include <linux/futex.h>
 #include <sys/ptrace.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
@@ -502,6 +503,43 @@ static void* spin(void* arg) {
     return arg;
 }
 
+// What ends a wait early must not show in its result, even if there is a stop
+// at the end of the system call as well
+static void test_restart(void) {
+    int p[2];
+    char c;
+
+    pipe(p);
+    pid_t pid = fork();
+    if (!pid) {
+        struct timespec t = { 0, 600000000 };
+        int word = 1;
+
+        write(p[1], "r", 1);
+        for (int i = 0; i < 2; i++) {
+            long result = syscall(SYS_futex, &word, FUTEX_WAIT_PRIVATE, 1, &t, NULL, 0);
+            if (result != -1 || errno != ETIMEDOUT) _exit(1 + i);
+        }
+        _exit(23);
+    }
+    read(p[0], &c, 1);
+    wait_asleep(pid);
+
+    // Let it go right at the end of the call
+    CHECK(!ptrace(PTRACE_SEIZE, pid, 0, PTRACE_O_TRACESYSGOOD));
+    CHECK(!ptrace(PTRACE_INTERRUPT, pid, 0, 0));
+    CHECK(EVENT(wait_for(pid), PTRACE_EVENT_STOP));
+    CHECK(!ptrace(PTRACE_SYSCALL, pid, 0, 0));
+    CHECK(STOPPED(wait_for(pid), SIGTRAP | 0x80)); // restart_syscall()
+    CHECK(!ptrace(PTRACE_SYSCALL, pid, 0, 0));
+    wait_asleep(pid);
+    CHECK(!ptrace(PTRACE_INTERRUPT, pid, 0, 0));
+    CHECK(STOPPED(wait_for(pid), SIGTRAP | 0x80));
+    CHECK(!ptrace(PTRACE_DETACH, pid, 0, 0));
+    CHECK(EXITED(wait_for(pid), 23));
+    close(p[0]); close(p[1]);
+}
+
 static void test_threads(void) {
     // Stops all threads of a busy process, again and again
     int p[2];
@@ -543,7 +581,8 @@ static void test_threads(void) {
 int main(int argc, char** argv) {
     static const struct test tests[] = {
         { "signals", test_signals }, { "memory", test_memory }, { "registers", test_registers }, { "step", test_step },
-        { "syscalls", test_syscalls }, { "events", test_events }, { "attach", test_attach }, { "threads", test_threads },
+        { "syscalls", test_syscalls }, { "events", test_events }, { "attach", test_attach }, { "restart", test_restart },
+        { "threads", test_threads },
     };
 
     if (argc > 1 && !strcmp(argv[1], "--exit")) return 21;

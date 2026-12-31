@@ -3,6 +3,7 @@
 #include <nucleus/mem/vmalloc.h>
 #include <nucleus/net/inet_sock.h>
 #include <nucleus/net/socket.h>
+#include <nucleus/proc/ptrace.h>
 #include <nucleus/tty/tty.h>
 #include "internal.h"
 
@@ -520,11 +521,16 @@ static int show_syscall(struct seq_file* m, struct task_struct* task) {
         return 0;
     }
 
-    if (regs->vector != VECTOR_SYSCALL)
+    if (regs->vector != VECTOR_SYSCALL) {
         seq_printf(m, "-1 0x%llx 0x%llx\n", regs->rsp, regs->rip);
-    else
-        seq_printf(m, "%d 0x%llx 0x%llx 0x%llx 0x%llx 0x%llx 0x%llx 0x%llx 0x%llx\n", (int)regs->error, regs->rdi,
-                   regs->rsi, regs->rdx, regs->r10, regs->r8, regs->r9, regs->rsp, regs->rip);
+        return 0;
+    }
+
+    u64 args[6];
+
+    arch_syscall_args(task, args);
+    seq_printf(m, "%d 0x%llx 0x%llx 0x%llx 0x%llx 0x%llx 0x%llx 0x%llx 0x%llx\n", (int)regs->error, args[0], args[1],
+               args[2], args[3], args[4], args[5], regs->rsp, regs->rip);
 
     return 0;
 }
