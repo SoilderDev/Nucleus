@@ -335,7 +335,7 @@ int nv_chan_alloc(struct nv_chan* chan, u32 handle, bool privileged) {
     NV_CHANNEL_ALLOC_PARAMS params = {
         .gpFifoOffset = chan->ring_addr, .gpFifoEntries = chan->ring_addr ? ENTRIES : PAGE_SIZE / 8,
         .flags = (privileged ? COPIES_PRIVILEGED : 0) | (chan->id % 8) << 8 | (chan->id / 8) << 12 | NUMBER_FIXED,
-        .hVASpace = VASPACE, .engineType = chan->engine,
+        .hVASpace = VASPACE, .engineType = chan->engine->type,
         .instanceMem = { .base = chan->inst.addr, .size = 0x1000, .addressSpace = ADDR_FBMEM, .cacheAttrib = 1 },
         .userdMem = { .base = chan->inst.addr + REGS, .size = 0x200, .addressSpace = ADDR_FBMEM, .cacheAttrib = 1 },
         .ramfcMem = { .base = chan->inst.addr, .size = 0x200, .addressSpace = ADDR_FBMEM, .cacheAttrib = 1 },
@@ -352,7 +352,7 @@ int nv_chan_alloc(struct nv_chan* chan, u32 handle, bool privileged) {
 }
 
 static int start(struct nv_chan* chan) {
-    NVA06F_CTRL_BIND_PARAMS bind = { .engineType = chan->engine };
+    NVA06F_CTRL_BIND_PARAMS bind = { .engineType = chan->engine->type };
     NVA06F_CTRL_GPFIFO_SCHEDULE_PARAMS schedule = { .bEnable = 1 };
     int error = nv_rm_control(chan->nv, chan->space->client, chan->handle, NVA06F_CTRL_CMD_BIND, &bind, sizeof(bind));
 
@@ -380,13 +380,15 @@ static int setup(struct nv_chan* chan) {
 
     if (!error)
         error = start(chan);
-    if (!error && chan->graphics)
+    if (!error && chan->engine->kind == NV_GRAPHICS)
         error = nv_context_create(chan, &chan->context, false);
+    if (!error && chan->engine->kind == NV_VIDEO)
+        error = nv_video_context_create(chan);
 
     return error;
 }
 
-struct nv_chan* nv_chan_create(struct nv_space* space, const struct nv_engine* engine, bool graphics) {
+struct nv_chan* nv_chan_create(struct nv_space* space, const struct nv_engine* engine) {
     struct nv_chan* chan = kzalloc(sizeof(*chan));
     struct nv_render* render = space->nv->render;
 
@@ -394,9 +396,8 @@ struct nv_chan* nv_chan_create(struct nv_space* space, const struct nv_engine* e
 
     chan->nv = space->nv;
     chan->space = nv_space_get(space);
-    chan->engine = engine->type;
+    chan->engine = engine;
     chan->runlist = engine->runlist;
-    chan->graphics = graphics;
     chan->fence_context = dma_fence_context_alloc(1);
     mutex_init(&chan->submit);
     lock_init(&chan->lock);
@@ -454,6 +455,7 @@ void nv_chan_destroy(struct nv_chan* chan) {
     lock_release_irqrestore(&render->lock, flags);
     mutex_unlock(&render->destroy_lock);
     nv_context_destroy(chan, &chan->context);
+    nv_video_context_destroy(chan);
 
     if (chan->ring_addr)
         nv_space_unmap(chan->space, chan->ring_addr, chan->ring_addr + nv_align(RING_SIZE, PAGE_SIZE));
@@ -471,15 +473,24 @@ void nv_chan_destroy(struct nv_chan* chan) {
 
 int nv_chan_add_object(struct nv_chan* chan, u32 class) {
     struct nv* nv = chan->nv;
-    u32 engine = chan->graphics ? nv->render->graphics_copy : chan->engine;
+    u32 engine = chan->engine->kind == NV_GRAPHICS ? nv->render->graphics_copy : chan->engine->type;
     NVC0B5_ALLOCATION_PARAMETERS copy = { .version = 1, .engineType = engine };
-    bool is_copy = class == nv_class_copy(nv);
+    NV_BSP_ALLOCATION_PARAMETERS video = { .size = sizeof(video), .engineInstance = chan->engine->number };
+    void* params = NULL;
+    usize size = 0;
 
-    if (is_copy && !engine) return -ENODEV;
+    if (class == nv_class_copy(nv)) {
+        if (!engine) return -ENODEV;
+
+        params = &copy;
+        size = sizeof(copy);
+    } else if (class == nv_class_video(nv)) {
+        params = &video;
+        size = sizeof(video);
+    }
 
     // The number of the channel makes the handle unique
-    return nv_rm_alloc(nv, chan->space->client, chan->handle, class << 16 | chan->id, class, is_copy ? &copy : NULL,
-                       is_copy ? sizeof(copy) : 0);
+    return nv_rm_alloc(nv, chan->space->client, chan->handle, class << 16 | chan->id, class, params, size);
 }
 
 // Channels that fail ------------------------------------------------------------------------------------------

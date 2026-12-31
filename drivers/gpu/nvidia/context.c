@@ -20,17 +20,18 @@
 
 #define MEMORY_VRAM 4
 
-struct classes { u32 graphics, compute, copy; };
+struct classes { u32 graphics, compute, copy, video; };
 
 static const struct classes classes[] = {
-    [NV_TURING] = { 0xC597, 0xC5C0, 0xC5B5 },
-    [NV_AMPERE] = { 0xC797, 0xC7C0, 0xC7B5 },
-    [NV_ADA]    = { 0xC997, 0xC9C0, 0xC7B5 },
+    [NV_TURING] = { 0xC597, 0xC5C0, 0xC5B5, 0xC4B0 },
+    [NV_AMPERE] = { 0xC797, 0xC7C0, 0xC7B5, 0xC7B0 },
+    [NV_ADA]    = { 0xC997, 0xC9C0, 0xC7B5, 0xC9B0 },
 };
 
 u32 nv_class_3d(const struct nv* nv) { return classes[nv->chip->family].graphics; }
 u32 nv_class_copy(const struct nv* nv) { return classes[nv->chip->family].copy; }
 u32 nv_class_compute(const struct nv* nv) { return classes[nv->chip->family].compute; }
+u32 nv_class_video(const struct nv* nv) { return classes[nv->chip->family].video; }
 
 static int control(struct nv* nv, u32 command, void* params, usize size) {
     return nv_rm_control(nv, nv->internal_client, nv->internal_subdevice, command, params, size);
@@ -182,6 +183,45 @@ void nv_context_destroy(struct nv_chan* chan, struct nv_context* context) {
     *context = (struct nv_context) { 0 };
 }
 
+// A video engine keeps everything in one buffer, and needs nothing in it at first
+int nv_video_context_create(struct nv_chan* chan) {
+    struct nv* nv = chan->nv;
+    struct nv_ctx_buffer buffer = { .size = nv_align(chan->engine->context_size, PAGE_SIZE), .init = true };
+    int error = make_buffer(nv, &buffer, &chan->video);
+
+    if (error) return error;
+
+    struct nv_mapping map = { .backing = { .pieces = &chan->video, .count = 1 } };
+
+    if ((error = nv_space_map_kernel(chan->space, &map, chan->video.size, PAGE_SIZE))) return error;
+
+    chan->video_addr = map.start;
+
+    NV2080_CTRL_GPU_PROMOTE_CTX_PARAMS* params = kzalloc(sizeof(*params));
+
+    if (!params) return -ENOMEM;
+
+    params->engineType = chan->engine->type;
+    params->hClient = params->hChanClient = chan->space->client;
+    params->hObject = chan->handle;
+    params->ChID = chan->id;
+    params->virtAddress = chan->video_addr;
+    params->size = buffer.size;
+    error = nv_rm_control(nv, chan->space->client, SUBDEVICE, NV2080_CTRL_CMD_GPU_PROMOTE_CTX, params,
+                          sizeof(*params));
+    kfree(params);
+
+    return error;
+}
+
+void nv_video_context_destroy(struct nv_chan* chan) {
+    if (chan->video_addr)
+        nv_space_unmap(chan->space, chan->video_addr, chan->video_addr + chan->video.size);
+
+    nv_vram_free(chan->nv, &chan->video);
+    chan->video_addr = 0;
+}
+
 // Setting up ------------------------------------------------------------------------------------------
 
 static u32 count_bits(u32 value) {
@@ -213,7 +253,7 @@ static int count_units(struct nv* nv) {
 // The first context is only there for the firmware, which keeps a copy of its state for all others
 static int make_golden(struct nv* nv) {
     struct nv_space* space = nv_space_create(nv, true);
-    struct nv_chan chan = { .nv = nv, .space = space, .id = 1, .engine = NV2080_ENGINE_TYPE_GR0 };
+    struct nv_chan chan = { .nv = nv, .space = space, .id = 1, .engine = &nv->render->graphics };
     u32 class = nv_class_3d(nv), object = class << 16;
 
     if (IS_ERR(space)) return PTR_ERR(space);
@@ -259,7 +299,7 @@ static int make_scrubber(struct nv* nv) {
         return -ENOMEM;
     }
 
-    *chan = (struct nv_chan) { .nv = nv, .space = space, .engine = NV2080_ENGINE_TYPE_GR0 };
+    *chan = (struct nv_chan) { .nv = nv, .space = space, .engine = &nv->render->graphics };
 
     int id = nv_chid_take(nv->render);
 
@@ -278,7 +318,7 @@ static int make_scrubber(struct nv* nv) {
         error = nv_rm_control(nv, space->client, SUBDEVICE, NV2080_CTRL_CMD_INTERNAL_KGR_INIT_BUG4208224_WAR, &params,
                               sizeof(params));
 
-    chan->graphics = !error;
+    nv->render->scrubbing = !error;
 
     return error;
 }
@@ -299,7 +339,7 @@ void nv_graphics_fini(struct nv* nv) {
     if (chan) {
         NV2080_CTRL_INTERNAL_GR_INIT_BUG4208224_WAR_PARAMS params = { .bTeardown = 1 };
 
-        if (chan->graphics)
+        if (nv->render->scrubbing)
             nv_rm_control(nv, chan->space->client, SUBDEVICE, NV2080_CTRL_CMD_INTERNAL_KGR_INIT_BUG4208224_WAR,
                           &params, sizeof(params));
         if (chan->allocated)

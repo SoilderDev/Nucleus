@@ -24,6 +24,7 @@ struct drm_nouveau_getparam { u64 param, value; };
 // Engines, in tt_ctxdma_handle with fb_ctxdma_handle = ~0
 #define NOUVEAU_FIFO_ENGINE_GR 0x01
 #define NOUVEAU_FIFO_ENGINE_CE 0x30
+#define NOUVEAU_FIFO_ENGINE_NVDEC 0x300
 struct drm_nouveau_channel_alloc {
     u32 fb_ctxdma_handle, tt_ctxdma_handle;
     i32 channel;

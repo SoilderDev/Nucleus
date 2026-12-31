@@ -21,10 +21,19 @@ static u32 copy_type(u32 engine) {
     return number < 10 ? NV2080_ENGINE_TYPE_COPY0 + number : NV2080_ENGINE_TYPE_COPY10 + number - 10;
 }
 
-static void add_engine(struct nv_render* render, u32 type, u32 runlist) {
+static void add_engine(struct nv_render* render, u32 type, u32 runlist, u32 desc) {
     if (type == RM_ENGINE_TYPE_GR0) {
-        render->graphics = (struct nv_engine) { NV2080_ENGINE_TYPE_GR0, runlist };
+        render->graphics = (struct nv_engine) { .kind = NV_GRAPHICS, .type = NV2080_ENGINE_TYPE_GR0, .runlist = runlist };
         return;
+    }
+
+    if (type >= RM_ENGINE_TYPE_NVDEC0 && type <= RM_ENGINE_TYPE_NVDEC7 && !render->video.type) {
+        u32 number = type - RM_ENGINE_TYPE_NVDEC0;
+
+        render->video = (struct nv_engine) {
+            .kind = NV_VIDEO, .type = NV2080_ENGINE_TYPE_NVDEC0 + number, .runlist = runlist, .number = number,
+            .desc = desc,
+        };
     }
 
     if (type < RM_ENGINE_TYPE_COPY0 || type > RM_ENGINE_TYPE_COPY19) return;
@@ -35,7 +44,7 @@ static void add_engine(struct nv_render* render, u32 type, u32 runlist) {
         if (!render->graphics_copy)
             render->graphics_copy = copy_type(type);
     } else if (!render->copy.type) {
-        render->copy = (struct nv_engine) { copy_type(type), runlist };
+        render->copy = (struct nv_engine) { .kind = NV_COPY, .type = copy_type(type), .runlist = runlist };
     }
 }
 
@@ -57,7 +66,7 @@ static int find_engines(struct nv* nv) {
             u32 type = data[ENGINE_INFO_TYPE_RM_ENGINE_TYPE];
 
             if (type == RM_ENGINE_TYPE_GR0 || render->graphics.type)
-                add_engine(render, type, data[ENGINE_INFO_TYPE_RUNLIST]);
+                add_engine(render, type, data[ENGINE_INFO_TYPE_RUNLIST], data[ENGINE_INFO_TYPE_ENG_DESC]);
         }
 
         if (!table->bMore)
@@ -78,15 +87,36 @@ static int find_fault_size(struct nv* nv) {
     return error ? error : !params.size || params.size > 0x100000 ? -EIO : 0;
 }
 
+// Without this, there is only no video
+static int find_video_size(struct nv* nv) {
+    NV2080_CTRL_GPU_GET_CONSTRUCTED_FALCON_INFO_PARAMS* info = kvzalloc(sizeof(*info));
+    struct nv_engine* video = &nv->render->video;
+
+    if (!info) return -ENOMEM;
+
+    int error = control(nv, NV2080_CTRL_CMD_GPU_GET_CONSTRUCTED_FALCON_INFO, info, sizeof(*info));
+
+    for (u32 i = 0; !error && i < info->numConstructedFalcons && i < NV2080_CTRL_GPU_MAX_CONSTRUCTED_FALCONS; i++) {
+        if (info->constructedFalconsTable[i].engDesc == video->desc)
+            video->context_size = info->constructedFalconsTable[i].ctxBufferSize;
+    }
+
+    kvfree(info);
+
+    return error ? error : !video->context_size || video->context_size > 0x1000000 ? -EIO : 0;
+}
+
 // Does nothing with a channel, and looks whether it has done that
-static int test_engine(struct nv* nv, struct nv_space* space, const struct nv_engine* engine, bool graphics) {
-    struct nv_chan* chan = nv_chan_create(space, engine, graphics);
+static int test_engine(struct nv* nv, struct nv_space* space, const struct nv_engine* engine) {
+    struct nv_chan* chan = nv_chan_create(space, engine);
     struct nv_job* job = IS_ERR(chan) ? NULL : kzalloc(sizeof(*job));
     struct dma_fence* fence;
+    u32 class = engine->kind == NV_GRAPHICS ? nv_class_3d(nv) : engine->kind == NV_VIDEO ? nv_class_video(nv) :
+                nv_class_copy(nv);
 
     if (IS_ERR(chan)) return PTR_ERR(chan);
 
-    int error = job ? nv_chan_add_object(chan, graphics ? nv_class_3d(nv) : nv_class_copy(nv)) : -ENOMEM;
+    int error = job ? nv_chan_add_object(chan, class) : -ENOMEM;
 
     if (error) {
         nv_job_free(job);
@@ -110,12 +140,24 @@ static int test(struct nv* nv) {
 
     if (IS_ERR(space)) return PTR_ERR(space);
 
-    int error = test_engine(nv, space, &render->graphics, true);
+    int error = test_engine(nv, space, &render->graphics);
 
     // Without this one, programs copy with the graphics engine
-    if (!error && render->copy.type && test_engine(nv, space, &render->copy, false)) {
+    if (!error && render->copy.type && test_engine(nv, space, &render->copy)) {
         nv_err(nv, "the copy engine does not work\n");
         render->copy.type = 0;
+    }
+
+    if (!error && render->video.type) {
+        int result = find_video_size(nv);
+
+        if (!result)
+            result = test_engine(nv, space, &render->video);
+
+        if (result) {
+            nv_err(nv, "the video engine does not work: %d\n", result);
+            render->video.type = 0;
+        }
     }
 
     nv_space_put(space);
@@ -156,7 +198,8 @@ int nv_render_init(struct nv* nv) {
         error = test(nv);
     if (error) return error;
 
-    nv_info(nv, "3D works, with %u units in %u groups\n", render->units >> 8, render->units & 0xFF);
+    nv_info(nv, "3D works, with %u units in %u groups%s\n", render->units >> 8, render->units & 0xFF,
+            render->video.type ? ", and video" : "");
 
     return 0;
 }

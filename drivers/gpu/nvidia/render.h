@@ -78,13 +78,16 @@ struct nv_chan {
     struct list_head node;          // in render->channels
     struct nv* nv;
     struct nv_space* space;
-    u32 id, handle, engine, runlist;
-    bool graphics, dead;
+    u32 id, handle, runlist;
+    const struct nv_engine* engine;
+    bool dead;
     bool allocated;                 // the firmware knows it
     struct nv_inst inst;            // its state, and then its registers
     struct nv_mem faults, ring;
     u64 ring_addr;
-    struct nv_context context;
+    struct nv_context context;      // for graphics
+    struct nv_vram video;           // what a video engine keeps, at video_addr
+    u64 video_addr;
     u32 put;
 
     mutex_t submit;                 // protects the ring and the jobs
@@ -101,14 +104,21 @@ struct nv_chan {
     wait_queue_head_t room;
 };
 
-struct nv_engine { u32 type, runlist; };    // type of NV2080_ENGINE_TYPE_*
+enum nv_engine_kind { NV_COPY, NV_GRAPHICS, NV_VIDEO };
+
+struct nv_engine {
+    enum nv_engine_kind kind;
+    u32 type, runlist;              // type of NV2080_ENGINE_TYPE_*, or 0 if there is none
+    u32 number, desc;               // for video: which of them, its name for the firmware, and what
+    u32 context_size;               // it keeps for a channel
+};
 
 struct nv_render {
     struct nv* nv;
     struct idr clients;             // with clients_lock
     mutex_t clients_lock;
     u32 fault_size;
-    struct nv_engine graphics, copy;
+    struct nv_engine graphics, copy, video;
     u32 graphics_copy;              // the copy engine that graphics channels use
     u32 units;                      // of the graphics engine, as programs want it
 
@@ -119,6 +129,7 @@ struct nv_render {
     u32 num_buffers;
     struct nv_context global;
     struct nv_chan* scrubber;       // for a mistake of the first generation
+    bool scrubbing;
 
     mutex_t chids_lock;
     mutex_t destroy_lock;           // the firmware can only forget a channel with this
@@ -149,7 +160,7 @@ int nv_space_set_sparse(struct nv_space* space, u64 start, u64 end, bool sparse)
 int nv_space_map_kernel(struct nv_space* space, struct nv_mapping* mapping, u64 size, u64 align);
 
 // Channels (channel.c)
-struct nv_chan* nv_chan_create(struct nv_space* space, const struct nv_engine* engine, bool graphics);  // or an error
+struct nv_chan* nv_chan_create(struct nv_space* space, const struct nv_engine* engine);   // or an error
 void nv_chan_destroy(struct nv_chan* chan);
 int nv_chan_add_object(struct nv_chan* chan, u32 class);
 // Takes over the job, also if it fails. The fence is the one that it has made.
@@ -167,9 +178,12 @@ int nv_graphics_init(struct nv* nv);
 void nv_graphics_fini(struct nv* nv);
 int nv_context_create(struct nv_chan* chan, struct nv_context* context, bool golden);
 void nv_context_destroy(struct nv_chan* chan, struct nv_context* context);
+int nv_video_context_create(struct nv_chan* chan);
+void nv_video_context_destroy(struct nv_chan* chan);
 u32 nv_class_3d(const struct nv* nv);
 u32 nv_class_copy(const struct nv* nv);
 u32 nv_class_compute(const struct nv* nv);
+u32 nv_class_video(const struct nv* nv);
 
 // Everything (render.c)
 int nv_render_init(struct nv* nv);

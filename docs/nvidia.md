@@ -40,6 +40,7 @@ At the start, the driver lets the card copy something and compares the result. O
 - **Address spaces.** Each program has its own one on the card, and says itself what is where (`VM_INIT`, `VM_BIND`). The upper half, from 2^39 on, is for the kernel.
 - **Buffers** are in the memory of the card, or in normal memory that the card can read. If the card is full, there are no more: nothing is moved.
 - **Channels** take the commands of a program, for drawing and computing, or for copying (`CHANNEL_ALLOC`, `EXEC`). Each has a thread, `nvkms-channel`, which waits for the fences that a command depends on.
+- **Video.** The video engine (NVDEC) has channels, too (`NOUVEAU_FIFO_ENGINE_NVDEC`), for the decoder of NVK. If it does not work, there is only no video.
 - **Mistakes.** The firmware reports them, and only the channel that made one is stopped. The same happens if the card does not finish something for 10 seconds.
 
 The driver does not use interrupts of the card. It looks every millisecond whether commands are done, but only while there are some.
@@ -113,7 +114,8 @@ If something fails before step 7, the mode of the BIOS stays. If it fails later,
 
 ## Limitations
 
-- No video decoding.
+- Only one of the video engines is used, for decoding. There is no encoding.
+- The version stays at 1.4.1, as Mesa expects compressed memory from 1.4.2 on. So a Mesa that is not from Cytosol does not look for the video engine.
 - Memory of the card is never moved to normal memory, so a program gets an error if there is not enough.
 - No sound over HDMI and DisplayPort.
 - HDMI only up to 340 MHz, which is 4K at 30 Hz. DisplayPort is up to HBR3 (8.1 GBit/s for each lane), without compression, so 4K up to about 95 Hz.

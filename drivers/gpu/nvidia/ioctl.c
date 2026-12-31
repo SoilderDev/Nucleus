@@ -70,16 +70,20 @@ static int channel_alloc_ioctl(struct drm_device* dev, void* data, struct drm_fi
     struct drm_nouveau_channel_alloc* args = data;
     struct nv_client* client = file->driver_priv;
     const struct nv_render* render = dev_to_nv(dev)->render;
-    bool graphics = args->tt_ctxdma_handle == NOUVEAU_FIFO_ENGINE_GR;
-    const struct nv_engine* engine = graphics ? &render->graphics : &render->copy;
+    const struct nv_engine* engine = NULL;
 
-    if (args->fb_ctxdma_handle != ~0U || (!graphics && args->tt_ctxdma_handle != NOUVEAU_FIFO_ENGINE_CE))
-        return -EINVAL;
+    switch (args->tt_ctxdma_handle) {
+    case NOUVEAU_FIFO_ENGINE_GR:    engine = &render->graphics; break;
+    case NOUVEAU_FIFO_ENGINE_CE:    engine = &render->copy; break;
+    case NOUVEAU_FIFO_ENGINE_NVDEC: engine = &render->video; break;
+    }
+
+    if (args->fb_ctxdma_handle != ~0U || !engine) return -EINVAL;
     if (!engine->type) return -ENODEV;
 
     mutex_lock(&client->lock);
 
-    struct nv_chan* chan = client->space ? nv_chan_create(client->space, engine, graphics) : ERR_PTR(-ENOSYS);
+    struct nv_chan* chan = client->space ? nv_chan_create(client->space, engine) : ERR_PTR(-ENOSYS);
     int id = IS_ERR(chan) ? PTR_ERR(chan) : idr_alloc(&client->channels, chan);
 
     if (id < 0 && !IS_ERR(chan))
@@ -150,13 +154,15 @@ static int list_classes(const struct nv_chan* chan, u8* data) {
     struct nvif_ioctl_sclass_v0 head;
     // The copy engine can also be used alone, the others are parts of the graphics engine
     const u32 classes[] = { nv_class_copy(nv), nv_class_3d(nv), nv_class_compute(nv), CLASS_2D, CLASS_MEMORY };
-    u32 count = chan->graphics ? sizeof(classes) / sizeof(classes[0]) : 1;
+    const u32 video = nv_class_video(nv);
+    const u32* list = chan->engine->kind == NV_VIDEO ? &video : classes;
+    u32 count = chan->engine->kind == NV_GRAPHICS ? sizeof(classes) / sizeof(classes[0]) : 1;
 
     memcpy(&head, data, sizeof(head));
     data += sizeof(head);
 
     for (u32 i = 0; i < count && i < head.count; i++, data += sizeof(struct nvif_ioctl_sclass_oclass_v0)) {
-        struct nvif_ioctl_sclass_oclass_v0 class = { .oclass = classes[i], .minver = -1, .maxver = -1 };
+        struct nvif_ioctl_sclass_oclass_v0 class = { .oclass = list[i], .minver = -1, .maxver = -1 };
 
         COPY(class);
     }
@@ -167,9 +173,10 @@ static int list_classes(const struct nv_chan* chan, u8* data) {
 static bool has_class(const struct nv_chan* chan, u32 class) {
     const struct nv* nv = chan->nv;
 
+    if (chan->engine->kind == NV_VIDEO) return class == nv_class_video(nv);
     if (class == nv_class_copy(nv)) return true;
 
-    return chan->graphics && (class == nv_class_3d(nv) || class == nv_class_compute(nv) || class == CLASS_2D ||
+    return chan->engine->kind == NV_GRAPHICS && (class == nv_class_3d(nv) || class == nv_class_compute(nv) || class == CLASS_2D ||
                               class == CLASS_MEMORY);
 }
 
