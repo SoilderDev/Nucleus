@@ -23,6 +23,14 @@ bool has_deleted_inodes(struct super_block* sb);
 void d_touch(struct dentry* dentry);    // it was used
 
 void follow_mounts(struct path* path);
+bool sb_type_mounted(struct file_system_type* type);
+
+// super.c
+extern struct list_head filesystems;
+struct file_system_type* find_filesystem(cstr name);
+
+// Like d_path_locked(), seen from another root directory
+int d_path_from(const struct path* root, const struct path* target, char* buf, usize size, bool* reachable);
 
 // Removes a directory entry with everything below it, but keeps them in memory
 // until vfs_lock is released
@@ -32,7 +40,8 @@ void d_drop_tree(struct dentry* dentry);
 extern struct mount pseudo_mount;
 
 struct seq_file;
-void mounts_show(struct seq_file* m, bool mountinfo);
+struct task_struct;
+void mounts_show(struct seq_file* m, struct task_struct* task, bool mountinfo);
 void filesystems_show(struct seq_file* m);
 
 // Directory that a path relative to `dirfd` starts from. dir_get() returns a

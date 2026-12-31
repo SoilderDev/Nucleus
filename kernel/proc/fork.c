@@ -265,7 +265,7 @@ static struct signal_struct* copy_signal(u64 flags) {
 u64 total_forks = 0;                // protected by tasklist_lock
 
 static int check_clone_flags(u64 flags) {
-    if (flags & (CLONE_NEWCGROUP | CLONE_NEWNS | CLONE_NEWIPC | CLONE_NEWPID | CLONE_NEWNET | CLONE_PIDFD)) return -EINVAL;
+    if (flags & (CLONE_NEWCGROUP | CLONE_NEWIPC | CLONE_NEWPID | CLONE_NEWNET | CLONE_PIDFD)) return -EINVAL;
     if ((flags & (CLONE_NEWNS | CLONE_NEWUSER)) && (flags & CLONE_FS)) return -EINVAL;
     if ((flags & (CLONE_NEWUSER | CLONE_NEWPID)) && (flags & (CLONE_THREAD | CLONE_PARENT))) return -EINVAL;
     if ((flags & CLONE_THREAD) && !(flags & CLONE_SIGHAND)) return -EINVAL;
@@ -419,13 +419,10 @@ static struct task_struct* copy_process(struct kernel_clone_args* args) {
         cred_enter_user_ns(&task->cred, ns);
     }
 
-    if (args->fn)
-        task->nsproxy = &init_nsproxy;
+    // Put back by put_nsproxy(), whatever happens next
+    struct nsproxy* old_ns = args->fn ? &init_nsproxy : task->nsproxy;
 
-    result = copy_namespaces(flags, task);
-    if (result < 0) goto fail;
-
-    result = -ENOMEM;
+    task->nsproxy = NULL;
 
     task->stack = alloc_stack();
     if (!task->stack) goto fail;
@@ -454,6 +451,12 @@ static struct task_struct* copy_process(struct kernel_clone_args* args) {
     task->signal = copy_signal(flags);
 
     if (!task->files || !task->fs || !task->sighand || !task->signal) goto fail;
+
+    task->nsproxy = old_ns;
+    result = copy_namespaces(flags, task);
+    if (result < 0) goto fail;
+
+    result = -ENOMEM;
 
     if (flags & CLONE_CLEAR_SIGHAND)
         flush_signal_handlers(task, false);

@@ -6,6 +6,7 @@
 #include <nucleus/fs/poll.h>
 #include <nucleus/util/list.h>
 #include <nucleus/util/mutex.h>
+#include <nucleus/proc/nsproxy.h>
 
 typedef u32 mode_t;
 typedef u32 dev_t;
@@ -74,8 +75,14 @@ static inline u32 encode_dev(dev_t dev) {
 #define MS_REMOUNT     32
 #define MS_NOATIME     1024
 #define MS_NODIRATIME  2048
-#define MS_BIND        4096         // only together with MS_REMOUNT
+#define MS_BIND        4096
+#define MS_MOVE        8192
+#define MS_REC         16384
 #define MS_SILENT      (1 << 15)    // no message if the type is wrong
+#define MS_UNBINDABLE  (1 << 17)
+#define MS_PRIVATE     (1 << 18)
+#define MS_SLAVE       (1 << 19)
+#define MS_SHARED      (1 << 20)
 #define MS_RELATIME    (1 << 21)
 #define MS_STRICTATIME (1 << 24)
 
@@ -301,6 +308,7 @@ struct file_system_type {
     int (*mount)(struct file_system_type* type, u32 flags, cstr source, void* data, struct super_block** out);
     bool nodev;                     // needs no block device
     struct list_head node;
+    bool userns_mount;  // safe for user 0 of any namespace
 };
 
 struct super_block {
@@ -313,6 +321,7 @@ struct super_block {
     dev_t dev;
     u64 magic;
     u32 flags;                      // SB_*
+    struct user_namespace* user_ns; // whose user 0 may change its options
     u32 writers;                    // files that are open for writing
 
     // On a disk
@@ -388,10 +397,18 @@ struct mount {
     struct dentry* mountpoint;
     struct mount* parent;
     u32 flags;          // MS_*
+    u32 locked_flags;   // those that have to stay
+    bool locked;        // cannot be taken away on its own
     u32 count;
     u32 id;
     char* source;
+    struct mnt_namespace* ns;   // NULL once it is out of the tree
     struct list_head node;
+
+    // For the functions in namespace.c, while they work
+    bool marked;
+    struct mount* clone;
+    struct mount* origin;
 };
 
 struct file {
@@ -425,6 +442,21 @@ struct fs_struct {
     struct path pwd;
     mode_t umask;
 };
+
+struct mnt_namespace {
+    struct ns_common ns;
+    struct user_namespace* user_ns;
+    struct mount* root;
+    u32 mounts;
+    struct list_head dead;
+};
+
+extern struct mnt_namespace init_mnt_ns;
+
+// A copy for the owner of `fs`, whose directories move to it. NULL without memory.
+struct mnt_namespace* copy_mnt_ns(struct mnt_namespace* old, struct user_namespace* user_ns, struct fs_struct* fs);
+void put_mnt_ns(struct mnt_namespace* ns);
+void enter_mnt_ns(struct mnt_namespace* ns);
 
 int vfs_init(void);
 int register_filesystem(struct file_system_type* type);
@@ -549,7 +581,10 @@ int vfs_mount(cstr source, cstr target, cstr fstype, u32 flags, void* data);
 // Replaces the root file system that the kernel starts with. Without a type, it tries all.
 int vfs_mount_root(cstr source, cstr fstype, u32 flags, void* data);
 int vfs_remount(cstr target, u32 flags, void* data);
-int vfs_umount(cstr target);
+int vfs_umount(cstr target, bool follow, bool lazy);
+int vfs_bind_mount(cstr source, cstr target, bool recursive, bool move);
+int vfs_change_propagation(cstr target);
+int vfs_pivot_root(cstr new_root, cstr put_old);
 int vfs_pipe(int fds[2], u32 flags);
 extern const struct file_operations fifo_fops;
 void pipe_free(struct inode* inode);

@@ -18,7 +18,7 @@
 #define NS_GET_NSTYPE    0xB703
 #define NS_GET_OWNER_UID 0xB704
 
-#define SUPPORTED (CLONE_NEWUSER | CLONE_NEWUTS)
+#define SUPPORTED (CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWUTS)
 
 struct uts_namespace init_uts_ns = {
     .ns = { 1, CLONE_NEWUTS, PROC_UTS_INIT_INO },
@@ -29,6 +29,7 @@ struct uts_namespace init_uts_ns = {
 
 struct nsproxy init_nsproxy = {
     .count = 1,
+    .mnt_ns = &init_mnt_ns,
     .uts_ns = &init_uts_ns,
 };
 
@@ -65,6 +66,11 @@ static void ns_put(struct ns_common* ns) {
         return;
     }
 
+    if (ns->type == CLONE_NEWNS) {
+        put_mnt_ns((struct mnt_namespace*)ns);
+        return;
+    }
+
     if (__atomic_sub_fetch(&ns->count, 1, __ATOMIC_ACQ_REL)) return;
 
     switch (ns->type) {
@@ -79,6 +85,8 @@ static struct user_namespace* ns_owner(struct ns_common* ns) {
     switch (ns->type) {
     case CLONE_NEWUSER:
         return ((struct user_namespace*)ns)->parent;
+    case CLONE_NEWNS:
+        return ((struct mnt_namespace*)ns)->user_ns;
     case CLONE_NEWUTS:
         return ((struct uts_namespace*)ns)->user_ns;
     default:
@@ -96,6 +104,9 @@ static struct ns_common* task_ns(struct task_struct* task, u32 type) {
         switch (type) {
         case CLONE_NEWUSER:
             ns = &task->cred.user_ns->ns;
+            break;
+        case CLONE_NEWNS:
+            ns = &proxy->mnt_ns->ns;
             break;
         case CLONE_NEWUTS:
             ns = &proxy->uts_ns->ns;
@@ -120,6 +131,9 @@ void get_nsproxy(struct nsproxy* ns) {
 void put_nsproxy(struct nsproxy* ns) {
     if (!ns || __atomic_sub_fetch(&ns->count, 1, __ATOMIC_ACQ_REL)) return;
 
+    if (ns->mnt_ns)
+        ns_put(&ns->mnt_ns->ns);
+
     if (ns->uts_ns)
         ns_put(&ns->uts_ns->ns);
 
@@ -142,13 +156,16 @@ static struct nsproxy* clone_nsproxy(const struct nsproxy* old) {
 
     *ns = *old;
     ns->count = 1;
+    ns_get(&ns->mnt_ns->ns);
     ns_get(&ns->uts_ns->ns);
 
     return ns;
 }
 
-// New namespaces of the types in `flags`, which belong to `user_ns`
-static struct nsproxy* create_namespaces(u64 flags, const struct nsproxy* old, struct user_namespace* user_ns) {
+// New namespaces of the types in `flags`, which belong to `user_ns`. `fs` are the directories of
+// the task that will be in them.
+static struct nsproxy* create_namespaces(u64 flags, const struct nsproxy* old, struct user_namespace* user_ns,
+                                         struct fs_struct* fs) {
     struct nsproxy* ns = clone_nsproxy(old);
     if (!ns) return ERR_PTR(-ENOMEM);
 
@@ -156,6 +173,13 @@ static struct nsproxy* create_namespaces(u64 flags, const struct nsproxy* old, s
         ns_put(&ns->uts_ns->ns);
         ns->uts_ns = copy_uts_ns(old->uts_ns, user_ns);
         if (!ns->uts_ns) goto fail;
+    }
+
+    // The last one, as it also changes the directories
+    if (flags & CLONE_NEWNS) {
+        ns_put(&ns->mnt_ns->ns);
+        ns->mnt_ns = copy_mnt_ns(old->mnt_ns, user_ns, fs);
+        if (!ns->mnt_ns) goto fail;
     }
 
     return ns;
@@ -180,7 +204,7 @@ int copy_namespaces(u64 flags, struct task_struct* task) {
 
     if (!cred_capable(&task->cred, task->cred.user_ns, CAP_SYS_ADMIN)) return -EPERM;
 
-    struct nsproxy* ns = create_namespaces(flags, old, task->cred.user_ns);
+    struct nsproxy* ns = create_namespaces(flags, old, task->cred.user_ns, task->fs);
     if (IS_ERR(ns)) return PTR_ERR(ns);
 
     task->nsproxy = ns;
@@ -239,9 +263,15 @@ SYSCALL_DEFINE1(unshare, u64, flags) {
         cred_enter_user_ns(&cred, user_ns);
     }
 
-    if (flags & CLONE_NAMESPACES & ~CLONE_NEWUSER) {
+    if (flags & CLONE_FS)
+        result = unshare_fs();
+
+    if (!result && (flags & CLONE_FILES))
+        result = unshare_files();
+
+    if (!result && (flags & CLONE_NAMESPACES & ~CLONE_NEWUSER)) {
         ns = cred_capable(&cred, cred.user_ns, CAP_SYS_ADMIN)
-            ? create_namespaces(flags, current->nsproxy, cred.user_ns) : ERR_PTR(-EPERM);
+            ? create_namespaces(flags, current->nsproxy, cred.user_ns, current->fs) : ERR_PTR(-EPERM);
 
         if (IS_ERR(ns)) {
             result = PTR_ERR(ns);
@@ -249,14 +279,7 @@ SYSCALL_DEFINE1(unshare, u64, flags) {
         }
     }
 
-    if (!result && (flags & CLONE_FS))
-        result = unshare_fs();
-
-    if (!result && (flags & CLONE_FILES))
-        result = unshare_files();
-
     if (result) {
-        put_nsproxy(ns);
         put_user_ns(user_ns);
         return result;
     }
@@ -291,6 +314,7 @@ static const struct file_operations ns_fops;
 static cstr type_name(u32 type) {
     switch (type) {
     case CLONE_NEWUSER: return "user";
+    case CLONE_NEWNS:   return "mnt";
     case CLONE_NEWUTS:  return "uts";
     default:            return "?";
     }
@@ -393,12 +417,22 @@ static int enter_ns(struct ns_common* ns) {
 
     if (!ns_capable(ns_owner(ns), CAP_SYS_ADMIN) || !ns_capable(current->cred.user_ns, CAP_SYS_ADMIN)) return -EPERM;
 
+    if (ns->type == CLONE_NEWNS) {
+        if (!ns_capable(current->cred.user_ns, CAP_SYS_CHROOT)) return -EPERM;
+        if (__atomic_load_n(&current->fs->count, __ATOMIC_ACQUIRE) != 1) return -EINVAL;
+    }
+
     struct nsproxy* proxy = clone_nsproxy(current->nsproxy);
     if (!proxy) return -ENOMEM;
 
     ns_get(ns);
 
     switch (ns->type) {
+    case CLONE_NEWNS:
+        ns_put(&proxy->mnt_ns->ns);
+        proxy->mnt_ns = (struct mnt_namespace*)ns;
+        enter_mnt_ns(proxy->mnt_ns);
+        break;
     case CLONE_NEWUTS:
         ns_put(&proxy->uts_ns->ns);
         proxy->uts_ns = (struct uts_namespace*)ns;

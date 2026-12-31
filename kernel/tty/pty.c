@@ -20,11 +20,12 @@
 static u64 used[PTY_MAX / 64];                  // changed with atomic operations
 static struct super_block* devpts = NULL;
 
-static struct {
+// Options of a devpts, sb->private_data
+struct pts_options {
     u32 uid, gid;
     u32 mode;
     bool set_uid, set_gid;
-} options = { .mode = 0600 };
+};
 
 static struct tty_driver slave_driver;
 
@@ -112,7 +113,7 @@ static void pty_close(struct tty_struct* tty) {
 
     slave_driver.ttys[tty->index] = NULL;
     snprintf(name, sizeof(name), "%u", tty->index);
-    ramfs_remove_node(devpts, name);
+    ramfs_remove_node(tty->driver_data, name);
     tty_hangup(tty->link);
 }
 
@@ -135,7 +136,7 @@ static int open_peer(struct tty_struct* slave, int flags) {
 
     snprintf(name, sizeof(name), "%u", slave->index);
 
-    struct inode* inode = ramfs_get_node(devpts, name);
+    struct inode* inode = ramfs_get_node(slave->link->driver_data, name);
     if (!inode) return -EIO;
 
     snprintf(name, sizeof(name), "/dev/pts/%u", slave->index);
@@ -254,8 +255,9 @@ static int make_pair(struct tty_struct** out) {
 }
 
 int ptmx_open(struct inode* inode, struct file* file) {
-    (void)inode;
-
+    // The one inside of a devpts makes terminals there
+    struct super_block* sb = inode->sb->magic == DEVPTS_MAGIC ? inode->sb : devpts;
+    const struct pts_options* options = sb->private_data;
     struct tty_struct* master;
     char name[16];
 
@@ -265,15 +267,17 @@ int ptmx_open(struct inode* inode, struct file* file) {
 
     if (!result) {
         snprintf(name, sizeof(name), "%u", master->index);
-        result = ramfs_add_node(devpts, name, S_IFCHR | options.mode, master->link->devt,
-                                options.set_uid ? options.uid : current->cred.euid,
-                                options.set_gid ? options.gid : current->cred.egid);
+        result = ramfs_add_node(sb, name, S_IFCHR | options->mode, master->link->devt,
+                                options->set_uid ? options->uid : current->cred.euid,
+                                options->set_gid ? options->gid : current->cred.egid);
+
+        master->driver_data = sb;
 
         if (!result) {
             result = tty_open_file(master, file, false, true);
 
             if (result < 0)
-                ramfs_remove_node(devpts, name);
+                ramfs_remove_node(sb, name);
             else
                 slave_driver.ttys[master->index] = master->link;
         }
@@ -286,40 +290,68 @@ int ptmx_open(struct inode* inode, struct file* file) {
     return result;
 }
 
-// All mounts show the same terminals
+static struct file_system_type devpts_type;
+
+static struct super_block* alloc_devpts(void) {
+    struct super_block* sb = ramfs_alloc_super(&devpts_type, DEVPTS_MAGIC);
+    struct pts_options* options = kzalloc(sizeof(*options));
+
+    if (sb && options) {
+        options->mode = 0600;
+        sb->private_data = options;
+
+        if (!ramfs_add_node(sb, "ptmx", S_IFCHR, MKDEV(TTYAUX_MAJOR, 2), current->cred.fsuid, current->cred.fsgid)) {
+            sb->count = 0;
+            return sb;
+        }
+    }
+
+    // Only without memory, so the little that was there can stay
+    kfree(options);
+
+    return NULL;
+}
+
+// All mounts of the system show the same terminals. Containers see only those they made, but the
+// numbers are counted together.
 static int devpts_mount(struct file_system_type* type, u32 flags, cstr source, void* data,
                        struct super_block** out) {
     (void)flags;
     (void)type;
     (void)source;
 
+    struct user_namespace* ns = current->cred.user_ns;
+    struct super_block* sb = ns == &init_user_ns ? devpts : alloc_devpts();
+    if (!sb) return -ENOMEM;
+
+    struct pts_options* options = sb->private_data;
     u32 none = ~0U, uid = none, gid = none, ptmx_mode = none;
 
     mount_option(data, "uid", 10, &uid);
     mount_option(data, "gid", 10, &gid);
-    mount_option(data, "mode", 8, &options.mode);
+    mount_option(data, "mode", 8, &options->mode);
     mount_option(data, "ptmxmode", 8, &ptmx_mode);
-    options.mode &= 0777;
+    options->mode &= 0777;
 
-    if (uid != none) {
-        options.uid = uid;
-        options.set_uid = true;
+    if (uid != none && make_kuid(ns, uid) != INVALID_ID) {
+        options->uid = make_kuid(ns, uid);
+        options->set_uid = true;
     }
 
-    if (gid != none) {
-        options.gid = gid;
-        options.set_gid = true;
+    if (gid != none && make_kgid(ns, gid) != INVALID_ID) {
+        options->gid = make_kgid(ns, gid);
+        options->set_gid = true;
     }
 
     if (ptmx_mode != none)
-        ramfs_find_node(devpts, "ptmx")->mode = S_IFCHR | (ptmx_mode & 0777);
+        ramfs_find_node(sb, "ptmx")->mode = S_IFCHR | (ptmx_mode & 0777);
 
-    *out = devpts;
+    *out = sb;
 
     return 0;
 }
 
-static struct file_system_type devpts_type = { .name = "devpts", .mount = devpts_mount, .nodev = true };
+static struct file_system_type devpts_type = { .name = "devpts", .mount = devpts_mount, .nodev = true, .userns_mount = true };
 
 static int pty_init(void) {
     master_driver.init_termios = slave_driver.init_termios = tty_std_termios;
@@ -327,13 +359,12 @@ static int pty_init(void) {
     master_driver.init_termios.c_lflag = 0;
     master_driver.init_termios.c_cflag = slave_driver.init_termios.c_cflag = B38400 | CS8 | CREAD;
 
-    devpts = ramfs_alloc_super(&devpts_type, DEVPTS_MAGIC);
+    devpts = alloc_devpts();
     if (!devpts) return -ENOMEM;
 
-    int result = tty_register_driver(&slave_driver);
+    devpts->count = 1;  // stays when nobody has it mounted
 
-    if (!result)
-        result = ramfs_add_node(devpts, "ptmx", S_IFCHR, MKDEV(TTYAUX_MAJOR, 2), 0, 0);
+    int result = tty_register_driver(&slave_driver);
 
     return result ? result : register_filesystem(&devpts_type);
 }

@@ -9,7 +9,8 @@
 #define CLOSE_RANGE_UNSHARE 2
 #define CLOSE_RANGE_CLOEXEC 4
 
-#define MS_MOVE_ETC (8192 | 16384 | (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20))
+#define MNT_FORCE  1
+#define MNT_DETACH 2
 #define MS_MGC_VAL 0xC0ED0000
 #define MS_MGC_MSK 0xFFFF0000
 #define UMOUNT_NOFOLLOW 8
@@ -601,14 +602,43 @@ SYSCALL_DEFINE3(getdents64, int, fd, void*, buf, u32, count) {
     return do_getdents(fd, buf, count, false);
 }
 
-SYSCALL_DEFINE5(mount, const char*, source, const char*, target, const char*, type, u64, flags, void*, data) {
-    if (!capable(CAP_SYS_ADMIN)) return -EPERM;
+// Binding, moving and propagation, which need no type or options. Returns 1 if it is none of these.
+static i64 change_mount(const char* source, const char* target, u64 flags) {
+    const u64 propagation = MS_SHARED | MS_PRIVATE | MS_SLAVE | MS_UNBINDABLE;
 
+    if (flags & propagation) {
+        u64 kind = flags & propagation;
+
+        // One kind only, and no other flags
+        if ((kind & (kind - 1)) || (flags & ~(propagation | MS_REC | MS_SILENT))) return -EINVAL;
+
+        // Mounts do not spread to other places. Whoever asks for that has to know.
+        if (kind == MS_SHARED) return -EINVAL;
+
+        return WITH_PATH(to, target, vfs_change_propagation(to));
+    }
+
+    if ((flags & (MS_BIND | MS_REMOUNT)) == MS_BIND || (flags & MS_MOVE)) {
+        bool move = !(flags & MS_BIND);
+
+        if (!source) return -EINVAL;
+
+        return WITH_PATH(from, source, WITH_PATH(to, target, *from ? vfs_bind_mount(from, to, flags & MS_REC, move)
+                                                                   : -ENOENT));
+    }
+
+    return 1;
+}
+
+SYSCALL_DEFINE5(mount, const char*, source, const char*, target, const char*, type, u64, flags, void*, data) {
     if ((flags & MS_MGC_MSK) == MS_MGC_VAL)
         flags &= ~(u64)MS_MGC_MSK;
 
-    // Binding, moving and propagation do not exist
-    if ((flags & MS_MOVE_ETC) || (flags & (MS_BIND | MS_REMOUNT)) == MS_BIND) return -EINVAL;
+    if (!(flags & MS_REMOUNT)) {
+        i64 changed = change_mount(source, target, flags);
+        if (changed <= 0) return changed;
+    }
+
     if (!type && !(flags & MS_REMOUNT)) return -EINVAL;
 
     if (flags & (MS_NOATIME | MS_STRICTATIME))
@@ -649,10 +679,14 @@ SYSCALL_DEFINE5(mount, const char*, source, const char*, target, const char*, ty
 }
 
 SYSCALL_DEFINE2(umount2, const char*, target, int, flags) {
-    if (flags & ~UMOUNT_NOFOLLOW) return -EINVAL;
-    if (!capable(CAP_SYS_ADMIN)) return -EPERM;
+    // Nothing here can hang for so long that MNT_FORCE would be needed
+    if (flags & ~(UMOUNT_NOFOLLOW | MNT_DETACH | MNT_FORCE)) return -EINVAL;
 
-    return WITH_PATH(name, target, vfs_umount(name));
+    return WITH_PATH(name, target, vfs_umount(name, !(flags & UMOUNT_NOFOLLOW), flags & MNT_DETACH));
+}
+
+SYSCALL_DEFINE2(pivot_root, const char*, new_root, const char*, put_old) {
+    return WITH_PATH(new, new_root, WITH_PATH(old, put_old, vfs_pivot_root(new, old)));
 }
 
 static int utime_value(const struct timespec* ts, i64 now, i64* out) {

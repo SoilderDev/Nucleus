@@ -4,6 +4,7 @@
 #include <nucleus/kernel.h>
 
 struct cred;
+struct fs_struct;
 struct path;
 struct task_struct;
 struct user_namespace;
@@ -18,7 +19,8 @@ struct ns_common {
 // The numbers of the first namespaces, as on Linux
 #define PROC_UTS_INIT_INO  0xEFFFFFFEu
 #define PROC_USER_INIT_INO 0xEFFFFFFDu
-#define PROC_FIRST_FREE_INO 0xF0000000u
+#define PROC_MNT_INIT_INO  0xF0000000u
+#define PROC_FIRST_FREE_INO 0xF0000001u
 
 u64 alloc_ns_id(void);
 
@@ -26,6 +28,7 @@ u64 alloc_ns_id(void);
 // share this, and it does not change: who enters another namespace gets a new one.
 struct nsproxy {
     u32 count;
+    struct mnt_namespace* mnt_ns;
     struct uts_namespace* uts_ns;
 };
 
@@ -37,7 +40,8 @@ void put_nsproxy(struct nsproxy* ns);
 // Replaces the one of the current task. NULL when it exits.
 void switch_task_namespaces(struct nsproxy* ns);
 
-// For a new task, with its credentials. They already have the new user namespace, if there is one.
+// For a new task, with its credentials and directories. They already have the new user namespace,
+// if there is one.
 int copy_namespaces(u64 flags, struct task_struct* task);
 
 // The link in /proc/PID/ns

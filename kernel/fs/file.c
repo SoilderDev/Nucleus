@@ -1324,7 +1324,7 @@ int vfs_chroot(cstr path) {
 }
 
 // Builds the path from its end, and moves it to the start of the buffer
-int d_path_locked(const struct path* target, char* buf, usize size) {
+int d_path_from(const struct path* root, const struct path* target, char* buf, usize size, bool* reachable) {
     struct path path = *target;
     struct dentry* dentry = path.dentry;
     usize pos = size;
@@ -1341,15 +1341,18 @@ int d_path_locked(const struct path* target, char* buf, usize size) {
         return length;
     }
 
-    struct fs_struct* fs = current->fs ? current->fs : &init_fs;
     bool deleted = false;
+
+    *reachable = true;
 
     buf[--pos] = '\0';
 
-    while (path.dentry != fs->root.dentry || path.mnt != fs->root.mnt) {
+    while (path.dentry != root->dentry || path.mnt != root->mnt) {
         if (path.dentry == path.mnt->root) {
-            if (!path.mnt->parent)
+            if (!path.mnt->parent) {
+                *reachable = false;
                 break;
+            }
 
             path.dentry = path.mnt->mountpoint;
             path.mnt = path.mnt->parent;
@@ -1389,6 +1392,13 @@ int d_path_locked(const struct path* target, char* buf, usize size) {
     }
 
     return length;
+}
+
+int d_path_locked(const struct path* path, char* buf, usize size) {
+    struct fs_struct* fs = current->fs ? current->fs : &init_fs;
+    bool reachable;
+
+    return d_path_from(&fs->root, path, buf, size, &reachable);
 }
 
 int d_path(const struct path* path, char* buf, usize size) {

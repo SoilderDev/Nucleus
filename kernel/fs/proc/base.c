@@ -704,19 +704,14 @@ static const struct file_operations mem_fops = {
     .llseek = mem_llseek,
 };
 
-// Mounts are the same for everybody
 static int show_mounts(struct seq_file* m, struct task_struct* task) {
-    (void)task;
-
-    mounts_show(m, false);
+    mounts_show(m, task, false);
 
     return 0;
 }
 
 static int show_mountinfo(struct seq_file* m, struct task_struct* task) {
-    (void)task;
-
-    mounts_show(m, true);
+    mounts_show(m, task, true);
 
     return 0;
 }
@@ -779,7 +774,14 @@ static int uts_ns_link(struct task_struct* task, int fd, struct path* out) {
     return ns_get_path(task, CLONE_NEWUTS, out);
 }
 
+static int mnt_ns_link(struct task_struct* task, int fd, struct path* out) {
+    (void)fd;
+
+    return ns_get_path(task, CLONE_NEWNS, out);
+}
+
 static const struct proc_entry ns_table[] = {
+    { .name = "mnt", .mode = S_IFLNK | 0777, .get_link = mnt_ns_link },
     { .name = "user", .mode = S_IFLNK | 0777, .get_link = user_ns_link },
     { .name = "uts", .mode = S_IFLNK | 0777, .get_link = uts_ns_link },
     { 0 },

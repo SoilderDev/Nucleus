@@ -467,7 +467,7 @@ static int proc_mount(struct file_system_type* type, u32 flags, cstr source, voi
     return 0;
 }
 
-static struct file_system_type proc_type = { .name = "proc", .mount = proc_mount, .nodev = true };
+static struct file_system_type proc_type = { .name = "proc", .mount = proc_mount, .nodev = true, .userns_mount = true };
 
 static int proc_init(void) {
     return register_filesystem(&proc_type);

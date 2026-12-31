@@ -391,7 +391,7 @@ static int sysfs_mount(struct file_system_type* type, u32 flags, cstr source, vo
     return 0;
 }
 
-static struct file_system_type sysfs_type = { .name = "sysfs", .mount = sysfs_mount, .nodev = true };
+static struct file_system_type sysfs_type = { .name = "sysfs", .mount = sysfs_mount, .nodev = true, .userns_mount = true };
 
 static int sysfs_init(void) {
     sysfs_sb = sb_alloc(&sysfs_type, &sysfs_sops);

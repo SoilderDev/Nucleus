@@ -8,6 +8,7 @@
 #include <sched.h>
 #include <sys/fsuid.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -49,7 +50,7 @@ static int write_file(const char* path, const char* text) {
 }
 
 static char* read_file(const char* path) {
-    static char buf[4096];
+    static char buf[65536];
     int fd = open(path, O_RDONLY), n = 0, r;
     while (fd >= 0 && (r = read(fd, buf + n, sizeof(buf) - 1 - n)) > 0) n += r;
     if (fd >= 0) close(fd);
@@ -210,6 +211,139 @@ static void test_setns(void) {
     close(up[0]); close(up[1]); close(down[0]); close(down[1]);
 }
 
+// Lines of /proc/self/mountinfo with a word in them
+static int count_mounts(const char* word) {
+    int count = 0;
+    for (char* line = strtok(read_file("/proc/self/mountinfo"), "\n"); line; line = strtok(NULL, "\n"))
+        count += !!strstr(line, word);
+    return count;
+}
+
+static void enter_mounts(void) {
+    enter_user();
+    CHECK(!unshare(CLONE_NEWNS));
+    CHECK(!mount(NULL, "/", NULL, MS_SLAVE | MS_REC | MS_SILENT, NULL));
+}
+
+static void test_mounts(void) {
+    char link[64] = "", other[64] = "";
+    readlink("/proc/self/ns/mnt", link, 63);
+    CHECK(!strncmp(link, "mnt:[", 5));
+    if (getuid()) FAILS(mount("none", dir, "tmpfs", 0, NULL), EPERM);
+
+    int status = CHILD({
+        struct stat st;
+        enter_mounts();
+        readlink("/proc/self/ns/mnt", other, 63);
+        CHECK(!strncmp(other, "mnt:[", 5) && strcmp(link, other));
+        // The current directory came along
+        CHECK(!mkdir("a", 0755) && !mkdir("b", 0755) && !mkdir("c", 0755));
+        CHECK(!mount("one", "a", "tmpfs", MS_NOSUID | MS_NODEV, "mode=0711"));
+        CHECK(!stat("a", &st) && (st.st_mode & 07777) == 0711 && st.st_uid == 0);
+        CHECK(!mkdir("a/sub", 0755) && !mkdir("a/sub/deep", 0755) && !close(open("a/sub/file", O_CREAT | O_RDWR, 0644)));
+        CHECK(!mount("two", "a/sub/deep", "tmpfs", 0, NULL) && !mkdir("a/sub/deep/below", 0755));
+        CHECK(!mknod("a/fifo", S_IFIFO | 0600, 0));
+
+        // Only the directory, then also what is mounted in it
+        CHECK(!mount("a/sub", "b", NULL, MS_BIND, NULL));
+        CHECK(!access("b/file", F_OK) && access("b/deep/below", F_OK) && access("b/fifo", F_OK));
+        CHECK(!mount("a/sub", "c", NULL, MS_BIND | MS_REC, NULL) && !access("c/deep/below", F_OK));
+        CHECK(count_mounts(" one ") == 3 && count_mounts(" two ") == 2 && count_mounts(" /sub ") == 2);
+        FAILS(umount("c"), EBUSY);
+        CHECK(!umount("c/deep") && !umount("c"));
+        FAILS(umount("c"), EINVAL);
+
+        // Read-only here, but not there
+        CHECK(!mount(NULL, "b", NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NOSUID | MS_NODEV, NULL));
+        CHECK(open("b/new", O_CREAT | O_RDWR, 0644) < 0 && errno == EROFS);
+        CHECK(!close(open("a/sub/new", O_CREAT | O_RDWR, 0644)) && !access("b/new", F_OK));
+
+        // Files
+        CHECK(!close(open("target", O_CREAT | O_RDWR, 0644)));
+        CHECK(!mount("a/sub/file", "target", NULL, MS_BIND, NULL));
+        CHECK(!write_file("target", "through") && !strcmp(read_file("a/sub/file"), "through"));
+        FAILS(mount("a", "target", NULL, MS_BIND, NULL), ENOTDIR);
+        FAILS(rename("target", "x"), EBUSY);
+        CHECK(!umount("target") && !*read_file("target") && !unlink("target"));
+
+        // Moving
+        CHECK(!mount("a", "c", NULL, MS_MOVE, NULL));
+        CHECK(access("a/sub", F_OK) && !access("c/sub/deep/below", F_OK));
+        FAILS(mount("c", "c/sub", NULL, MS_MOVE, NULL), ELOOP);
+        FAILS(mount("c/sub", "a", NULL, MS_MOVE, NULL), EINVAL);
+        FAILS(mount("nothing", "a", NULL, MS_BIND, NULL), ENOENT);
+        FAILS(mount("c", "a", NULL, MS_PRIVATE | MS_SLAVE, NULL), EINVAL);
+        FAILS(mount(NULL, "a", NULL, MS_PRIVATE, NULL), EINVAL);
+
+        // An open file keeps what was taken away
+        int fd = open("c/sub/file", O_RDONLY);
+        FAILS(umount("c"), EBUSY);
+        CHECK(!umount2("c", MNT_DETACH) && access("c/sub", F_OK));
+        char text[8] = "";
+        CHECK(read(fd, text, 7) == 7 && !strcmp(text, "through"));
+        close(fd);
+        CHECK(!umount("b") && !rmdir("a") && !rmdir("b") && !rmdir("c"));
+
+        // Not what belongs to the system
+        FAILS(mount("none", "/tmp", "ext4", 0, NULL), EPERM);
+    });
+    CHECK(EXITED(status, 0));
+}
+
+static void test_locked(void) {
+    int status = CHILD({
+        enter_mounts();
+        CHECK(!mkdir("a", 0755) && !mount("mine", "a", "tmpfs", MS_NODEV, NULL));
+        CHECK(!mount(NULL, "a", NULL, MS_BIND | MS_REMOUNT | MS_NODEV | MS_RDONLY, NULL));
+        // Below a second level everything is fixed
+        enter_mounts();
+        FAILS(umount("a"), EINVAL);
+        FAILS(mount(NULL, "a", NULL, MS_BIND | MS_REMOUNT | MS_NODEV, NULL), EPERM);
+        FAILS(mount(".", "/tmp", NULL, MS_BIND, NULL), EINVAL);
+        CHECK(!mount(".", "/tmp", NULL, MS_BIND | MS_REC, NULL));
+        CHECK(!mount(NULL, "a", NULL, MS_BIND | MS_REMOUNT | MS_NODEV | MS_RDONLY | MS_NOEXEC, NULL));
+    });
+    CHECK(EXITED(status, 0));
+    rmdir("a");
+}
+
+static void test_pivot(void) {
+    int status = CHILD({
+        char cwd[PATH_MAX];
+        struct stat st;
+        enter_mounts();
+        CHECK(!mkdir("root", 0755) && !mount("newroot", "root", "tmpfs", 0, NULL));
+        CHECK(!mkdir("root/old", 0755) && !mkdir("root/dev", 0755) && !mkdir("root/here", 0755) && !mkdir("root/proc", 0755));
+        FAILS(syscall(SYS_pivot_root, "root/here", "root/old"), EINVAL);
+        CHECK(!mount("/proc", "root/proc", NULL, MS_BIND | MS_REC, NULL));
+        CHECK(!syscall(SYS_pivot_root, "root", "root/old") && !chdir("/"));
+        CHECK(!access("/here", F_OK) && !access("/old/proc", F_OK) && access("/etc", F_OK));
+        CHECK(!mount("pts", "/dev", "devpts", 0, "newinstance,ptmxmode=0666,mode=620"));
+        CHECK(!umount2("/old", MNT_DETACH) && !rmdir("/old") && getcwd(cwd, sizeof(cwd)) && !strcmp(cwd, "/"));
+        CHECK(count_mounts("") == 3 || count_mounts(" / /proc") >= 1);
+        CHECK(!strncmp(strstr(read_file("/proc/self/mounts"), "newroot"), "newroot / tmpfs rw", 18));
+
+        // Only the terminals made here
+        int master = open("/dev/ptmx", O_RDWR | O_NOCTTY), unlock = 0, number = -1;
+        CHECK(master >= 0 && !ioctl(master, TIOCSPTLCK, &unlock) && !ioctl(master, TIOCGPTN, &number));
+        snprintf(cwd, sizeof(cwd), "/dev/%d", number);
+        CHECK(!stat(cwd, &st) && (st.st_mode & 0777) == 0620 && st.st_uid == 0);
+        int slave = open(cwd, O_RDWR | O_NOCTTY);
+        char text[4] = "";
+        CHECK(slave >= 0 && write(slave, "hey", 3) == 3 && read(master, text, 3) == 3 && !strcmp(text, "hey"));
+        close(slave);
+        close(master);
+        FAILS(stat(cwd, &st), ENOENT);
+
+        // The way container programs do it: the old root ends up on top of the new one
+        CHECK(!mkdir("/next", 0755) && !mount("second", "/next", "tmpfs", 0, NULL) && !mkdir("/next/inner", 0755));
+        CHECK(!chdir("/next") && !syscall(SYS_pivot_root, ".", ".") && !umount2(".", MNT_DETACH) && !chdir("/"));
+        CHECK(!access("/inner", F_OK) && access("/here", F_OK));
+    });
+    CHECK(EXITED(status, 0));
+    rmdir("root");
+}
+
 // In a namespace everybody can play user 0, so these work without being it
 static void test_set_caps(void) {
     int status = CHILD({
@@ -305,6 +439,7 @@ static void test_creds_across(void) {
 
 static const struct test tests[] = {
     { "capget", test_capget }, { "user_ns", test_user_ns }, { "uts", test_uts }, { "setns", test_setns },
+    { "mounts", test_mounts }, { "locked", test_locked }, { "pivot", test_pivot },
     { "set_caps", test_set_caps }, { "become_user", test_become_user }, { "creds_across", test_creds_across },
 };
 

@@ -445,8 +445,13 @@ static const struct file_operations ramfs_file_fops = {
     .get_page = ramfs_get_page,
 };
 
+static void ramfs_put_super(struct super_block* sb) {
+    kfree(sb->private_data);
+}
+
 static const struct super_operations ramfs_sops = {
     .evict_inode = ramfs_evict,
+    .put_super = ramfs_put_super,
 };
 
 static struct file_system_type tmpfs_type;
@@ -476,8 +481,17 @@ static int ramfs_mount(struct file_system_type* type, u32 flags, cstr source, vo
         sb->magic = TMPFS_MAGIC;
 
     mount_option(data, "mode", 8, &mode);
-    mount_option(data, "uid", 10, &inode->uid);
-    mount_option(data, "gid", 10, &inode->gid);
+
+    // The owner is a number of the namespace of the caller
+    const struct user_namespace* ns = current->cred.user_ns;
+    u32 uid = from_kuid(ns, current->cred.fsuid), gid = from_kgid(ns, current->cred.fsgid);
+
+    mount_option(data, "uid", 10, &uid);
+    mount_option(data, "gid", 10, &gid);
+    uid = make_kuid(ns, uid);
+    gid = make_kgid(ns, gid);
+    inode->uid = uid != INVALID_ID ? uid : inode->uid;
+    inode->gid = gid != INVALID_ID ? gid : inode->gid;
     inode->mode = S_IFDIR | (mode & 07777);
     *out = sb;
 
@@ -485,7 +499,7 @@ static int ramfs_mount(struct file_system_type* type, u32 flags, cstr source, vo
 }
 
 static struct file_system_type ramfs_type = { .name = "ramfs", .mount = ramfs_mount, .nodev = true };
-static struct file_system_type tmpfs_type = { .name = "tmpfs", .mount = ramfs_mount, .nodev = true };
+static struct file_system_type tmpfs_type = { .name = "tmpfs", .mount = ramfs_mount, .nodev = true, .userns_mount = true };
 static struct super_block* devtmpfs_sb = NULL;
 
 static int devtmpfs_mount(struct file_system_type* type, u32 flags, cstr source, void* data,
