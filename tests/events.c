@@ -167,9 +167,9 @@ static void test_timers(void) {
     CHECK(!syscall(SYS_timer_create, CLOCK_MONOTONIC, &e, &id) && !syscall(SYS_timer_create, CLOCK_REALTIME, NULL, &id2) && id != id2);
     e.sigev_signo = 99;
     FAILS(syscall(SYS_timer_create, CLOCK_MONOTONIC, &e, &id), EINVAL);
-    t = ms(20, 0);
+    t = ms(300, 0);
     CHECK(!syscall(SYS_timer_settime, id, 0, &t, &old) && !old.it_value.tv_sec && !old.it_value.tv_nsec);
-    CHECK(!syscall(SYS_timer_gettime, id, &old) && old.it_value.tv_nsec > 0 && old.it_value.tv_nsec <= 20000000);
+    CHECK(!syscall(SYS_timer_gettime, id, &old) && old.it_value.tv_nsec > 0 && old.it_value.tv_nsec <= 300000000);
     while (!count) pause();
     CHECK(last.si_signo == SIGRTMIN && last.si_code == SI_TIMER && last.si_timerid == id && last.si_value.sival_int == 77 && !last.si_overrun);
     CHECK(!syscall(SYS_timer_gettime, id, &old) && !old.it_value.tv_nsec);

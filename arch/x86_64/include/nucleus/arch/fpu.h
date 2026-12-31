@@ -28,6 +28,9 @@ void fpu_state_use_legacy(u8* state);
 usize fpu_state_size(void);
 u64 fpu_features(void);
 
+// In uc_flags of a signal's frame: there is more than FXSAVE_SIZE
+#define UC_FP_XSTATE 1
+
 // For the frames of signals. "before" is the size of what the frame has in front of it.
 usize fpu_frame_size(void);
 bool fpu_to_user(u64 address, u8* state, usize before);

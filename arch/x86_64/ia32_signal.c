@@ -287,6 +287,7 @@ bool ia32_setup_signal_frame(struct ksignal* ksig, u64 saved_mask, interrupt_fra
         frame.sig = ksig->sig;
         frame.pinfo = (u64)&user->info;
         frame.puc = (u64)&user->uc;
+        frame.uc.uc_flags = fpu_state_size() > FXSAVE_SIZE ? UC_FP_XSTATE : 0;
         siginfo_to_ia32(&frame.info, &ksig->info);
         frame.uc.uc_stack.ss_sp = current->sas_ss_sp;
         frame.uc.uc_stack.ss_size = current->sas_ss_size;

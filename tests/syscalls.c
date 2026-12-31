@@ -1266,14 +1266,22 @@ static void write_file(const char* path, const char* text, mode_t mode) {
 // The upper halves of the AVX registers, which signals, other threads and fork() must keep
 static volatile int avx_signals;
 
+#ifdef __i386__
+#define LAST       "mm5"
+#define FXSAVE     112      // after the state of FSAVE
+#else
+#define LAST       "mm12"
+#define FXSAVE     0
+#endif
+
 __attribute__((target("avx"), noinline)) static void avx_fill(const unsigned char* value) {
-    asm volatile("vbroadcastf128 (%0), %%ymm3\n vbroadcastf128 (%0), %%ymm12" :: "r"(value) : "xmm3", "xmm12");
+    asm volatile("vbroadcastf128 (%0), %%ymm3\n vbroadcastf128 (%0), %%y" LAST :: "r"(value) : "xmm3", "x" LAST);
 }
 
 __attribute__((target("avx"))) static void avx_handler(int sig, siginfo_t* info, void* context) {
     static const unsigned char other[16] = { 0xEE };
     ucontext_t* uc = context;
-    unsigned char* area = (void*)uc->uc_mcontext.fpregs;
+    unsigned char* area = (unsigned char*)uc->uc_mcontext.fpregs + FXSAVE;
     unsigned char now[32];
 
     asm volatile("vmovups %%ymm3, %0" : "=m"(now));
@@ -1298,7 +1306,7 @@ __attribute__((target("avx"))) static void* avx_thread(void* arg) {
         if (i % 100 == 0) syscall(SYS_tgkill, getpid(), gettid(), SIGUSR1);
         else syscall(SYS_sched_yield);
 
-        asm volatile("vmovups %%ymm3, %0\n vmovups %%ymm12, %1" : "=m"(low), "=m"(high));
+        asm volatile("vmovups %%ymm3, %0\n vmovups %%y" LAST ", %1" : "=m"(low), "=m"(high));
         bad += memcmp(low, value, 16) || memcmp(low + 16, value, 16) || memcmp(high + 16, value, 16);
     }
 
@@ -1334,10 +1342,11 @@ __attribute__((target("avx"))) static void test_avx(void) {
     int st;
     avx_fill(value);
     long pid = syscall(SYS_fork);
-    asm volatile("vmovups %%ymm12, %0" : "=m"(now));
+    asm volatile("vmovups %%y" LAST ", %0" : "=m"(now));
     if (!pid) _exit(memcmp(now + 16, value, 16) ? 1 : 0);
     CHECK(waitpid(pid, &st, 0) == pid && EXITED(st, 0));
 
+#ifndef __i386__ // which cannot be a debugger
     // A debugger can read and change them
     pid = fork();
     if (!pid) {
@@ -1357,6 +1366,7 @@ __attribute__((target("avx"))) static void test_avx(void) {
     CHECK(!ptrace(PTRACE_SETREGSET, pid, 0x202, &iov));
     ptrace(PTRACE_CONT, pid, 0, 0);
     CHECK(waitpid(pid, &st, 0) == pid && EXITED(st, 0));
+#endif
 
     sigaction(SIGUSR1, &old[0], NULL);
     sigaction(SIGUSR2, &old[1], NULL);

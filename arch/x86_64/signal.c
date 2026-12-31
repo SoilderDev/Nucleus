@@ -10,7 +10,6 @@
 #include <nucleus/unistd.h>
 #include "ia32.h"
 
-#define UC_FP_XSTATE      1
 #define UC_SIGCONTEXT_SS  2
 #define UC_STRICT_RESTORE_SS 4
 #define RED_ZONE 128
