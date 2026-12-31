@@ -139,22 +139,31 @@ static u32 select_cpu(struct task_struct* task) {
     return best;
 }
 
+// Virtual time differs between CPUs, so a task keeps its distance to the minimum.
+// If it only kept the time it is ahead, waking up on another CPU would always pay.
+static void move_vruntime(struct task_struct* task, struct rq* from, struct rq* to) {
+    i64 distance = task->vruntime - __atomic_load_n(&from->min_vruntime, __ATOMIC_RELAXED);
+
+    if (distance < -(i64)SLEEPER_BONUS_NS)
+        distance = -(i64)SLEEPER_BONUS_NS;
+
+    task->vruntime = to->min_vruntime + distance;
+}
+
 // Puts a task that is on no runqueue on one. Called with its pi_lock held.
 static void activate(struct task_struct* task, bool fresh) {
     u32 cpu = select_cpu(task);
     struct rq* rq = &runqueues[cpu];
-    u64 old_min = runqueues[task->cpu].min_vruntime;
 
     lock_acquire(&rq->lock);
     update_curr(rq);
 
-    // Virtual time differs between CPUs, so keep the distance to the minimum
     if (cpu != task->cpu)
-        task->vruntime = task->vruntime > old_min ? rq->min_vruntime + (task->vruntime - old_min) : 0;
+        move_vruntime(task, &runqueues[task->cpu], rq);
 
-    // A task that slept must not be able to use up all the time it missed
-    u64 bonus = fresh ? 0 : SLEEPER_BONUS_NS;
-    u64 floor = rq->min_vruntime > bonus ? rq->min_vruntime - bonus : 0;
+    // A task that slept must not be able to use up all the time it missed. A new
+    // one waits for a time slice, or creating many could keep others from running.
+    u64 floor = fresh ? rq->min_vruntime + weighted(task, SLICE_NS) : rq->min_vruntime - SLEEPER_BONUS_NS;
 
     if (task->vruntime < floor)
         task->vruntime = floor;
@@ -347,7 +356,8 @@ void cond_resched(void) {
         schedule();
 }
 
-// Lets all other tasks of this CPU go first
+// Lets the other tasks of this CPU go first. It costs a time slice at most: the
+// virtual time of one with a high nice value can be seconds ahead.
 void yield(void) {
     u64 flags = lock_acquire_irqsave(&this_rq()->lock);
     struct rq* rq = this_rq();
@@ -357,8 +367,10 @@ void yield(void) {
     if (!list_empty(&rq->queue)) {
         struct task_struct* last = list_entry(rq->queue.prev, struct task_struct, run_node);
 
+        u64 limit = current->vruntime + weighted(current, SLICE_NS);
+
         if (current->vruntime <= last->vruntime)
-            current->vruntime = last->vruntime + 1;
+            current->vruntime = last->vruntime < limit ? last->vruntime + 1 : limit;
     }
 
     lock_release_irqrestore(&rq->lock, flags);
@@ -476,8 +488,7 @@ static bool steal_task(void) {
 
         if (found) {
             dequeue(from, found);
-            found->vruntime = found->vruntime > from->min_vruntime ?
-                              to->min_vruntime + (found->vruntime - from->min_vruntime) : to->min_vruntime;
+            move_vruntime(found, from, to);
             found->cpu = self;
             enqueue(to, found);
         }
