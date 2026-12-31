@@ -119,7 +119,14 @@ static void trap(const struct seccomp_data* data, u32 reason) {
     force_sig_info(&info);
 }
 
-static i32 strict(i32 nr) {
+static i32 strict(i32 nr, u32 arch) {
+    // exit, read, write and both sigreturn calls of the i386
+    if (arch == AUDIT_ARCH_I386) {
+        if (nr == 1 || nr == 3 || nr == 4 || nr == 119 || nr == 173) return nr;
+
+        do_exit(SIGKILL);
+    }
+
     if (nr == __NR_read || nr == __NR_write || nr == __NR_exit || nr == __NR_rt_sigreturn) return nr;
 
     do_exit(SIGKILL);
@@ -130,12 +137,14 @@ i32 seccomp_enter(interrupt_frame_t* regs) {
 
     for (;;) {
         struct seccomp_data data = {
-            .nr = regs->error, .arch = AUDIT_ARCH_X86_64, .ip = regs->rip,
-            .args = { regs->rdi, regs->rsi, regs->rdx, regs->r10, regs->r8, regs->r9 },
+            .nr = regs->error, .ip = regs->rip,
         };
+
+        data.arch = arch_syscall_args(current, data.args);
+
         bool log = false;
 
-        if (current->seccomp.mode == SECCOMP_MODE_STRICT) return strict(data.nr);
+        if (current->seccomp.mode == SECCOMP_MODE_STRICT) return strict(data.nr, data.arch);
 
         u32 result = run_filters(&data, &log);
         u32 action = result & SECCOMP_RET_ACTION;
@@ -201,7 +210,7 @@ static bool allowed_code(u16 code) {
 static struct seccomp_filter* read_filter(const void* user) {
     struct sock_fprog prog;
 
-    if (copy_from_user(&prog, user, sizeof(prog))) return ERR_PTR(-EFAULT);
+    if (get_user_words(&prog, user, 2)) return ERR_PTR(-EFAULT);
     if (!prog.len || prog.len > BPF_MAXINSNS) return ERR_PTR(-EINVAL);
     if (!current->no_new_privs && !ns_capable(current->cred.user_ns, CAP_SYS_ADMIN)) return ERR_PTR(-EACCES);
 

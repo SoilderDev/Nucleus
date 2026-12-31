@@ -149,7 +149,7 @@ static struct task_struct* dup_task_struct(void) {
 
     if (!(current->flags & PF_KTHREAD)) {
         // The registers of this CPU are newer than the saved ones
-        fpu_save(current->thread.fpu);
+        arch_save_state();
     }
 
     *task = *current;
@@ -524,11 +524,8 @@ static struct task_struct* copy_process(struct kernel_clone_args* args) {
             regs->rsp = args->stack;
 
         if (flags & CLONE_SETTLS) {
-            // Loading an address that is not canonical would fault
-            result = -EPERM;
-            if (args->tls >= TASK_SIZE) goto fail;
-
-            task->thread.fsbase = args->tls;
+            result = arch_set_tls(task, args->tls);
+            if (result < 0) goto fail;
         }
     }
 

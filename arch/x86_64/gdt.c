@@ -28,6 +28,9 @@ void gdt_init_cpu(cpu_t* cpu) {
     memset(cpu->gdt, 0, sizeof(cpu->gdt));
     cpu->gdt[GDT_KERNEL_CODE / 8] = 0x00AF9A000000FFFFULL;
     cpu->gdt[GDT_KERNEL_DATA / 8] = 0x00CF92000000FFFFULL;
+#ifdef CONFIG_IA32_EMULATION
+    cpu->gdt[GDT_USER32_CODE / 8] = 0x00CFFA000000FFFFULL;
+#endif
     cpu->gdt[GDT_USER_DATA / 8] = 0x00CFF2000000FFFFULL;
     cpu->gdt[GDT_USER_CODE / 8] = 0x00AFFA000000FFFFULL;
     cpu->gdt[GDT_TSS / 8] = (limit & 0xFFFF)

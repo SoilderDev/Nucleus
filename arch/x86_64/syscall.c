@@ -18,6 +18,9 @@ bool do_syscall_64(interrupt_frame_t* regs) {
 
     // Like Linux, only the low half of rax selects the system call
     i32 nr = regs->error;
+#ifdef CONFIG_IA32_EMULATION
+    current->thread.ia32_syscall = current->thread.time32 = false;
+#endif
     bool traced = current->syscall_work;
 
     if (traced) {
@@ -53,8 +56,14 @@ SYSCALL_DEFINE2(arch_prctl, int, code, u64, address) {
         arch_set_gsbase(address);
         return 0;
     case ARCH_GET_FS:
+#ifdef CONFIG_IA32_EMULATION
+        arch_read_bases();
+#endif
         return put_user(current->thread.fsbase, (u64*)address);
     case ARCH_GET_GS:
+#ifdef CONFIG_IA32_EMULATION
+        arch_read_bases();
+#endif
         return put_user(current->thread.gsbase, (u64*)address);
     default:
         return -EINVAL;

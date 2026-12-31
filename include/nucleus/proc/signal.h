@@ -49,6 +49,7 @@
 #define SA_NOCLDSTOP 0x00000001
 #define SA_NOCLDWAIT 0x00000002
 #define SA_SIGINFO   0x00000004
+#define SA_IA32_ABI  0x02000000  // set by the kernel: installed by 32-bit code
 #define SA_RESTORER  0x04000000
 #define SA_ONSTACK   0x08000000
 #define SA_RESTART   0x10000000
@@ -196,6 +197,10 @@ void signal_pgrp(pid_t pgrp, int sig);
 
 // With tasklist_lock held
 int kill_pgrp(pid_t pgrp, int sig, const siginfo_t* info);
+
+// Copy it in the format of the program. Return 0 or -EFAULT.
+int put_siginfo(siginfo_t* user, const siginfo_t* info);
+int get_user_siginfo(siginfo_t* info, const siginfo_t* user);
 
 int do_sigaction(int sig, const struct sigaction* action, struct sigaction* old);
 int do_sigtimedwait(sigset_t set, siginfo_t* info, u64 ticks);

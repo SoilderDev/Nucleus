@@ -18,6 +18,13 @@
 
 static bool apic_mode = false;
 
+// Leaves out the vector of 32-bit system calls
+static u8 apic_vector(u8 irq) {
+    u8 vector = VECTOR_APIC_BASE + irq;
+
+    return vector >= VECTOR_IA32_SYSCALL ? vector + 1 : vector;
+}
+
 void irq_init(void) {
     pic_init();
 
@@ -126,14 +133,14 @@ static bool line_unmask(u8 irq) {
     u32 target = smp_get_cpu(lines[irq].cpu)->lapic_id;
 
     if (lines[irq].msi_write) {
-        lines[irq].msi_write(lines[irq].msi_ctx, MSI_ADDRESS | target << 12, VECTOR_APIC_BASE + irq);
+        lines[irq].msi_write(lines[irq].msi_ctx, MSI_ADDRESS | target << 12, apic_vector(irq));
         return true;
     }
 
     u16 flags;
     u32 gsi = irq_to_gsi(irq, &flags);
 
-    if (ioapic_route(gsi, VECTOR_APIC_BASE + irq, flags, target))
+    if (ioapic_route(gsi, apic_vector(irq), flags, target))
         return true;
 
     lines[irq].unmasked = false;
@@ -200,7 +207,7 @@ bool irq_register(u8 irq, isr_handler_t handler, void* ctx, cstr name) {
 
     if (first) {
         line->cpu = apic_mode ? pick_cpu(SMP_MAX_CPUS) : 0;
-        isr_register((apic_mode ? VECTOR_APIC_BASE : VECTOR_PIC_BASE) + irq, irq_dispatch, line);
+        isr_register(apic_mode ? apic_vector(irq) : VECTOR_PIC_BASE + irq, irq_dispatch, line);
         ok = line_unmask(irq);
 
         if (!ok)

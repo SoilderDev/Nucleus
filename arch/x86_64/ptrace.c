@@ -72,9 +72,27 @@ static u64 get_reg(struct task_struct* task, u32 which) {
     case REG_EFLAGS: return regs->rflags & ~(task->forced_step ? RFLAGS_TF : 0);
     case REG_FS_BASE: return task->thread.fsbase;
     case REG_GS_BASE: return task->thread.gsbase;
-    default: return 0;              // data segments are not used
+#ifdef CONFIG_IA32_EMULATION
+    case REG_DS: return task->thread.ds;
+    case REG_ES: return task->thread.es;
+    case REG_FS: return task->thread.fs;
+    case REG_GS: return task->thread.gs;
+#endif
+    default: return 0;
     }
 }
+
+#ifdef CONFIG_IA32_EMULATION
+static int set_segment(u16* segment, u64 value) {
+    u64 index = value / 8;
+
+    if (value && value != GDT_USER_DATA && (index < GDT_TLS_FIRST || index >= GDT_TLS_FIRST + GDT_TLS_COUNT)) return -EIO;
+
+    *segment = value ? value | 3 : 0;
+
+    return 0;
+}
+#endif
 
 static int set_reg(struct task_struct* task, u32 which, u64 value) {
     interrupt_frame_t* regs = task_pt_regs(task);
@@ -94,9 +112,15 @@ static int set_reg(struct task_struct* task, u32 which, u64 value) {
             regs->error = value;
         return 0;
     case REG_CS:
-        return value == GDT_USER_CODE ? 0 : -EIO;
+#ifdef CONFIG_IA32_EMULATION
+        if (value == GDT_USER32_CODE || value == GDT_USER_CODE) {
+            regs->cs = value;
+            return 0;
+        }
+#endif
+        return value == regs->cs ? 0 : -EIO;
     case REG_SS:
-        return value == GDT_USER_DATA ? 0 : -EIO;
+        return value == regs->ss ? 0 : -EIO;
     case REG_EFLAGS:
         if (value & RFLAGS_TF)
             task->forced_step = false;
@@ -113,6 +137,12 @@ static int set_reg(struct task_struct* task, u32 which, u64 value) {
         if (value >= TASK_SIZE) return -EIO;
         task->thread.gsbase = value;
         return 0;
+#ifdef CONFIG_IA32_EMULATION
+    case REG_DS: return set_segment(&task->thread.ds, value);
+    case REG_ES: return set_segment(&task->thread.es, value);
+    case REG_FS: return set_segment(&task->thread.fs, value);
+    case REG_GS: return set_segment(&task->thread.gs, value);
+#endif
     default:
         return value & 0xFFFF ? -EIO : 0;
     }
@@ -132,13 +162,29 @@ int arch_set_regs(struct task_struct* task, const u64* values, usize count) {
     return result;
 }
 
-void arch_syscall_args(interrupt_frame_t* regs, u64 args[6]) {
+u32 arch_syscall_args(struct task_struct* task, u64 args[6]) {
+    interrupt_frame_t* regs = task_pt_regs(task);
+
+#ifdef CONFIG_IA32_EMULATION
+    if (task->thread.ia32_syscall) {
+        args[0] = (u32)regs->rbx;
+        args[1] = (u32)regs->rcx;
+        args[2] = (u32)regs->rdx;
+        args[3] = (u32)regs->rsi;
+        args[4] = (u32)regs->rdi;
+        args[5] = (u32)regs->rbp;
+        return AUDIT_ARCH_I386;
+    }
+#endif
+
     args[0] = regs->rdi;
     args[1] = regs->rsi;
     args[2] = regs->rdx;
     args[3] = regs->r10;
     args[4] = regs->r8;
     args[5] = regs->r9;
+
+    return AUDIT_ARCH_X86_64;
 }
 
 // The trap flag makes the CPU raise an exception after one instruction

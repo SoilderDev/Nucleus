@@ -7,6 +7,13 @@ config SYSCALL_TRACE
 	  Writes every system call with its arguments and result to the debug
 	  output, like strace. This is slow.
 
+config IA32_EMULATION
+	bool "32-bit programs"
+	default y
+	help
+	  Runs programs for the i386 next to those for x86_64, with the system
+	  calls that Linux has for them. Steam, many games and Wine need this.
+
 config NOINIT_WARN
 	bool "Warn when no init found"
 	default n

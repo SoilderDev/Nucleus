@@ -288,7 +288,7 @@ SYSCALL_DEFINE4(semtimedop, int, id, const struct sembuf*, ops, u64, count, cons
     u64 deadline = 0;
 
     if (timeout) {
-        if (copy_from_user(&time, timeout, sizeof(time))) return -EFAULT;
+        if (copy_timespec_from_user(&time, timeout)) return -EFAULT;
         if (time.tv_sec < 0 || time.tv_nsec < 0 || time.tv_nsec >= 1000000000) return -EINVAL;
 
         if (time.tv_sec > 1000000000)

@@ -126,10 +126,27 @@ SYSCALL_DEFINE3(getpeername, int, fd, struct sockaddr*, user, int*, user_len) {
     return result < 0 ? result : put_address(&address, len, user, user_len);
 }
 
+// Options that consist of longs and pointers: how many
+static usize option_words(int level, int name) {
+    return level == SOL_SOCKET && (name == SO_RCVTIMEO || name == SO_SNDTIMEO || name == SO_ATTACH_FILTER) ? 2 : 0;
+}
+
 SYSCALL_DEFINE5(setsockopt, int, fd, int, level, int, name, const void*, user, int, len) {
     if (len < 0 || len > OPTION_MAX) return -EINVAL;
 
-    u8 value[OPTION_MAX];
+    u8 value[OPTION_MAX] __attribute__((aligned(8)));
+
+    usize words = in_ia32_syscall() ? option_words(level, name) : 0;
+
+    if (words) {
+        if (len < (int)(words * sizeof(u32))) return -EINVAL;
+
+        // Times have a sign, pointers do not
+        if (name == SO_ATTACH_FILTER ? get_user_words(value, user, words) : get_user_longs(value, user, words))
+            return -EFAULT;
+
+        return vfs_setsockopt(fd, level, name, value, words * sizeof(u64));
+    }
 
     if (copy_from_user(value, user, len)) return -EFAULT;
 
@@ -137,16 +154,30 @@ SYSCALL_DEFINE5(setsockopt, int, fd, int, level, int, name, const void*, user, i
 }
 
 SYSCALL_DEFINE5(getsockopt, int, fd, int, level, int, name, void*, user, int*, user_len) {
-    u8 value[OPTION_MAX];
+    u8 value[OPTION_MAX] __attribute__((aligned(8)));
     int room;
 
     if (get_user(room, user_len)) return -EFAULT;
     if (room < 0) return -EINVAL;
 
     socklen_t len = room < OPTION_MAX ? room : OPTION_MAX;
+
+    // The value can be longer here than in the program
+    if (in_ia32_syscall() && option_words(level, name))
+        len = OPTION_MAX;
+
     int result = vfs_getsockopt(fd, level, name, value, &len);
 
     if (result < 0) return result;
+
+    usize words = in_ia32_syscall() ? option_words(level, name) : 0;
+
+    if (words && room >= (int)(words * sizeof(u32))) {
+        int bytes = words * sizeof(u32);
+
+        return put_user_words(user, value, words) || put_user(bytes, user_len) ? -EFAULT : 0;
+    }
+
     if (len > (socklen_t)room)
         len = room;
 
@@ -372,6 +403,57 @@ static int parse_control(const u8* control, usize size, struct scm_cookie* scm) 
     return 0;
 }
 
+#define MSGHDR_WORDS (sizeof(struct msghdr) / sizeof(u64))
+
+// In 32-bit programs, control messages have a shorter length and are aligned to 4
+#define USER_CMSG_HEADER (in_ia32_syscall() ? 12 : sizeof(struct cmsghdr))
+#define USER_CMSG_ALIGN(size) (in_ia32_syscall() ? ((size) + 3) & ~3ULL : CMSG_ALIGN(size))
+
+// Copies the control messages to `*out`, and changes the length to what they have there
+static int get_control(struct msghdr* msg, u8** out) {
+    usize size = msg->msg_controllen;
+    bool ia32 = in_ia32_syscall();
+    u8* control = kzalloc(ia32 ? size * 2 + sizeof(struct cmsghdr) : size);
+    u8* from = ia32 ? kmalloc(size) : control;
+    int error = !control || !from ? -ENOBUFS : copy_from_user(from, msg->msg_control, size) ? -EFAULT : 0;
+
+    if (!error && ia32) {
+        usize used = 0;
+
+        for (usize pos = 0; pos + 12 <= size;) {
+            u32 length;
+
+            memcpy(&length, from + pos, sizeof(length));
+
+            if (length < 12 || length > size - pos) {
+                error = -EINVAL;
+                break;
+            }
+
+            struct cmsghdr* header = (struct cmsghdr*)(control + used);
+
+            header->cmsg_len = length + 4;
+            memcpy(&header->cmsg_level, from + pos + 4, length - 4);
+            used += CMSG_ALIGN(length + 4);
+            pos += (length + 3) & ~3U;
+        }
+
+        msg->msg_controllen = used;
+    }
+
+    if (ia32)
+        kfree(from);
+
+    if (error) {
+        kfree(control);
+        return error;
+    }
+
+    *out = control;
+
+    return 0;
+}
+
 static i64 do_sendmsg(int fd, const struct msghdr* user, int flags) {
     struct msghdr msg;
     union address address;
@@ -380,7 +462,7 @@ static i64 do_sendmsg(int fd, const struct msghdr* user, int flags) {
     struct scm_cookie scm = { .creds = current_ucred(), .group = -1 };
     u8* control = NULL;
 
-    if (copy_from_user(&msg, user, sizeof(msg))) return -EFAULT;
+    if (get_user_words(&msg, user, MSGHDR_WORDS)) return -EFAULT;
     if (msg.msg_iovlen > IOV_MAX) return -EMSGSIZE;
     if (msg.msg_controllen > CONTROL_MAX) return -ENOBUFS;
     if (msg.msg_namelen < 0) return -EINVAL;
@@ -399,13 +481,9 @@ static i64 do_sendmsg(int fd, const struct msghdr* user, int flags) {
     if (error) return error;
 
     if (msg.msg_control && msg.msg_controllen) {
-        control = kmalloc(msg.msg_controllen);
+        error = get_control(&msg, &control);
 
-        if (!control)
-            error = -ENOBUFS;
-        else if (copy_from_user(control, msg.msg_control, msg.msg_controllen))
-            error = -EFAULT;
-        else
+        if (!error)
             error = parse_control(control, msg.msg_controllen, &scm);
     }
 
@@ -430,23 +508,14 @@ struct control_buffer {
     bool truncated;
 };
 
-static int put_control(struct control_buffer* out, int level, int type, const void* data, usize size) {
-    struct cmsghdr header = { sizeof(header) + size, level, type };
+// Goes on behind the message
+static int put_control_header(struct control_buffer* out, usize length, int level, int type) {
+    int rest[2] = { level, type };
 
-    if (out->left < sizeof(header)) {
-        out->truncated = true;
-        return 0;
-    }
+    if (put_user_words(out->pos, &length, 1) ||
+        copy_to_user(out->pos + USER_CMSG_HEADER - sizeof(rest), rest, sizeof(rest))) return -EFAULT;
 
-    if (header.cmsg_len > out->left) {
-        out->truncated = true;
-        header.cmsg_len = out->left;
-    }
-
-    if (copy_to_user(out->pos, &header, sizeof(header)) ||
-        copy_to_user(out->pos + sizeof(header), data, header.cmsg_len - sizeof(header))) return -EFAULT;
-
-    usize used = CMSG_ALIGN(header.cmsg_len) < out->left ? CMSG_ALIGN(header.cmsg_len) : out->left;
+    usize used = USER_CMSG_ALIGN(length) < out->left ? USER_CMSG_ALIGN(length) : out->left;
 
     out->pos += used;
     out->left -= used;
@@ -454,11 +523,38 @@ static int put_control(struct control_buffer* out, int level, int type, const vo
     return 0;
 }
 
+static int put_control(struct control_buffer* out, int level, int type, const void* data, usize size) {
+    usize length = USER_CMSG_HEADER + size;
+    i32 times[2];
+
+    // Both longs
+    if (in_ia32_syscall() && level == SOL_SOCKET && (type == SO_TIMESTAMP || type == SO_TIMESTAMPNS)) {
+        times[0] = ((const i64*)data)[0];
+        times[1] = ((const i64*)data)[1];
+        data = times;
+        length = USER_CMSG_HEADER + sizeof(times);
+    }
+
+    if (out->left < USER_CMSG_HEADER) {
+        out->truncated = true;
+        return 0;
+    }
+
+    if (length > out->left) {
+        out->truncated = true;
+        length = out->left;
+    }
+
+    if (copy_to_user(out->pos + USER_CMSG_HEADER, data, length - USER_CMSG_HEADER)) return -EFAULT;
+
+    return put_control_header(out, length, level, type);
+}
+
 // Gives the received files descriptors, as many as there is room for
 static int put_files_control(struct control_buffer* out, struct scm_cookie* scm, bool cloexec) {
-    usize room = out->left > sizeof(struct cmsghdr) ? (out->left - sizeof(struct cmsghdr)) / sizeof(int) : 0;
+    usize room = out->left > USER_CMSG_HEADER ? (out->left - USER_CMSG_HEADER) / sizeof(int) : 0;
     int count = room < (usize)scm->nr_files ? (int)room : scm->nr_files;
-    int* user = (int*)(out->pos + sizeof(struct cmsghdr));
+    int* user = (int*)(out->pos + USER_CMSG_HEADER);
     int done = 0;
 
     for (; done < count; done++) {
@@ -480,16 +576,12 @@ static int put_files_control(struct control_buffer* out, struct scm_cookie* scm,
 
     if (!done) return 0;
 
-    struct cmsghdr header = { sizeof(header) + done * sizeof(int), SOL_SOCKET, SCM_RIGHTS };
+    return put_control_header(out, USER_CMSG_HEADER + done * sizeof(int), SOL_SOCKET, SCM_RIGHTS);
+}
 
-    if (copy_to_user(out->pos, &header, sizeof(header))) return -EFAULT;
-
-    usize used = CMSG_ALIGN(header.cmsg_len) < out->left ? CMSG_ALIGN(header.cmsg_len) : out->left;
-
-    out->pos += used;
-    out->left -= used;
-
-    return 0;
+// All fields of a msghdr take as much room as a pointer
+static int* msghdr_field(struct msghdr* user, int index) {
+    return (int*)((u8*)user + index * (in_ia32_syscall() ? sizeof(u32) : sizeof(u64)));
 }
 
 static i64 do_recvmsg(int fd, struct msghdr* user, int flags) {
@@ -500,7 +592,7 @@ static i64 do_recvmsg(int fd, struct msghdr* user, int flags) {
     int passcred = 0;
     socklen_t option_len = sizeof(passcred);
 
-    if (copy_from_user(&msg, user, sizeof(msg))) return -EFAULT;
+    if (get_user_words(&msg, user, MSGHDR_WORDS)) return -EFAULT;
     if (msg.msg_iovlen > IOV_MAX) return -EMSGSIZE;
 
     int error = import_iovec(msg.msg_iov, msg.msg_iovlen, &iov, &iter);
@@ -541,14 +633,17 @@ static i64 do_recvmsg(int fd, struct msghdr* user, int flags) {
     scm_destroy(&in.scm);
 
     if (!error && msg.msg_name)
-        error = put_address(&address, in.name_len, msg.msg_name, &user->msg_namelen);
+        error = put_address(&address, in.name_len, msg.msg_name, msghdr_field(user, 1));
 
     if (error) return error;
 
     u32 out_flags = in.out_flags | (control.truncated ? MSG_CTRUNC : 0) | (flags & MSG_CMSG_CLOEXEC);
     usize used = control.pos - (u8*)msg.msg_control;
 
-    if (put_user(out_flags, &user->msg_flags) || put_user(msg.msg_control ? used : 0UL, &user->msg_controllen))
+    if (!msg.msg_control)
+        used = 0;
+
+    if (put_user((int)out_flags, msghdr_field(user, 6)) || put_user_words(msghdr_field(user, 5), &used, 1))
         return -EFAULT;
 
     return result;
@@ -563,6 +658,10 @@ struct mmsghdr {
     u32 msg_len;
 };
 
+static struct mmsghdr* mmsghdr_at(struct mmsghdr* user, u32 index) {
+    return (struct mmsghdr*)((u8*)user + index * (in_ia32_syscall() ? sizeof(*user) / 2 : sizeof(*user)));
+}
+
 SYSCALL_DEFINE4(sendmmsg, int, fd, struct mmsghdr*, user, u32, count, int, flags) {
     u32 done = 0;
     i64 result = 0;
@@ -571,10 +670,10 @@ SYSCALL_DEFINE4(sendmmsg, int, fd, struct mmsghdr*, user, u32, count, int, flags
         count = IOV_MAX;
 
     while (done < count) {
-        result = do_sendmsg(fd, &user[done].msg_hdr, flags);
+        result = do_sendmsg(fd, &mmsghdr_at(user, done)->msg_hdr, flags);
         if (result < 0) break;
 
-        if (put_user((u32)result, &user[done].msg_len)) {
+        if (put_user((int)result, msghdr_field(&mmsghdr_at(user, done)->msg_hdr, MSGHDR_WORDS))) {
             result = -EFAULT;
             break;
         }
@@ -601,10 +700,10 @@ SYSCALL_DEFINE5(recvmmsg, int, fd, struct mmsghdr*, user, u32, count, int, flags
 
     // The time is only checked between messages, which Linux is known for
     while (done < count && (!timeout || !done || ktime_get_ns() - start < ns)) {
-        result = do_recvmsg(fd, &user[done].msg_hdr, flags & ~MSG_WAITFORONE);
+        result = do_recvmsg(fd, &mmsghdr_at(user, done)->msg_hdr, flags & ~MSG_WAITFORONE);
         if (result < 0) break;
 
-        if (put_user((u32)result, &user[done].msg_len)) {
+        if (put_user((int)result, msghdr_field(&mmsghdr_at(user, done)->msg_hdr, MSGHDR_WORDS))) {
             result = -EFAULT;
             break;
         }

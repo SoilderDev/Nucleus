@@ -37,7 +37,7 @@ cd "$(dirname "$0")/.."
 OUT=$PWD/build/tests
 ROOT=$OUT/root
 CFLAGS="-O1 -w -pthread"
-KINDS="static static-pie dynamic dynamic-nopie io debug dev block fs sysfs usb media net sound drm ns sysvipc seccomp events"
+KINDS="static static-pie dynamic dynamic-nopie io debug dev block fs sysfs usb media net sound drm ns sysvipc seccomp events ia32-64"
 
 rm -rf "$OUT"
 mkdir -p "$ROOT/tests"
@@ -48,13 +48,34 @@ cc $CFLAGS -static -no-pie -o "$ROOT/tests/static" tests/syscalls.c &
 cc $CFLAGS -static-pie -fPIE -o "$ROOT/tests/static-pie" tests/syscalls.c &
 cc $CFLAGS -pie -fPIE -o "$ROOT/tests/dynamic" tests/syscalls.c &
 cc $CFLAGS -no-pie -fno-pie -o "$ROOT/tests/dynamic-nopie" tests/syscalls.c &
+cc $CFLAGS -static -no-pie -o "$ROOT/tests/ia32-64" tests/ia32.c &
 for name in io debug dev block fs sysfs usb media net sound drm ns sysvipc seccomp events; do
     cc $CFLAGS -static -no-pie -o "$ROOT/tests/$name" "tests/$name.c" &
 done
 wait
 
+# The same as 32-bit programs, if the compiler has the libraries for them. The old numbers
+# of the system calls with times are used without _TIME_BITS.
+if echo 'int main(void) { return 0; }' | cc -m32 -static -x c -o "$OUT/ia32" - 2>/dev/null; then
+    NEW_TIMES="-D_FILE_OFFSET_BITS=64 -D_TIME_BITS=64"
+    LIBRARIES32=$ROOT/tests/ia32-dynamic
+
+    cc -m32 $CFLAGS -static -no-pie -o "$ROOT/tests/ia32" tests/ia32.c &
+    cc -m32 $CFLAGS -static -no-pie -o "$ROOT/tests/ia32-syscalls" tests/syscalls.c &
+    cc -m32 $CFLAGS $NEW_TIMES -pie -fPIE -o "$LIBRARIES32" tests/syscalls.c &
+    cc -m32 $CFLAGS -static -no-pie -o "$ROOT/tests/ia32-old-events" tests/events.c &
+    KINDS="$KINDS ia32 ia32-syscalls ia32-dynamic ia32-old-events"
+    for name in io dev ns sysvipc seccomp events; do
+        cc -m32 $CFLAGS $NEW_TIMES -static -no-pie -o "$ROOT/tests/ia32-$name" "tests/$name.c" &
+        KINDS="$KINDS ia32-$name"
+    done
+    wait
+else
+    echo "No 32-bit libraries for the compiler: their tests are left out"
+fi
+
 # The dynamic linker and libraries, at the paths the programs expect
-ldd "$ROOT/tests/dynamic" "$ROOT/tests/dynamic-nopie" | grep -o '/[^ ]*' | grep -v ':$' | sort -u |
+ldd "$ROOT/tests/dynamic" "$ROOT/tests/dynamic-nopie" $LIBRARIES32 | grep -o '/[^ ]*' | grep -v ':$' | sort -u |
 while read -r lib; do
     mkdir -p "$ROOT$(dirname "$lib")"
     cp -L "$lib" "$ROOT$lib"
@@ -62,6 +83,9 @@ done
 
 # Loaded by pthread_exit() and pthread_cancel()
 cp -L "$(cc -print-file-name=libgcc_s.so.1)" "$ROOT$(dirname "$(ldd "$ROOT/tests/dynamic" | grep -o '/[^ ]*libc.so.6')")/"
+if [ -n "$LIBRARIES32" ]; then
+    cp -L "$(cc -m32 -print-file-name=libgcc_s.so.1)" "$ROOT$(dirname "$(ldd "$LIBRARIES32" | grep -o '/[^ ]*libc.so.6')")/"
+fi
 
 echo "== $(uname -s)"
 for kind in $KINDS; do

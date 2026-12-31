@@ -227,15 +227,32 @@ static void evdev_release(struct inode* inode, struct file* file) {
     kfree(client);
 }
 
+// 32-bit programs have a shorter time in front of events
+static usize event_size(void) {
+    return in_ia32_syscall() ? sizeof(struct input_event_data) - 8 : sizeof(struct input_event_data);
+}
+
+static void write_event(void* to, const struct input_event_data* event) {
+    if (!in_ia32_syscall()) {
+        *(struct input_event_data*)to = *event;
+        return;
+    }
+
+    u32 time[2] = { event->sec, event->usec };
+
+    memcpy(to, time, sizeof(time));
+    memcpy((u8*)to + sizeof(time), &event->type, 8);
+}
+
 static ssize_t evdev_read(struct file* file, void* buf, usize count, off_t* pos) {
     (void)pos;
 
     struct evdev_client* client = file->private_data;
     struct evdev* evdev = client->evdev;
-    struct input_event_data* out = buf;
+    usize size = event_size();
     usize done = 0;
 
-    if (count && count < sizeof(*out)) return -EINVAL;
+    if (count && count < size) return -EINVAL;
 
     for (;;) {
         if (evdev->gone || client->revoked) return -ENODEV;
@@ -244,12 +261,12 @@ static ssize_t evdev_read(struct file* file, void* buf, usize count, off_t* pos)
 
         mutex_lock(&evdev_mutex);
 
-        while (!evdev->gone && (done + 1) * sizeof(*out) <= count) {
+        while (!evdev->gone && (done + 1) * size <= count) {
             u64 flags = lock_acquire_irqsave(&evdev->handle.dev->event_lock);
             bool ready = client->packet != client->tail;
 
             if (ready)
-                out[done++] = client->buffer[client->tail++ % BUFFER_EVENTS];
+                write_event((u8*)buf + done++ * size, &client->buffer[client->tail++ % BUFFER_EVENTS]);
 
             lock_release_irqrestore(&evdev->handle.dev->event_lock, flags);
 
@@ -258,7 +275,7 @@ static ssize_t evdev_read(struct file* file, void* buf, usize count, off_t* pos)
 
         mutex_unlock(&evdev_mutex);
 
-        if (done) return done * sizeof(*out);
+        if (done) return done * size;
         if (file->flags & O_NONBLOCK) continue;
 
         int error = wait_event_interruptible(evdev->wait, client->packet != client->tail || evdev->gone ||
@@ -272,21 +289,26 @@ static ssize_t evdev_write(struct file* file, const void* buf, usize count, off_
 
     struct evdev_client* client = file->private_data;
     struct evdev* evdev = client->evdev;
-    const struct input_event_data* events = buf;
+    usize size = event_size();
     usize done = 0;
 
-    if (count && count < sizeof(*events)) return -EINVAL;
+    if (count && count < size) return -EINVAL;
 
     mutex_lock(&evdev_mutex);
 
     bool usable = !evdev->gone && !client->revoked;
 
-    for (; usable && (done + 1) * sizeof(*events) <= count; done++)
-        input_inject_event(&evdev->handle, events[done].type, events[done].code, events[done].value);
+    for (; usable && (done + 1) * size <= count; done++) {
+        struct { u16 type, code; i32 value; } event;
+
+        // The time in front is ignored
+        memcpy(&event, (const u8*)buf + (done + 1) * size - sizeof(event), sizeof(event));
+        input_inject_event(&evdev->handle, event.type, event.code, event.value);
+    }
 
     mutex_unlock(&evdev_mutex);
 
-    return usable ? (ssize_t)(done * sizeof(*events)) : -ENODEV;
+    return usable ? (ssize_t)(done * size) : -ENODEV;
 }
 
 static short evdev_poll(struct file* file, poll_table_t* table) {

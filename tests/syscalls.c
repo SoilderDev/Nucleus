@@ -612,8 +612,11 @@ static int fault(void (*fn)(void)) {
 static void do_null(void) { *(volatile int*)16 = 1; }
 static void do_div(void) { __asm__ volatile("xor %%ecx, %%ecx; mov $1, %%eax; cdq; idiv %%ecx" ::: "eax", "ecx", "edx"); }
 static void do_ud(void) { __asm__("ud2"); }
-static void do_gp(void) { *(volatile int*)0x8000000000000000UL = 1; }
 static void do_overflow(void) { deep(1000000); }
+#ifdef __i386__
+static void do_gp(void) { __asm__ volatile("mov %0, %%fs" :: "r"(0xFFFB)); }
+#else
+static void do_gp(void) { *(volatile int*)0x8000000000000000UL = 1; }
 
 // Addresses that are not canonical must never reach the processor in the kernel
 #define BAD_ADDRESS 0x4000000000000000UL
@@ -624,6 +627,7 @@ static void bad_return(int sig, siginfo_t* info, void* ctx) {
     regs[REG_RIP] = regs[REG_RCX] = BAD_ADDRESS;
     regs[REG_R11] = regs[REG_EFL];
 }
+#endif
 
 static int stop_reading;
 static volatile int shared_a, shared_b;
@@ -721,8 +725,8 @@ static void test_shared_memory(void) {
     FAILS(syscall(SYS_readahead, -1, 0L, 10L), EBADF);
     close(fds[0]), close(fds[1]);
     fd = open("advice", O_RDWR | O_CREAT, 0600);
-    CHECK(!syscall(SYS_fadvise64, fd, 0L, 0L, 3));
-    FAILS(syscall(SYS_fadvise64, fd, 0L, 0L, 9), EINVAL);
+    CHECK(!posix_fadvise(fd, 0, 0, 3));
+    CHECK(posix_fadvise(fd, 0, 0, 9) == EINVAL);
     CHECK(!syscall(SYS_readahead, fd, 0L, 10L));
     close(fd), unlink("advice");
     a = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -753,6 +757,7 @@ static void test_shared_memory(void) {
 }
 
 static void test_bad_addresses(void) {
+#ifndef __i386__
     FAILS(syscall(SYS_arch_prctl, 0x1002, BAD_ADDRESS), EPERM);
     FAILS(syscall(SYS_arch_prctl, 0x1001, BAD_ADDRESS), EPERM);
     FAILS(syscall(SYS_clone, CLONE_SETTLS | SIGCHLD, 0, 0, 0, BAD_ADDRESS), EPERM);
@@ -764,6 +769,7 @@ static void test_bad_addresses(void) {
     CHECK(KILLED(CHILD({ signal(SIGUSR1, (void (*)(int))BAD_ADDRESS); raise(SIGUSR1); }), SIGSEGV));
     int st = CHILD(__asm__ volatile("mov %0, %%rsp; mov $39, %%eax; syscall; push %%rax" :: "r"(BAD_ADDRESS) : "rax", "rcx", "r11", "memory"));
     CHECK(KILLED(st, SIGBUS) || KILLED(st, SIGSEGV)); // the second in QEMU without KVM
+#endif
 }
 
 static void test_faults(void) {
@@ -802,7 +808,11 @@ static void change_context(int sig, siginfo_t* info, void* ctx) {
     ucontext_t* uc = ctx;
     (void)sig; (void)info;
     sigaddset(&uc->uc_sigmask, SIGUSR2);
+#ifdef __i386__
+    uc->uc_mcontext.gregs[REG_EBX] ^= 0xFF;
+#else
     uc->uc_mcontext.gregs[REG_RBX] ^= 0xFF;
+#endif
     // Must not leak out of the handler
     __asm__ volatile("pxor %%xmm5, %%xmm5" ::: "xmm5");
 }
@@ -843,13 +853,18 @@ static void test_signals(void) {
     // The handler can change registers and the mask. The FPU state is kept.
     sa = (struct sigaction) { .sa_sigaction = change_context, .sa_flags = SA_SIGINFO };
     sigaction(SIGUSR1, &sa, NULL);
-    long rbx = 0x1200, pid = getpid(), nr = SYS_kill, out = 0;
+    long pid = getpid();
+#ifndef __i386__
+    long rbx = 0x1200, nr = SYS_kill, out = 0;
     double d = 1.5;
     __asm__ volatile("movq %3, %%xmm5\n\tsyscall\n\tmovq %%xmm5, %2"
                      : "+a"(nr), "+b"(rbx), "=r"(out)
                      : "r"(d == 1.5 ? 0x3FF8000000000000L : 0), "D"(pid), "S"((long)SIGUSR1)
                      : "rcx", "r11", "memory", "xmm5");
     CHECK(nr == 0 && rbx == 0x12FF && out == 0x3FF8000000000000L);
+#else
+    raise(SIGUSR1);
+#endif
     sigprocmask(SIG_SETMASK, &old, &cur);
     CHECK(sigismember(&cur, SIGUSR2));
 
@@ -1302,9 +1317,9 @@ static void test_system(void) {
     FAILS(bind(0, NULL, 0), ENOTSOCK);
 
     CHECK(getauxval(AT_PAGESZ) == 4096 && getauxval(AT_RANDOM) && getauxval(AT_CLKTCK) == 100);
-    CHECK(getauxval(AT_UID) == getuid() && getauxval(AT_SECURE) == 0 && !strcmp((char*)getauxval(AT_PLATFORM), "x86_64"));
-    CHECK(getauxval(AT_PHENT) == sizeof(Elf64_Phdr) && getauxval(AT_EXECFN));
-    CHECK(!((unsigned long)__builtin_frame_address(0) % 16));
+    CHECK(getauxval(AT_UID) == getuid() && getauxval(AT_SECURE) == 0 && !strcmp((char*)getauxval(AT_PLATFORM), sizeof(long) == 8 ? "x86_64" : "i686"));
+    CHECK(getauxval(AT_PHENT) == (sizeof(long) == 8 ? sizeof(Elf64_Phdr) : sizeof(Elf32_Phdr)) && getauxval(AT_EXECFN));
+    CHECK((unsigned long)__builtin_frame_address(0) % 16 == (sizeof(long) == 8 ? 0 : 8));
 
     // The rest needs root
     if (geteuid()) return;

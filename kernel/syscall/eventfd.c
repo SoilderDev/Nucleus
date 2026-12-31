@@ -35,7 +35,7 @@ struct itimerspec {
 };
 
 static i64 put_itimerspec(struct itimerspec* user, const struct itimer_ns* time) {
-    return put_timespec_ns(&user->it_interval, time->interval) || put_timespec_ns(&user->it_value, time->value)
+    return put_timespec_ns(&user->it_interval, time->interval) || put_timespec_ns(next_timespec(&user->it_interval), time->value)
                ? -EFAULT : 0;
 }
 
@@ -48,7 +48,7 @@ SYSCALL_DEFINE4(timerfd_settime, int, fd, int, flags, const struct itimerspec*, 
     int error = get_timespec_ns(&user->it_interval, &time.interval);
 
     if (!error)
-        error = get_timespec_ns(&user->it_value, &time.value);
+        error = get_timespec_ns(next_timespec(&user->it_interval), &time.value);
 
     if (!error)
         error = do_timerfd_settime(fd, flags, &time, &old);

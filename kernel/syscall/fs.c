@@ -738,7 +738,8 @@ static i64 do_utimes(int dirfd, const char* path, const struct timespec* times, 
 SYSCALL_DEFINE4(utimensat, int, dirfd, const char*, path, const struct timespec*, user, int, flags) {
     struct timespec times[2];
 
-    if (user && copy_from_user(times, user, sizeof(times))) return -EFAULT;
+    if (user && (copy_timespec_from_user(&times[0], user) || copy_timespec_from_user(&times[1], next_timespec(user))))
+        return -EFAULT;
 
     return do_utimes(dirfd, path, user ? times : NULL, flags);
 }
@@ -748,7 +749,7 @@ static i64 do_futimesat(int dirfd, const char* path, const struct timeval* user)
     struct timespec times[2];
 
     if (user) {
-        if (copy_from_user(tv, user, sizeof(tv))) return -EFAULT;
+        if (get_user_longs(tv, user, 4)) return -EFAULT;
 
         for (int i = 0; i < 2; i++) {
             if (tv[i].tv_usec < 0 || tv[i].tv_usec >= 1000000) return -EINVAL;
@@ -774,7 +775,7 @@ SYSCALL_DEFINE2(utime, const char*, path, const i64*, user) {
     i64 seconds[2];
 
     if (user) {
-        if (copy_from_user(seconds, user, sizeof(seconds))) return -EFAULT;
+        if (get_user_longs(seconds, user, 2)) return -EFAULT;
 
         times[0].tv_sec = seconds[0];
         times[1].tv_sec = seconds[1];

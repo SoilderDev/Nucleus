@@ -20,10 +20,33 @@ struct itimerval {
     struct timeval it_value;
 };
 
+static bool time32(void) {
+#ifdef CONFIG_IA32_EMULATION
+    return current->thread.time32;
+#else
+    return false;
+#endif
+}
+
+int copy_timespec_from_user(struct timespec* to, const struct timespec* user) {
+    if (time32()) return get_user_longs(to, user, 2);
+    if (copy_from_user(to, user, sizeof(*to))) return -EFAULT;
+
+    // 32-bit programs only fill one half
+    if (in_ia32_syscall())
+        to->tv_nsec = (u32)to->tv_nsec;
+
+    return 0;
+}
+
+struct timespec* next_timespec(const struct timespec* user) {
+    return (struct timespec*)((u8*)user + (time32() ? 2 * sizeof(i32) : sizeof(*user)));
+}
+
 int get_timespec_ns(const struct timespec* user, u64* ns) {
     struct timespec ts;
 
-    if (copy_from_user(&ts, user, sizeof(ts))) return -EFAULT;
+    if (copy_timespec_from_user(&ts, user)) return -EFAULT;
     if (ts.tv_sec < 0 || ts.tv_nsec < 0 || ts.tv_nsec >= NSEC_PER_SEC) return -EINVAL;
 
     // Longer than anybody can wait
@@ -34,6 +57,8 @@ int get_timespec_ns(const struct timespec* user, u64* ns) {
 
 int put_timespec_ns(struct timespec* user, u64 ns) {
     struct timespec ts = { ns / NSEC_PER_SEC, ns % NSEC_PER_SEC };
+
+    if (time32()) return put_user_words(user, &ts, 2);
 
     return copy_to_user(user, &ts, sizeof(ts)) ? -EFAULT : 0;
 }
@@ -138,7 +163,7 @@ SYSCALL_DEFINE2(gettimeofday, struct timeval*, user, i32*, zone) {
     if (user) {
         struct timeval tv = ns_to_timeval(ktime_get_real_ns());
 
-        if (copy_to_user(user, &tv, sizeof(tv))) return -EFAULT;
+        if (put_user_words(user, &tv, 2)) return -EFAULT;
     }
 
     return zone && clear_user(zone, 2 * sizeof(*zone)) ? -EFAULT : 0;
@@ -149,7 +174,7 @@ SYSCALL_DEFINE2(settimeofday, const struct timeval*, user, const void*, zone) {
 
     (void)zone;
 
-    if (user && copy_from_user(&tv, user, sizeof(tv))) return -EFAULT;
+    if (user && get_user_longs(&tv, user, 2)) return -EFAULT;
     if (user && (tv.tv_sec < 0 || tv.tv_usec < 0 || tv.tv_usec >= 1000000 ||
                  tv.tv_sec >= INT64_MAX / NSEC_PER_SEC)) return -EINVAL;
     if (!capable(CAP_SYS_TIME)) return -EPERM;
@@ -163,7 +188,7 @@ SYSCALL_DEFINE2(settimeofday, const struct timeval*, user, const void*, zone) {
 SYSCALL_DEFINE1(time, i64*, user) {
     i64 now = ktime_get_real_ns() / NSEC_PER_SEC;
 
-    return user && put_user(now, user) ? -EFAULT : now;
+    return user && put_user_words(user, &now, 1) ? -EFAULT : now;
 }
 
 // Sleeps until a monotonic time, or until a signal comes
@@ -251,13 +276,26 @@ struct itimerspec {
 SYSCALL_DEFINE3(timer_create, int, clock, const struct sigevent*, user, int*, id) {
     struct sigevent event;
 
-    if (user && copy_from_user(&event, user, sizeof(event))) return -EFAULT;
+    if (user && in_ia32_syscall()) {
+        int words[4];
+
+        // Only the value is shorter
+        if (copy_from_user(words, user, sizeof(words))) return -EFAULT;
+
+        memset(&event, 0, sizeof(event));
+        event.sigev_value.sival_ptr = (void*)(u64)(u32)words[0];
+        event.sigev_signo = words[1];
+        event.sigev_notify = words[2];
+        event.sigev_tid = words[3];
+    } else if (user && copy_from_user(&event, user, sizeof(event))) {
+        return -EFAULT;
+    }
 
     return posix_timer_create(clock, user ? &event : NULL, id);
 }
 
 static i64 put_itimerspec(struct itimerspec* user, u64 value, u64 interval) {
-    return put_timespec_ns(&user->interval, interval) ?: put_timespec_ns(&user->value, value);
+    return put_timespec_ns(&user->interval, interval) ?: put_timespec_ns(next_timespec(&user->interval), value);
 }
 
 SYSCALL_DEFINE4(timer_settime, int, id, int, flags, const struct itimerspec*, user, struct itimerspec*, old) {
@@ -265,7 +303,7 @@ SYSCALL_DEFINE4(timer_settime, int, id, int, flags, const struct itimerspec*, us
 
     if (!user) return -EINVAL;
 
-    i64 result = get_timespec_ns(&user->interval, &interval) ?: get_timespec_ns(&user->value, &value);
+    i64 result = get_timespec_ns(&user->interval, &interval) ?: get_timespec_ns(next_timespec(&user->interval), &value);
 
     if (!result)
         result = posix_timer_settime(id, flags & TIMER_ABSTIME, value, interval, &old_value, &old_interval);
@@ -332,7 +370,7 @@ static void write_itimer(int which, u64 value, u64 interval) {
 static i64 put_itimer(struct itimerval* user, u64 value, u64 interval) {
     struct itimerval it = { ns_to_timeval(interval), ns_to_timeval(value) };
 
-    return copy_to_user(user, &it, sizeof(it)) ? -EFAULT : 0;
+    return put_user_words(user, &it, 4);
 }
 
 SYSCALL_DEFINE2(getitimer, int, which, struct itimerval*, user) {
@@ -350,7 +388,7 @@ SYSCALL_DEFINE3(setitimer, int, which, const struct itimerval*, user, struct iti
     u64 value, interval;
 
     if (which < ITIMER_REAL || which > ITIMER_PROF) return -EINVAL;
-    if (user && copy_from_user(&it, user, sizeof(it))) return -EFAULT;
+    if (user && get_user_longs(&it, user, 4)) return -EFAULT;
     if (!valid_timeval(&it.it_value) || !valid_timeval(&it.it_interval)) return -EINVAL;
 
     read_itimer(which, &value, &interval);

@@ -41,6 +41,9 @@ struct msginfo {
     u16 msgseg;
 };
 
+// Of the type in front of a message in the program
+#define LONG_SIZE (in_ia32_syscall() ? sizeof(u32) : sizeof(u64))
+
 static void free_queue(struct ipc_object* object) {
     struct msg_queue* q = (struct msg_queue*)object;
 
@@ -93,7 +96,7 @@ SYSCALL_DEFINE4(msgsnd, int, id, const void*, buf, u64, size, int, flags) {
     int error;
 
     if (size > MSGMAX || id < 0) return -EINVAL;
-    if (copy_from_user(&type, buf, sizeof(type))) return -EFAULT;
+    if (get_user_longs(&type, buf, 1)) return -EFAULT;
     if (type < 1) return -EINVAL;
 
     struct message* m = kvmalloc(sizeof(*m) + size);
@@ -103,7 +106,7 @@ SYSCALL_DEFINE4(msgsnd, int, id, const void*, buf, u64, size, int, flags) {
     m->type = type;
     m->size = size;
 
-    if (copy_from_user(m->text, (const u8*)buf + sizeof(type), size)) {
+    if (copy_from_user(m->text, (const u8*)buf + LONG_SIZE, size)) {
         kvfree(m);
         return -EFAULT;
     }
@@ -225,7 +228,7 @@ SYSCALL_DEFINE5(msgrcv, int, id, void*, buf, u64, size, i64, type, int, flags) {
     if (size > m->size)
         size = m->size;
 
-    bool failed = copy_to_user(buf, &m->type, sizeof(m->type)) || copy_to_user((u8*)buf + sizeof(m->type), m->text, size);
+    bool failed = put_user_words(buf, &m->type, 1) || copy_to_user((u8*)buf + LONG_SIZE, m->text, size);
 
     kvfree(m);
 

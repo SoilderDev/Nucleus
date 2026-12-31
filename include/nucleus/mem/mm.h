@@ -65,6 +65,7 @@ struct mm_struct {
     mutex_t mmap_lock;      // protects everything below and the page tables
     struct list_head mmap;  // sorted by address
     u32 map_count;
+    u64 task_size;          // end of the addresses for programs
     u64 mmap_base;
     u64 start_brk, brk;
 
@@ -79,6 +80,11 @@ struct mm_struct {
 };
 
 #define MAX_MAP_COUNT 65530
+
+// Belongs to a 32-bit program
+static inline bool mm_is_ia32(const struct mm_struct* mm) {
+    return mm->task_size <= 1ULL << 32;
+}
 
 int vm_detach_shm(struct mm_struct* mm, u64 address);
 

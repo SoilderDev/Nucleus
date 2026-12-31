@@ -152,6 +152,15 @@ SYSCALL_DEFINE1(sysinfo, struct sysinfo*, user) {
     for (int i = 0; i < 3; i++)
         info.loads[i] = load_averages[i] << (16 - LOAD_SHIFT);
 
+    if (in_ia32_syscall()) {
+        // The numbers have to fit
+        u32 out[16] = { [0] = info.uptime, [1] = info.loads[0], [2] = info.loads[1], [3] = info.loads[2],
+                        [4] = info.totalram / PAGE_SIZE, [5] = info.freeram / PAGE_SIZE, [10] = info.procs,
+                        [13] = PAGE_SIZE };
+
+        return copy_to_user(user, out, sizeof(out)) ? -EFAULT : 0;
+    }
+
     return copy_to_user(user, &info, sizeof(info)) ? -EFAULT : 0;
 }
 
@@ -277,7 +286,7 @@ SYSCALL_DEFINE2(getrusage, int, who, struct rusage*, user) {
     out.ru_nvcsw = sum.nvcsw;
     out.ru_nivcsw = sum.nivcsw;
 
-    return copy_to_user(user, &out, sizeof(out)) ? -EFAULT : 0;
+    return put_user_words(user, &out, sizeof(out) / sizeof(i64));
 }
 
 SYSCALL_DEFINE1(times, i64*, user) {
@@ -291,7 +300,7 @@ SYSCALL_DEFINE1(times, i64*, user) {
 
         i64 out[4] = { self.user / tick, self.system / tick, children.user / tick, children.system / tick };
 
-        if (copy_to_user(user, out, sizeof(out))) return -EFAULT;
+        if (put_user_words(user, out, 4)) return -EFAULT;
     }
 
     return ktime_get_ns() / tick;

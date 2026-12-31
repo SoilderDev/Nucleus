@@ -479,7 +479,10 @@ static void test_network(void) {
     struct sockaddr_un un;
     char name[32];
     int status;
-    int len = abstract_name(&un, "ns-test");
+    // Others may run this test at the same time
+    char unique[32];
+    snprintf(unique, sizeof(unique), "ns-test-%d", getpid());
+    int len = abstract_name(&un, unique);
     int outside = udp_to(0, &a);
     a.sin_port = 0;
     socklen_t size = sizeof(a);

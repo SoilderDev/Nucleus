@@ -113,7 +113,7 @@ SYSCALL_DEFINE2(tkill, pid_t, pid, int, sig) {
 
 // Programs must not pretend that a signal comes from the kernel or kill()
 static int get_siginfo(siginfo_t* info, const siginfo_t* user, int sig, pid_t pid) {
-    if (copy_from_user(info, user, sizeof(*info))) return -EFAULT;
+    if (get_user_siginfo(info, user)) return -EFAULT;
     if ((info->si_code >= 0 || info->si_code == SI_TKILL) && pid != pid_vnr(current->tgid)) return -EPERM;
 
     info->si_signo = sig;
@@ -138,7 +138,7 @@ SYSCALL_DEFINE4(pidfd_send_signal, int, pidfd, int, sig, const siginfo_t*, user,
     user_siginfo(&info, sig, SI_USER);
 
     if (user) {
-        if (copy_from_user(&info, user, sizeof(info)))
+        if (get_user_siginfo(&info, user))
             result = -EFAULT;
         else if (info.si_signo != sig)
             result = -EINVAL;
@@ -190,13 +190,18 @@ SYSCALL_DEFINE4(rt_tgsigqueueinfo, pid_t, tgid, pid_t, pid, int, sig, const sigi
 
 SYSCALL_DEFINE4(rt_sigaction, int, sig, const struct sigaction*, action, struct sigaction*, old, usize, size) {
     struct sigaction new_action, old_action;
+    usize word = in_ia32_syscall() ? sizeof(u32) : sizeof(u64);
 
     if (size != sizeof(sigset_t)) return -EINVAL;
-    if (action && copy_from_user(&new_action, action, sizeof(new_action))) return -EFAULT;
+    // The mask is last, and has the same size in all programs
+    const sigset_t* mask = action ? (const sigset_t*)((const u8*)action + 3 * word) : NULL;
+
+    if (action && (get_user_words(&new_action, action, 3) || get_user(new_action.sa_mask, mask))) return -EFAULT;
 
     int result = do_sigaction(sig, action ? &new_action : NULL, &old_action);
 
-    if (!result && old && copy_to_user(old, &old_action, sizeof(old_action))) return -EFAULT;
+    if (!result && old && (put_user_words(old, &old_action, 3) ||
+                           copy_to_user((u8*)old + 3 * word, &old_action.sa_mask, sizeof(sigset_t)))) return -EFAULT;
 
     return result;
 }
@@ -259,7 +264,7 @@ SYSCALL_DEFINE4(rt_sigtimedwait, const sigset_t*, user_set, siginfo_t*, user_inf
 
     int sig = do_sigtimedwait(set, &info, ticks);
 
-    if (sig > 0 && user_info && copy_to_user(user_info, &info, sizeof(info))) return -EFAULT;
+    if (sig > 0 && user_info && put_siginfo(user_info, &info)) return -EFAULT;
 
     return sig;
 }

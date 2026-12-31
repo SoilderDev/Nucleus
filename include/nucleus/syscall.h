@@ -94,6 +94,12 @@ struct rusage {
     i64 ru_nivcsw;
 };
 
+// Copies one in the format that the system call has. 32-bit programs have two of them.
+int copy_timespec_from_user(struct timespec* to, const struct timespec* user);
+
+// The one behind another in user memory
+struct timespec* next_timespec(const struct timespec* user);
+
 // Read a timespec: 0, -EFAULT or -EINVAL if it is negative or malformed
 int get_timespec_ns(const struct timespec* user, u64* ns);
 int put_timespec_ns(struct timespec* user, u64 ns);

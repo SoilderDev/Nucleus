@@ -38,4 +38,11 @@ void pagefault_enable(void);
         copy_to_user((ptr), &value_, sizeof(value_)) ? -EFAULT : 0; \
     })
 
+// Structures that only have longs and pointers, in the size that the program has them. The
+// first one extends them as unsigned numbers, the second one as signed ones. Return 0 or
+// -EFAULT.
+int get_user_words(void* to, const void* from, usize count);
+int get_user_longs(void* to, const void* from, usize count);
+int put_user_words(void* to, const void* from, usize count);
+
 #endif // _UACCESS_H

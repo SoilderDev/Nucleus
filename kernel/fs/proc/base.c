@@ -592,7 +592,7 @@ static int show_auxv(struct seq_file* m, struct task_struct* task) {
     struct mm_struct* mm = get_task_mm(task);
     if (!mm) return 0;
 
-    seq_write(m, mm->auxv, sizeof(mm->auxv));
+    seq_write(m, mm->auxv, mm_is_ia32(mm) ? sizeof(mm->auxv) / 2 : sizeof(mm->auxv));
     mmput(mm);
 
     return 0;

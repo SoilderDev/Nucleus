@@ -18,9 +18,13 @@ static u64 deadline_after(u64 ns) {
 static int poll_until(pollfd_t* fds, usize count, u64 deadline) {
     if (deadline == NO_TIMEOUT) return vfs_poll(fds, count, -1);
 
-    u64 now = ktime_get_ns();
+    for (;;) {
+        u64 now = ktime_get_ns();
+        int ready = vfs_poll(fds, count, now < deadline ? (i64)((deadline - now + 999999) / 1000000) : 0);
 
-    return vfs_poll(fds, count, now < deadline ? (i64)((deadline - now + 999999) / 1000000) : 0);
+        // The first tick can be a short one
+        if (ready || ktime_get_ns() >= deadline) return ready;
+    }
 }
 
 static i64 do_poll(pollfd_t* user, u32 count, u64 deadline) {
@@ -214,7 +218,7 @@ SYSCALL_DEFINE5(select, int, nfds, u64*, in, u64*, out, u64*, except, struct tim
     if (timeout) {
         struct timeval tv;
 
-        if (copy_from_user(&tv, timeout, sizeof(tv))) return -EFAULT;
+        if (get_user_longs(&tv, timeout, 2)) return -EFAULT;
         if (tv.tv_sec < 0 || tv.tv_usec < 0) return -EINVAL;
 
         if (tv.tv_sec < INT64_MAX / NSEC_PER_SEC / 2 && tv.tv_usec < INT64_MAX / NSEC_PER_USEC / 2)
@@ -229,7 +233,7 @@ SYSCALL_DEFINE5(select, int, nfds, u64*, in, u64*, out, u64*, except, struct tim
     if (timeout && deadline != NO_TIMEOUT) {
         struct timeval left = ns_to_timeval(time_left(deadline));
 
-        if (copy_to_user(timeout, &left, sizeof(left)) && result == -ERESTARTNOHAND)
+        if (put_user_words(timeout, &left, 2) && result == -ERESTARTNOHAND)
             result = -EINTR;
     }
 
@@ -243,7 +247,7 @@ SYSCALL_DEFINE6(pselect6, int, nfds, u64*, in, u64*, out, u64*, except, struct t
     struct { const sigset_t* mask; usize size; } arg = { NULL, 0 };
     u64 ns;
 
-    if (sig && copy_from_user(&arg, sig, sizeof(arg))) return -EFAULT;
+    if (sig && get_user_words(&arg, sig, 2)) return -EFAULT;
 
     if (timeout) {
         int error = get_timespec_ns(timeout, &ns);

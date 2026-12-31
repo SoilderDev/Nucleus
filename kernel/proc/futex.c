@@ -379,12 +379,30 @@ static void robust_entry(u64 entry, i64 offset) {
         robust_futex_death((u32*)(entry + offset));
 }
 
+// The program that ends does not have to be in a system call of its own kind
+static bool read_words(void* to, const void* user, int count, bool ia32) {
+    u64* out = to;
+
+    if (!ia32) return copy_from_user(out, user, count * sizeof(*out));
+
+    for (int i = 0; i < count; i++) {
+        u32 value;
+
+        if (get_user(value, (const u32*)user + i)) return true;
+
+        out[i] = value;
+    }
+
+    return false;
+}
+
 // The list is kept in user memory, so expect anything
 void exit_robust_list(struct task_struct* task) {
     struct robust_list_head* user = task->robust_list;
     struct robust_list_head head;
+    bool ia32 = task->ia32_robust_list;
 
-    if (!user || !task->mm || copy_from_user(&head, user, sizeof(head))) return;
+    if (!user || !task->mm || read_words(&head, user, 3, ia32)) return;
 
     task->robust_list = NULL;
 
@@ -392,10 +410,10 @@ void exit_robust_list(struct task_struct* task) {
 
     for (int i = 0; i < ROBUST_LIST_LIMIT && (entry & ~1ULL) != (u64)user; i++) {
         u64 next;
-        bool failed = get_user(next, (u64*)(entry & ~1ULL));
+        bool failed = read_words(&next, (void*)(entry & ~1ULL), 1, ia32);
 
         if (entry != head.list_op_pending)
-            robust_entry(entry, head.futex_offset);
+            robust_entry(entry, ia32 ? (i32)head.futex_offset : head.futex_offset);
 
         if (failed) return;
 
@@ -403,5 +421,5 @@ void exit_robust_list(struct task_struct* task) {
         cond_resched();
     }
 
-    robust_entry(head.list_op_pending, head.futex_offset);
+    robust_entry(head.list_op_pending, ia32 ? (i32)head.futex_offset : head.futex_offset);
 }

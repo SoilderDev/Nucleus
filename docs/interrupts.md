@@ -12,7 +12,8 @@ System calls enter through `syscall_entry.asm`, which builds the same frame with
 |---|---|
 | `0x00`–`0x1F` | CPU exceptions; vector 2 (NMI) always goes to the SMP code |
 | `0x20`–`0x2F` | IRQs 0–15 in PIC mode |
-| `0x30`–`0xEF` | IRQs 0–191 in APIC mode |
+| `0x30`–`0xEF` | IRQs 0–190 in APIC mode, without `0x80` |
+| `0x80` | System calls of [32-bit programs](ia32.md) |
 | `0xF0` | Local APIC timer |
 | `0xF1` | Inter-processor interrupt |
 | `0xFF` | APIC spurious interrupt |

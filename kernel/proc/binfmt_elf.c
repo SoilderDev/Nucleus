@@ -23,7 +23,13 @@
 #define STACK_RND_PAGES (1ULL << 22)
 #define BRK_RND_PAGES   (1ULL << 13)
 #define MIN_STACK_GAP   (128ULL << 20)
-#define MAX_STACK_GAP   (TASK_SIZE / 6 * 5)
+#define MAX_STACK_GAP(mm) ((mm)->task_size / 6 * 5)
+
+// The same for 32-bit programs, with the numbers of Linux
+#define IA32_TASK_SIZE       0xFFFFE000ULL
+#define IA32_ELF_ET_DYN_BASE 0x56555000ULL
+#define IA32_MMAP_RND_PAGES  (1ULL << 8)
+#define IA32_STACK_RND_PAGES (1ULL << 11)
 
 #define MAX_PHDRS (65536 / sizeof(Elf64_Phdr))
 #define AUXV_ENTRIES (AUXV_SIZE / 2)
@@ -34,6 +40,7 @@ struct elf_image {
     u64 bias;           // difference between real and linked addresses
     u64 end;            // end of the last segment
     u64 start_code, end_code, start_data, end_data;
+    bool ia32;          // header and phdrs are converted
 };
 
 static bool randomize(void) {
@@ -44,8 +51,57 @@ static u64 random_offset(u64 pages) {
     return randomize() ? get_random_u64() % pages * PAGE_SIZE : 0;
 }
 
+#ifdef CONFIG_IA32_EMULATION
+static int read_image32(struct file* file, struct elf_image* image) {
+    Elf32_Ehdr from;
+    Elf64_Ehdr* header = &image->header;
+
+    memcpy(&from, header, sizeof(from));
+
+    if (from.e_machine != EM_386 || (from.e_type != ET_EXEC && from.e_type != ET_DYN) ||
+        from.e_phentsize != sizeof(Elf32_Phdr) || !from.e_phnum || from.e_phnum > MAX_PHDRS)
+        return -ENOEXEC;
+
+    usize count = from.e_phnum;
+    Elf32_Phdr* phdrs = kmalloc(count * sizeof(*phdrs));
+
+    image->ia32 = true;
+    image->phdrs = kmalloc(count * sizeof(*image->phdrs));
+
+    int result = !phdrs || !image->phdrs ? -ENOMEM :
+                 kernel_read(file, phdrs, count * sizeof(*phdrs), from.e_phoff) ? -ENOEXEC : 0;
+
+    for (usize i = 0; !result && i < count; i++) {
+        Elf32_Phdr* ph = &phdrs[i];
+
+        image->phdrs[i] = (Elf64_Phdr) {
+            .p_type = ph->p_type, .p_flags = ph->p_flags, .p_offset = ph->p_offset, .p_vaddr = ph->p_vaddr,
+            .p_paddr = ph->p_paddr, .p_filesz = ph->p_filesz, .p_memsz = ph->p_memsz, .p_align = ph->p_align,
+        };
+
+        if (ph->p_type == PT_LOAD && (u64)ph->p_vaddr + ph->p_memsz > IA32_TASK_SIZE)
+            result = -ENOEXEC;
+    }
+
+    kfree(phdrs);
+    header->e_type = from.e_type;
+    header->e_entry = from.e_entry;
+    header->e_phoff = from.e_phoff;
+    header->e_phentsize = from.e_phentsize;
+    header->e_phnum = from.e_phnum;
+
+    return result;
+}
+#endif
+
 static int read_image(struct file* file, struct elf_image* image) {
     Elf64_Ehdr* header = &image->header;
+
+#ifdef CONFIG_IA32_EMULATION
+    if (!memcmp(header->e_ident, ELFMAG, SELFMAG) && header->e_ident[EI_CLASS] == ELFCLASS32 &&
+        header->e_ident[EI_DATA] == ELFDATA2LSB)
+        return read_image32(file, image);
+#endif
 
     if (memcmp(header->e_ident, ELFMAG, SELFMAG) || header->e_ident[EI_CLASS] != ELFCLASS64 ||
         header->e_ident[EI_DATA] != ELFDATA2LSB || header->e_machine != EM_X86_64 ||
@@ -231,12 +287,18 @@ static u64 phdr_address(struct elf_image* image) {
     return 0;
 }
 
-static bool put_word(u64** sp, u64 value) {
-    return !put_user(value, (*sp)++);
+// Words have the size of those of the program
+static bool put_word(u64* sp, u64 value) {
+    bool ia32 = mm_is_ia32(current->mm);
+    int error = ia32 ? put_user((u32)value, (u32*)*sp) : put_user(value, (u64*)*sp);
+
+    *sp += ia32 ? sizeof(u32) : sizeof(u64);
+
+    return !error;
 }
 
 // Writes pointers to strings that follow each other in memory
-static bool put_strings(u64** sp, usize count, u64* string) {
+static bool put_strings(u64* sp, usize count, u64* string) {
     char buf[128];
 
     while (count--) {
@@ -260,7 +322,9 @@ static bool put_strings(u64** sp, usize count, u64* string) {
 // Lays out argc, argv, envp and the auxiliary vector as the ABI wants them.
 // Returns the stack pointer, or 0.
 static u64 create_tables(struct linux_binprm* bprm, u64 strings, struct elf_image* image, u64 base) {
-    static const char platform[] = "x86_64";
+    cstr platform = image->ia32 ? "i686" : "x86_64";
+    usize platform_size = strlen(platform) + 1;
+    usize word = image->ia32 ? sizeof(u32) : sizeof(u64);
     struct cred* cred = &current->cred;
     u8 random[16];
     u32 cpuid[4];
@@ -272,10 +336,10 @@ static u64 create_tables(struct linux_binprm* bprm, u64 strings, struct elf_imag
     get_random_bytes(random, sizeof(random));
     cpu_cpuid(1, 0, cpuid);
 
-    u64 platform_address = p -= sizeof(platform);
+    u64 platform_address = p -= platform_size;
     u64 random_address = p -= sizeof(random);
 
-    if (copy_to_user((void*)platform_address, platform, sizeof(platform)) ||
+    if (copy_to_user((void*)platform_address, platform, platform_size) ||
         copy_to_user((void*)random_address, random, sizeof(random)))
         return 0;
 
@@ -284,7 +348,7 @@ static u64 create_tables(struct linux_binprm* bprm, u64 strings, struct elf_imag
         { AT_PAGESZ, PAGE_SIZE },
         { AT_CLKTCK, 100 },
         { AT_PHDR, phdr_address(image) },
-        { AT_PHENT, sizeof(Elf64_Phdr) },
+        { AT_PHENT, image->header.e_phentsize },
         { AT_PHNUM, image->header.e_phnum },
         { AT_BASE, base },
         { AT_FLAGS, 0 },
@@ -303,8 +367,8 @@ static u64 create_tables(struct linux_binprm* bprm, u64 strings, struct elf_imag
     };
 
     usize words = 1 + bprm->argc + 1 + bprm->envc + 1 + AUXV_ENTRIES * 2;
-    u64 stack = (p - words * sizeof(u64)) & ~15ULL;
-    u64* sp = (u64*)stack;
+    u64 stack = (p - words * word) & ~15ULL;
+    u64 sp = stack;
     struct mm_struct* mm = current->mm;
 
     mm->start_stack = stack;
@@ -314,10 +378,21 @@ static u64 create_tables(struct linux_binprm* bprm, u64 strings, struct elf_imag
 
     mm->arg_end = mm->env_start = strings;
 
-    if (!put_strings(&sp, bprm->envc, &strings) || copy_to_user(sp, auxv, sizeof(auxv))) return 0;
+    if (!put_strings(&sp, bprm->envc, &strings)) return 0;
+
+    for (int i = 0; i < AUXV_ENTRIES * 2; i++) {
+        u64 value = auxv[i / 2][i % 2];
+
+        if (!put_word(&sp, value)) return 0;
+
+        // Kept as the program sees it
+        if (image->ia32)
+            ((u32*)mm->auxv)[i] = value;
+        else
+            mm->auxv[i] = value;
+    }
 
     mm->env_end = strings;
-    memcpy(mm->auxv, auxv, sizeof(auxv));
 
     return stack;
 }
@@ -325,17 +400,18 @@ static u64 create_tables(struct linux_binprm* bprm, u64 strings, struct elf_imag
 // Places the area for mmap() below the largest size the stack may grow to
 static void setup_mmap_base(struct mm_struct* mm) {
     u64 gap = rlimit(RLIMIT_STACK);
-    u64 pad = STACK_RND_PAGES * PAGE_SIZE + STACK_GUARD_GAP;
+    bool ia32 = mm_is_ia32(mm);
+    u64 pad = (ia32 ? IA32_STACK_RND_PAGES : STACK_RND_PAGES) * PAGE_SIZE + STACK_GUARD_GAP;
 
     gap = gap + pad > gap ? gap + pad : gap;
 
     if (gap < MIN_STACK_GAP)
         gap = MIN_STACK_GAP;
 
-    if (gap > MAX_STACK_GAP)
-        gap = MAX_STACK_GAP;
+    if (gap > MAX_STACK_GAP(mm))
+        gap = MAX_STACK_GAP(mm);
 
-    mm->mmap_base = PAGE_DOWN(TASK_SIZE - gap - random_offset(MMAP_RND_PAGES));
+    mm->mmap_base = PAGE_DOWN(mm->task_size - gap - random_offset(ia32 ? IA32_MMAP_RND_PAGES : MMAP_RND_PAGES));
 }
 
 static int load_images(struct linux_binprm* bprm, struct elf_image* image,
@@ -348,14 +424,20 @@ static int load_images(struct linux_binprm* bprm, struct elf_image* image,
             executable_stack = image->phdrs[i].p_flags & PF_X;
     }
 
+    if (image->ia32)
+        mm->task_size = IA32_TASK_SIZE;
+
     setup_mmap_base(mm);
 
-    i64 strings = setup_arg_pages(bprm, TASK_SIZE - random_offset(STACK_RND_PAGES), executable_stack);
+    u64 dyn_base = image->ia32 ? IA32_ELF_ET_DYN_BASE : ELF_ET_DYN_BASE;
+    u64 rnd_pages = image->ia32 ? IA32_MMAP_RND_PAGES : MMAP_RND_PAGES;
+    u64 top = mm->task_size - random_offset(image->ia32 ? IA32_STACK_RND_PAGES : STACK_RND_PAGES);
+    i64 strings = setup_arg_pages(bprm, top, executable_stack);
     if (strings < 0) return strings;
 
     // Without an interpreter this is a static program, or a dynamic linker that
     // was started directly. The latter needs the usual place for its program.
-    u64 base = interpreter ? ELF_ET_DYN_BASE + random_offset(MMAP_RND_PAGES) : 0;
+    u64 base = interpreter ? dyn_base + random_offset(rnd_pages) : 0;
     int result = map_image(bprm->file, image, base);
     if (result < 0) return result;
 
@@ -367,7 +449,7 @@ static int load_images(struct linux_binprm* bprm, struct elf_image* image,
     u64 brk = PAGE_UP(image->end);
 
     if (image->header.e_type == ET_DYN && !interpreter)
-        brk = ELF_ET_DYN_BASE;
+        brk = dyn_base;
 
     mm->start_brk = mm->brk = brk + random_offset(BRK_RND_PAGES);
 
@@ -380,12 +462,12 @@ static int load_images(struct linux_binprm* bprm, struct elf_image* image,
         entry = interp_image->bias + interp_image->header.e_entry;
     }
 
-    if (entry >= TASK_SIZE) return -EINVAL;
+    if (entry >= mm->task_size) return -EINVAL;
 
     u64 stack = create_tables(bprm, strings, image, interpreter ? interp_image->bias : 0);
     if (!stack) return -EFAULT;
 
-    arch_start_thread(task_pt_regs(current), entry, stack);
+    arch_start_thread(task_pt_regs(current), entry, stack, image->ia32);
 
     return 0;
 }
@@ -408,7 +490,7 @@ int load_elf_binary(struct linux_binprm* bprm) {
 
     if (!result && interpreter) {
         if (kernel_read(interpreter, &interp_image.header, sizeof(interp_image.header), 0) ||
-            read_image(interpreter, &interp_image))
+            read_image(interpreter, &interp_image) || interp_image.ia32 != image.ia32)
             result = -ELIBBAD;
     }
 

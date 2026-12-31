@@ -11,13 +11,21 @@
 #include <sys/syscall.h>
 #include <sys/user.h>
 
+#ifdef __i386__
+#define ARCH   AUDIT_ARCH_I386
+#define RESULT REG_EAX
+#else
+#define ARCH   AUDIT_ARCH_X86_64
+#define RESULT REG_RAX
+#endif
+
 static int seccomp(int op, int flags, void* args) { return syscall(SYS_seccomp, op, flags, args); }
 
 // Answers one system call with `action`
 static int filter_call(int nr, unsigned action, int flags) {
     struct sock_filter insns[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
-        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ARCH, 1, 0),
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, nr, 0, 1),
@@ -65,8 +73,8 @@ static long result_register;
 static void on_sigsys(int sig, siginfo_t* i, void* context) {
     ucontext_t* c = context;
     info = *i;
-    result_register = c->uc_mcontext.gregs[REG_RAX];
-    c->uc_mcontext.gregs[REG_RAX] = 1234;
+    result_register = c->uc_mcontext.gregs[RESULT];
+    c->uc_mcontext.gregs[RESULT] = 1234;
 }
 
 static void test_trap(void) {
@@ -77,7 +85,7 @@ static void test_trap(void) {
         CHECK(!filter_call(SYS_getppid, SECCOMP_RET_TRAP | 55, 0));
         CHECK(syscall(SYS_getppid) == 1234 && result_register == SYS_getppid);
         CHECK(info.si_signo == SIGSYS && info.si_code == 1 && info.si_errno == 55);
-        CHECK(info.si_syscall == SYS_getppid && info.si_arch == AUDIT_ARCH_X86_64 && info.si_call_addr);
+        CHECK(info.si_syscall == SYS_getppid && info.si_arch == ARCH && info.si_call_addr);
     }), 0));
 }
 
@@ -113,6 +121,7 @@ static void test_threads(void) {
     }), 0));
 }
 
+#ifndef __i386__
 static void test_tracer(void) {
     int status;
     int pid = fork();
@@ -144,9 +153,13 @@ static void test_tracer(void) {
     // Without a tracer there is nobody to ask
     CHECK(EXITED(CHILD({ allow(); filter_call(SYS_getppid, SECCOMP_RET_TRACE, 0); FAILS(syscall(SYS_getppid), ENOSYS); }), 0));
 }
+#endif
 
 static const struct test tests[] = {
-    { "modes", test_modes }, { "trap", test_trap }, { "threads", test_threads }, { "tracer", test_tracer },
+    { "modes", test_modes }, { "trap", test_trap }, { "threads", test_threads }, 
+#ifndef __i386__
+    { "tracer", test_tracer },
+#endif
 };
 
 int main(int argc, char** argv) {

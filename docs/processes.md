@@ -35,7 +35,7 @@ A dynamic one also needs its interpreter and libraries at the paths that `ldd` p
 
 ## Executables
 
-`load_elf_binary` accepts 64-bit x86 ELF files of both types:
+`load_elf_binary` accepts 64-bit x86 ELF files of both types, and [32-bit ones](ia32.md):
 
 | Kind | ELF type | Loaded at |
 |---|---|---|

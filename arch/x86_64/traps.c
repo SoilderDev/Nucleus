@@ -132,6 +132,15 @@ static void page_fault(interrupt_frame_t* frame, void* ctx) {
     io_disable_interrupts();
 }
 
+// The program is in a state that it cannot continue from
+void bad_iret(interrupt_frame_t* frame) {
+    io_enable_interrupts();
+    pr_info("traps: %s[%d] cannot return to %llx:%llx sp:%llx:%llx\n", current->comm, current->pid, frame->cs,
+            frame->rip, frame->ss, frame->rsp);
+    force_sig(SIGSEGV);
+    exit_to_user_mode(frame);
+}
+
 void traps_init(void) {
     for (int i = 0; i < 32; i++) {
         if (traps[i].name)

@@ -691,12 +691,14 @@ int do_sigaction(int sig, const struct sigaction* action, struct sigaction* old)
     u64 flags = lock_acquire_irqsave(&sighand->siglock);
     struct sigaction* slot = &sighand->action[sig - 1];
 
-    if (old)
+    if (old) {
         *old = *slot;
+        old->sa_flags &= ~(u64)SA_IA32_ABI;
+    }
 
     if (action) {
         *slot = *action;
-        slot->sa_flags &= SA_FLAGS;
+        slot->sa_flags = (slot->sa_flags & SA_FLAGS) | (in_ia32_syscall() ? SA_IA32_ABI : 0);
         slot->sa_mask &= ~KERNEL_ONLY;
 
         // POSIX: ignoring a signal discards it if it is pending

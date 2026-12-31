@@ -2,7 +2,7 @@
 
 Nucleus is a 64-bit hobby operating system kernel for x86_64, written in C99 and NASM assembly. It boots through the [Limine](https://github.com/limine-bootloader/limine) protocol from BIOS or UEFI firmware, and has been tested in QEMU and on some real hardware.
 
-It runs unmodified x86_64 Linux programs, static or dynamically linked, through a Linux-compatible system call interface. It has a text console with a keyboard, pseudo terminals, `/proc` and `/sys`, so shells and tools such as `ps`, `lsblk` and `gdb` work. It starts from an initramfs and can mount disks with ext2, ext3, ext4, FAT or exFAT. It speaks IPv4 and IPv6, plays sound, and has drivers for graphics cards.
+It runs unmodified x86_64 and i386 Linux programs, static or dynamically linked, through a Linux-compatible system call interface. It has a text console with a keyboard, pseudo terminals, `/proc` and `/sys`, so shells and tools such as `ps`, `lsblk` and `gdb` work. It starts from an initramfs and can mount disks with ext2, ext3, ext4, FAT or exFAT. It speaks IPv4 and IPv6, plays sound, and has drivers for graphics cards.
 
 The current version is **3.0.0-rc2 (Lyra)**. [Versions](CONTRIBUTING.md#versions) explains the numbers.
 
@@ -18,7 +18,7 @@ The current version is **3.0.0-rc2 (Lyra)**. [Versions](CONTRIBUTING.md#versions
 | SMP | All CPUs started at boot, cross-CPU calls, TLB shootdown |
 | Processes | Threads, `fork`, `execve`, signals, futexes, copy-on-write, preemptive per-CPU scheduling of user programs |
 | Executables | ELF64, PIE and non-PIE, static or with an interpreter; `#!` scripts |
-| System calls | 221, with the numbers and structures of x86_64 Linux; see [the list](docs/syscalls.md) |
+| System calls | 272, with the numbers and structures of x86_64 Linux, and those of the [i386](docs/ia32.md); see [the list](docs/syscalls.md) |
 | Debugging | `ptrace` for debuggers and tracers, without hardware breakpoints |
 | Filesystems | VFS with mounts, symlinks, permissions, `poll` and `epoll`; `ext4`, `ext3`, `ext2`, `ext`, `vfat`, `msdos`, `exfat`, `iso9660`, `ramfs`, `devtmpfs`, `devpts`, `proc` and `sysfs` |
 | Disks | NVMe SSDs, SATA disks on AHCI controllers with NCQ and hotplug, ATA disks on IDE controllers, USB sticks and disks; GPT and MBR partitions, page cache |

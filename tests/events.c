@@ -275,7 +275,7 @@ static void test_pidfd(void) {
 
     // Together with the process
     fd = -1;
-    struct clone_args args = { .flags = CLONE_PIDFD, .pidfd = (__u64)&fd, .exit_signal = SIGCHLD };
+    struct clone_args args = { .flags = CLONE_PIDFD, .pidfd = (uintptr_t)&fd, .exit_signal = SIGCHLD };
     pid = syscall(SYS_clone3, &args, sizeof(args));
     if (!pid) { pause(); _exit(0); }
     CHECK(pid > 0 && fd >= 0 && !syscall(SYS_pidfd_send_signal, fd, SIGKILL, NULL, 0));

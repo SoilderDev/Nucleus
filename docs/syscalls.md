@@ -2,7 +2,7 @@
 
 `kernel/syscall/`, `arch/x86_64/syscall_entry.asm`, `<nucleus/syscall.h>`
 
-System calls use the x86_64 Linux ABI: the same numbers, registers, structures, flags and error codes. The number goes in `rax`, arguments in `rdi`, `rsi`, `rdx`, `r10`, `r8` and `r9`, and the result comes back in `rax`, with errors as `-4095` to `-1`. `rcx` and `r11` are overwritten. `int 0x80` and 32-bit programs are not supported.
+System calls use the x86_64 Linux ABI: the same numbers, registers, structures, flags and error codes. The number goes in `rax`, arguments in `rdi`, `rsi`, `rdx`, `r10`, `r8` and `r9`, and the result comes back in `rax`, with errors as `-4095` to `-1`. `rcx` and `r11` are overwritten. `int 0x80` takes the [calls of 32-bit programs](ia32.md).
 
 `uname` reports `Nucleus`, with a release of `6.6.0-nucleus` because C libraries check that the version is recent enough. The [version of Nucleus](../CONTRIBUTING.md#versions) is in the `version` field, which `uname -v` shows.
 
@@ -75,6 +75,7 @@ tests/run.sh -enable-kvm -cpu host
 | `net.c` | The [network](networking.md#testing) over `lo`. Runs in a network namespace of its own on your Linux |
 | `io.c` | UNIX and netlink sockets, `epoll`, `eventfd`, `signalfd`, `timerfd` |
 | `events.c` | `inotify`, POSIX timers, pidfds, `splice` |
+| `ia32.c` | [32-bit](ia32.md#testing) system calls, segments and signals |
 | `debug.c` | `ptrace` and access to other processes |
 | `block.c` | Disks and partitions. Overwrites `/dev/sda`, but only if it starts with the marker that `run.sh` writes, so it does nothing on your Linux |
 | `fs.c` | All disk filesystems except ISO 9660, on `/dev/sdb` if it has the marker of `run.sh`. The script checks the disk with `e2fsck`, `fsck.fat`, `fsck.exfat` and `ext1.c` afterwards |

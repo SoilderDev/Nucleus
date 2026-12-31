@@ -2,6 +2,7 @@
 #define _PROCESS_H
 
 #include <nucleus/kernel.h>
+#include <nucleus/arch/gdt.h>
 #include <nucleus/arch/isr.h>
 
 // Vector number stored in the frame of a system call. The error field then
@@ -29,6 +30,14 @@ struct thread_struct {
     u64 sp;
     u64 fsbase;
     u64 gsbase;
+#ifdef CONFIG_IA32_EMULATION
+    u16 ds, es, fs, gs;
+    u64 tls[GDT_TLS_COUNT];     // descriptors, see set_thread_area()
+    bool ia32_syscall;          // the last system call came through int 0x80
+    bool time32;                // its times have 32 bits
+    bool restart_time32;        // the same for one that restart_syscall() continues
+    u64 scratch;                // user memory below the stack that it has used
+#endif
     u8 fpu[FPU_STATE_SIZE] __attribute__((aligned(16)));
 };
 
@@ -50,7 +59,13 @@ void arch_switch_to(struct task_struct* prev, struct task_struct* next);
 void arch_setup_task(struct task_struct* task, int (*fn)(void*), void* arg);
 
 // Resets the registers of the current task to start a new program
-void arch_start_thread(interrupt_frame_t* frame, u64 entry, u64 stack);
+void arch_start_thread(interrupt_frame_t* frame, u64 entry, u64 stack, bool ia32);
+
+// Stores what only the CPU knows of the current task
+void arch_save_state(void);
+
+// CLONE_SETTLS. Returns 0 or an error.
+int arch_set_tls(struct task_struct* task, u64 tls);
 
 void fpu_init_state(u8* state);
 void fpu_save(u8* state);
@@ -62,6 +77,16 @@ void arch_set_gsbase(u64 base);
 
 struct ksignal;
 bool arch_setup_signal_frame(struct ksignal* ksig, u64 saved_mask, interrupt_frame_t* frame);
+
+#ifdef CONFIG_IA32_EMULATION
+bool ia32_setup_signal_frame(struct ksignal* ksig, u64 saved_mask, interrupt_frame_t* frame);
+
+// Loads changed segments of the current task
+void arch_load_segments(void);
+
+// The bases that fs and gs have now, as programs can load them on their own
+void arch_read_bases(void);
+#endif
 
 void traps_init(void);
 

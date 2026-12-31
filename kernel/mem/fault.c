@@ -329,3 +329,41 @@ ssize_t strncpy_from_user(char* to, const char* from, usize size) {
 int cmpxchg_user(u32* ptr, u32 expected, u32 desired, u32* old) {
     return access_ok(ptr, sizeof(*ptr)) ? __cmpxchg_user(ptr, expected, desired, old) : -EFAULT;
 }
+
+static int get_long_array(u64* to, const void* from, usize count, bool is_signed) {
+    if (!in_ia32_syscall()) return copy_from_user(to, from, count * sizeof(*to)) ? -EFAULT : 0;
+
+    // Expand them in place, from the end
+    u32* words = (u32*)to;
+
+    if (copy_from_user(words, from, count * sizeof(*words))) return -EFAULT;
+
+    while (count--) {
+        u32 value;
+
+        memcpy(&value, words + count, sizeof(value));
+        to[count] = is_signed ? (u64)(i64)(i32)value : value;
+    }
+
+    return 0;
+}
+
+int get_user_words(void* to, const void* from, usize count) {
+    return get_long_array(to, from, count, false);
+}
+
+int get_user_longs(void* to, const void* from, usize count) {
+    return get_long_array(to, from, count, true);
+}
+
+int put_user_words(void* to, const void* from, usize count) {
+    const u64* values = from;
+
+    if (!in_ia32_syscall()) return copy_to_user(to, from, count * sizeof(*values)) ? -EFAULT : 0;
+
+    for (usize i = 0; i < count; i++) {
+        if (put_user((u32)values[i], (u32*)to + i)) return -EFAULT;
+    }
+
+    return 0;
+}

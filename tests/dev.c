@@ -404,7 +404,7 @@ static void test_proc(void) {
     char byte;
     sprintf(path, "/proc/%d/mem", pid);
     int mem = open(path, O_RDONLY);
-    CHECK(pread(mem, &byte, 1, (off_t)&byte) == 1);
+    CHECK(pread(mem, &byte, 1, (off_t)(unsigned long)&byte) == 1);
     sprintf(path, "/proc/%d", pid);
     int d = open(path, O_RDONLY | O_DIRECTORY);
     CHECK(d >= 0 && !faccessat(d, "stat", R_OK, 0));
@@ -413,7 +413,7 @@ static void test_proc(void) {
     waitid(P_PID, pid, &info, WEXITED | WNOWAIT);
     sprintf(path, "/proc/%d/stat", pid);
     CHECK(slurp(path) && strstr(buf, ") Z "));
-    CHECK(pread(mem, &byte, 1, (off_t)&byte) == 0);
+    CHECK(pread(mem, &byte, 1, (off_t)(unsigned long)&byte) == 0);
     close(mem);
     waitpid(pid, NULL, 0);
     FAILS(open(path, O_RDONLY), ENOENT);
@@ -618,7 +618,8 @@ static void test_mouse(void) {
 }
 
 static void test_fb(void) {
-    if (missing("/dev/fb0")) return;
+    // 32-bit programs cannot ask for the fixed data
+    if (missing("/dev/fb0") || sizeof(long) == 4) return;
 
     int fd, n;
     struct fb_var_screeninfo var;

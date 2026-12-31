@@ -6,6 +6,7 @@
 #define VECTOR_NMI       2
 #define VECTOR_PIC_BASE  0x20
 #define VECTOR_APIC_BASE 0x30
+#define VECTOR_IA32_SYSCALL 0x80
 #define VECTOR_TIMER     0xF0
 #define VECTOR_IPI       0xF1
 #define VECTOR_SPURIOUS  0xFF

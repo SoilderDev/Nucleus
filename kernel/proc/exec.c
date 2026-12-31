@@ -92,6 +92,16 @@ static ssize_t string_size(cstr string, bool from_user) {
 }
 
 static int read_pointer(char* const* array, usize index, bool from_user, char** out) {
+    if (from_user && in_ia32_syscall()) {
+        u32 pointer;
+
+        if (get_user(pointer, (u32*)array + index)) return -EFAULT;
+
+        *out = (char*)(u64)pointer;
+
+        return 0;
+    }
+
     if (from_user) return get_user(*out, array + index);
 
     *out = array[index];

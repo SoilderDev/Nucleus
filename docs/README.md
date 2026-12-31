@@ -16,6 +16,7 @@
 | [Processes and scheduling](processes.md) | Running programs, ELF loader, scheduler, signals, `ptrace` |
 | [Users, capabilities and namespaces](namespaces.md) | Credentials, ids, `unshare`, `setns` |
 | [System calls](syscalls.md) | Linux compatibility, adding and testing calls |
+| [32-bit programs](ia32.md) | System calls, segments and signals of the i386 |
 | [Devices](devices.md) | Adding drivers and options, driver model, character, misc and PCI devices |
 | [Block devices](block.md) | Disks, partitions, the page cache, the ATA and NVMe drivers |
 | [SCSI](scsi.md) | USB storage, CD drives, changing discs |

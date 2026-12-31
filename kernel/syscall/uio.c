@@ -10,7 +10,7 @@ int import_iovec(const struct iovec* user, usize nr, struct iovec** out, struct 
     struct iovec* iov = kmalloc(nr * sizeof(*iov));
     if (!iov) return -ENOMEM;
 
-    if (copy_from_user(iov, user, nr * sizeof(*iov))) {
+    if (get_user_words(iov, user, nr * 2)) {
         kfree(iov);
         return -EFAULT;
     }

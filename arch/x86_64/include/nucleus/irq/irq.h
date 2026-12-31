@@ -4,7 +4,8 @@
 #include <nucleus/kernel.h>
 #include <nucleus/arch/isr.h>
 
-#define IRQ_MAX 192
+// The vectors up to that of the timer, without the one for system calls
+#define IRQ_MAX (VECTOR_TIMER - VECTOR_APIC_BASE - 1)
 
 void irq_init(void);
 void irq_init_cpu(void);

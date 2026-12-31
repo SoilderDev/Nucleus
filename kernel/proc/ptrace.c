@@ -517,10 +517,11 @@ static i64 get_syscall_info(struct task_struct* child, u64 size, void* user) {
     struct ptrace_syscall_info info;
     interrupt_frame_t* regs = task_pt_regs(child);
     siginfo_t stop;
+    u64 args[6];
     usize actual = SYSCALL_INFO_HEADER;
 
     memset(&info, 0, sizeof(info));
-    info.arch = AUDIT_ARCH_X86_64;
+    info.arch = arch_syscall_args(child, args);
     info.instruction_pointer = regs->rip;
     info.stack_pointer = regs->rsp;
 
@@ -528,7 +529,7 @@ static i64 get_syscall_info(struct task_struct* child, u64 size, void* user) {
         if (child->ptrace_message == PTRACE_EVENTMSG_SYSCALL_ENTRY) {
             info.op = PTRACE_SYSCALL_INFO_ENTRY;
             info.entry.nr = regs->error;
-            arch_syscall_args(regs, info.entry.args);
+            arch_syscall_args(child, info.entry.args);
             actual += sizeof(info.entry);
         } else if (child->ptrace_message == PTRACE_EVENTMSG_SYSCALL_EXIT) {
             info.op = PTRACE_SYSCALL_INFO_EXIT;

@@ -27,6 +27,7 @@
 #define MXCSR_MASK_OFFSET   28
 
 extern void syscall_entry(void);
+extern void ia32_no_syscall(void);
 extern void ret_from_fork(void);
 extern struct task_struct* __switch_to_asm(struct task_struct* prev, u64* prev_sp, u64 next_sp);
 
@@ -63,6 +64,12 @@ void arch_init_cpu(void) {
     // it has to be part of the base.
     cpu_wrmsr(MSR_STAR, ((u64)(GDT_USER_DATA - 8) << 48) | ((u64)GDT_KERNEL_CODE << 32));
     cpu_wrmsr(MSR_LSTAR, (u64)syscall_entry);
+#ifdef CONFIG_IA32_EMULATION
+    // Without a vDSO, 32-bit programs only use int 0x80. On AMD, SYSCALL needs an entry
+    // all the same.
+    cpu_wrmsr(MSR_CSTAR, (u64)ia32_no_syscall);
+    cpu_wrmsr(MSR_SYSENTER_CS, 0);
+#endif
     cpu_wrmsr(MSR_FMASK, RFLAGS_TF | RFLAGS_IF | RFLAGS_DF | RFLAGS_NT | RFLAGS_RF | RFLAGS_AC);
 }
 
@@ -85,13 +92,127 @@ bool fpu_state_valid(const u8* state) {
     return !(*(const u32*)(state + MXCSR_OFFSET) & ~mxcsr_mask);
 }
 
+#ifdef CONFIG_IA32_EMULATION
+
+// A selector without a valid segment becomes 0
+extern void load_ds(u16 selector);
+extern void load_es(u16 selector);
+extern void load_fs(u16 selector);
+extern void load_gs(u16 selector);
+
+#define READ_SEGMENT(name)                                  \
+    ({                                                      \
+        u16 value_;                                         \
+        __asm__ volatile("mov %%" #name ", %0" : "=r"(value_)); \
+        value_;                                             \
+    })
+
+// Loading a selector is slow, and those of 64-bit programs are always 0
+static bool must_load(u16 now, u16 next) {
+    return now != next || (next && next != GDT_USER_DATA);
+}
+
+void arch_read_bases(void) {
+    struct thread_struct* t = &current->thread;
+    u16 fs = READ_SEGMENT(fs), gs = READ_SEGMENT(gs);
+
+    // Programs change the base when they load a segment
+    if (fs || t->fs)
+        t->fsbase = cpu_rdmsr(MSR_FS_BASE);
+    if (gs || t->gs)
+        t->gsbase = cpu_rdmsr(MSR_KERNEL_GS_BASE);
+
+    t->fs = fs;
+    t->gs = gs;
+}
+
+static void save_segments(void) {
+    current->thread.ds = READ_SEGMENT(ds);
+    current->thread.es = READ_SEGMENT(es);
+    arch_read_bases();
+}
+
+// With interrupts off
+static void restore_segments(cpu_t* cpu, struct thread_struct* t) {
+    memcpy(&cpu->gdt[GDT_TLS_FIRST], t->tls, sizeof(t->tls));
+
+    if (must_load(READ_SEGMENT(ds), t->ds))
+        load_ds(t->ds);
+    if (must_load(READ_SEGMENT(es), t->es))
+        load_es(t->es);
+    if (must_load(READ_SEGMENT(fs), t->fs))
+        load_fs(t->fs);
+
+    if (must_load(READ_SEGMENT(gs), t->gs)) {
+        load_gs(t->gs);
+        cpu_wrmsr(MSR_GS_BASE, (u64)cpu);
+    }
+}
+
+void arch_load_segments(void) {
+    struct thread_struct* t = &current->thread;
+
+    io_disable_interrupts();
+
+    // Here the segments decide about the bases, not the other way round
+    memcpy(&smp_this_cpu()->gdt[GDT_TLS_FIRST], t->tls, sizeof(t->tls));
+    load_ds(t->ds);
+    load_es(t->es);
+
+    if (t->fs || READ_SEGMENT(fs)) {
+        load_fs(t->fs);
+        t->fsbase = cpu_rdmsr(MSR_FS_BASE);
+    }
+
+    if (t->gs || READ_SEGMENT(gs)) {
+        cpu_t* cpu = smp_this_cpu();
+
+        load_gs(t->gs);
+        t->gsbase = cpu_rdmsr(MSR_GS_BASE);
+        cpu_wrmsr(MSR_GS_BASE, (u64)cpu);
+        cpu_wrmsr(MSR_KERNEL_GS_BASE, t->gsbase);
+    }
+
+    io_enable_interrupts();
+}
+
+#else
+static void save_segments(void) {}
+static void restore_segments(cpu_t* cpu, struct thread_struct* t) { (void)cpu, (void)t; }
+#endif
+
+void arch_save_state(void) {
+    fpu_save(current->thread.fpu);
+    save_segments();
+}
+
+// An explicit base goes without a segment
 void arch_set_fsbase(u64 base) {
+#ifdef CONFIG_IA32_EMULATION
+    current->thread.fs = 0;
+    load_fs(0);
+#endif
     current->thread.fsbase = base;
     cpu_wrmsr(MSR_FS_BASE, base);
 }
 
 // In the kernel, the user's GS base waits in KERNEL_GS_BASE for swapgs
 void arch_set_gsbase(u64 base) {
+#ifdef CONFIG_IA32_EMULATION
+    if (READ_SEGMENT(gs)) {
+        cpu_t* cpu = smp_this_cpu();
+        u64 flags;
+
+        __asm__ volatile("pushfq; popq %0; cli" : "=r"(flags) :: "memory");
+        load_gs(0);
+        cpu_wrmsr(MSR_GS_BASE, (u64)cpu);
+
+        if (flags & RFLAGS_IF)
+            io_enable_interrupts();
+    }
+
+    current->thread.gs = 0;
+#endif
     current->thread.gsbase = base;
     cpu_wrmsr(MSR_KERNEL_GS_BASE, base);
 }
@@ -121,7 +242,7 @@ void arch_switch_to(struct task_struct* prev, struct task_struct* next) {
     cpu_t* cpu = smp_this_cpu();
 
     if (!(prev->flags & PF_KTHREAD))
-        fpu_save(prev->thread.fpu);
+        arch_save_state();
 
     switch_mm(cpu, next->mm);
 
@@ -134,6 +255,7 @@ void arch_switch_to(struct task_struct* prev, struct task_struct* next) {
 
     if (!(next->flags & PF_KTHREAD)) {
         fpu_restore(next->thread.fpu);
+        restore_segments(cpu, &next->thread);
         cpu_wrmsr(MSR_FS_BASE, next->thread.fsbase);
         cpu_wrmsr(MSR_KERNEL_GS_BASE, next->thread.gsbase);
     }
@@ -157,12 +279,12 @@ void arch_setup_task(struct task_struct* task, int (*fn)(void*), void* arg) {
     task->thread.sp = (u64)sp;
 }
 
-void arch_start_thread(interrupt_frame_t* frame, u64 entry, u64 stack) {
+void arch_start_thread(interrupt_frame_t* frame, u64 entry, u64 stack, bool ia32) {
     memset(frame, 0, sizeof(*frame));
     frame->vector = VECTOR_SYSCALL;
     frame->error = ~0ULL;
     frame->rip = entry;
-    frame->cs = GDT_USER_CODE;
+    frame->cs = ia32 ? GDT_USER32_CODE : GDT_USER_CODE;
     frame->rflags = RFLAGS_IF | RFLAGS_FIXED;
     frame->rsp = stack;
     frame->ss = GDT_USER_DATA;
@@ -172,5 +294,10 @@ void arch_start_thread(interrupt_frame_t* frame, u64 entry, u64 stack) {
     fpu_restore(current->thread.fpu);
     arch_set_fsbase(0);
     arch_set_gsbase(0);
+#ifdef CONFIG_IA32_EMULATION
+    current->thread.ds = current->thread.es = ia32 ? GDT_USER_DATA : 0;
+    memset(current->thread.tls, 0, sizeof(current->thread.tls));
+    restore_segments(smp_this_cpu(), &current->thread);
+#endif
     io_enable_interrupts();
 }

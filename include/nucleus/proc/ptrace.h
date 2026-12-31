@@ -63,6 +63,7 @@
 
 // For seccomp and PTRACE_GET_SYSCALL_INFO: which numbers the system calls have
 #define AUDIT_ARCH_X86_64 0xC000003Eu
+#define AUDIT_ARCH_I386   0x40000003u
 
 // task->syscall_work
 #define SYSCALL_WORK_TRACE  1       // stop at both ends of a system call
@@ -100,6 +101,7 @@ void arch_get_regs(struct task_struct* task, u64 out[USER_REGS_SIZE / 8]);
 int arch_set_regs(struct task_struct* task, const u64* values, usize count);
 void arch_enable_step(struct task_struct* task);
 void arch_disable_step(struct task_struct* task);
-void arch_syscall_args(interrupt_frame_t* regs, u64 args[6]);
+// Returns AUDIT_ARCH_*, which tells what the system call numbers mean
+u32 arch_syscall_args(struct task_struct* task, u64 args[6]);
 
 #endif // _PTRACE_H

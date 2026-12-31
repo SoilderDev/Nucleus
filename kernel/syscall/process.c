@@ -139,7 +139,7 @@ SYSCALL_DEFINE4(wait4, pid_t, pid, int*, status, int, options, struct rusage*, u
 
     if (found <= 0) return found;
     if (status && put_user(result.status, status)) return -EFAULT;
-    if (user_usage && copy_to_user(user_usage, &usage, sizeof(usage))) return -EFAULT;
+    if (user_usage && put_user_words(user_usage, &usage, sizeof(usage) / sizeof(i64))) return -EFAULT;
 
     return found;
 }
@@ -177,7 +177,7 @@ SYSCALL_DEFINE5(waitid, int, type, pid_t, id, siginfo_t*, user_info, int, option
     if (found < 0) return found;
     if (!found && nonblock) return -EAGAIN;
 
-    if (found && user_usage && copy_to_user(user_usage, &usage, sizeof(usage))) return -EFAULT;
+    if (found && user_usage && put_user_words(user_usage, &usage, sizeof(usage) / sizeof(i64))) return -EFAULT;
 
     if (user_info) {
         siginfo_t info;
@@ -193,7 +193,7 @@ SYSCALL_DEFINE5(waitid, int, type, pid_t, id, siginfo_t*, user_info, int, option
                              result.code == CLD_CONTINUED ? SIGCONT : (result.status >> 8) & 0xFF;
         }
 
-        if (copy_to_user(user_info, &info, sizeof(info))) return -EFAULT;
+        if (put_siginfo(user_info, &info)) return -EFAULT;
     }
 
     return 0;
@@ -665,9 +665,10 @@ SYSCALL_DEFINE6(futex, u32*, uaddr, int, op, u32, val, const struct timespec*, t
 }
 
 SYSCALL_DEFINE2(set_robust_list, struct robust_list_head*, head, usize, size) {
-    if (size != sizeof(*head)) return -EINVAL;
+    if (size != (in_ia32_syscall() ? sizeof(*head) / 2 : sizeof(*head))) return -EINVAL;
 
     current->robust_list = head;
+    current->ia32_robust_list = in_ia32_syscall();
 
     return 0;
 }
@@ -682,7 +683,8 @@ SYSCALL_DEFINE3(get_robust_list, pid_t, pid, struct robust_list_head**, head, us
     put_task_struct(task);
 
     if (!allowed) return -EPERM;
-    if (put_user(sizeof(*list), size)) return -EFAULT;
 
-    return put_user(list, head);
+    usize bytes = in_ia32_syscall() ? sizeof(*list) / 2 : sizeof(*list);
+
+    return put_user_words(size, &bytes, 1) ?: put_user_words(head, &list, 1);
 }

@@ -234,6 +234,7 @@ struct task_struct {
     int* clear_child_tid;
     struct sem_undo_list* sem_undo; // NULL, or shared after CLONE_SYSVSEM
     struct robust_list_head* robust_list;
+    bool ia32_robust_list;          // its pointers have 4 bytes
     struct task_struct** vfork_done;
 
     u32 pagefault_disabled;
@@ -266,6 +267,15 @@ extern spinlock_t tasklist_lock;
 
 #define for_each_process(p) list_for_each_entry(p, &task_list, tasks)
 #define for_each_thread(p, t) list_for_each_entry(t, &(p)->signal->thread_head, thread_node)
+
+// The current system call came from 32-bit code: pointers and longs have 4 bytes
+static inline bool in_ia32_syscall(void) {
+#ifdef CONFIG_IA32_EMULATION
+    return current->thread.ia32_syscall;
+#else
+    return false;
+#endif
+}
 
 static inline interrupt_frame_t* task_pt_regs(struct task_struct* task) {
     return (interrupt_frame_t*)((u8*)task->stack + THREAD_SIZE) - 1;

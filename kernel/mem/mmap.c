@@ -48,6 +48,7 @@ struct mm_struct* mm_alloc(void) {
 
     mm->count = 1;
     mm->refs = 1;
+    mm->task_size = TASK_SIZE;
     mutex_init(&mm->mmap_lock);
     INIT_LIST_HEAD(&mm->mmap);
 
@@ -290,7 +291,7 @@ static u64 find_gap_below(struct mm_struct* mm, u64 length, u64 top) {
 }
 
 static u64 get_unmapped_area(struct mm_struct* mm, u64 hint, u64 length, u32 flags) {
-    u64 limit = flags & MAP_32BIT ? LOW_ADDRESS_END : TASK_SIZE;
+    u64 limit = flags & MAP_32BIT && mm->task_size > LOW_ADDRESS_END ? LOW_ADDRESS_END : mm->task_size;
 
     hint = page_align(hint);
 
@@ -299,11 +300,11 @@ static u64 get_unmapped_area(struct mm_struct* mm, u64 hint, u64 length, u32 fla
         return hint;
 
     if (flags & MAP_32BIT)
-        return find_gap_below(mm, length, LOW_ADDRESS_END);
+        return find_gap_below(mm, length, limit);
 
     u64 address = find_gap_below(mm, length, mm->mmap_base);
 
-    return address ? address : find_gap_below(mm, length, TASK_SIZE);
+    return address ? address : find_gap_below(mm, length, mm->task_size);
 }
 
 static u64 prot_to_vm(u32 prot) {
@@ -353,7 +354,7 @@ static i64 do_mmap(struct mm_struct* mm, struct file* file, u64 address, u64 len
     if (!length) return -EINVAL;
     if (type != MAP_SHARED && type != MAP_PRIVATE && type != MAP_SHARED_VALIDATE) return -EINVAL;
     if (offset & ~PAGE_MASK) return -EINVAL;
-    if (length > TASK_SIZE) return -ENOMEM;
+    if (length > mm->task_size) return -ENOMEM;
 
     length = page_align(length);
 
@@ -365,7 +366,7 @@ static i64 do_mmap(struct mm_struct* mm, struct file* file, u64 address, u64 len
 
     if (flags & MAP_FIXED) {
         if (address & ~PAGE_MASK) return -EINVAL;
-        if (address > TASK_SIZE - length || length > TASK_SIZE) return -ENOMEM;
+        if (address > mm->task_size - length || length > mm->task_size) return -ENOMEM;
         if (address < MMAP_MIN_ADDR) return -EPERM;
         if ((flags & MAP_FIXED_NOREPLACE) && range_used(mm, address, address + length)) return -EEXIST;
     } else {
@@ -487,7 +488,7 @@ i64 vm_mmap(struct mm_struct* mm, struct file* file, u64 address, u64 length,
 
 int vm_munmap(struct mm_struct* mm, u64 address, u64 length) {
     if ((address & ~PAGE_MASK) || !length) return -EINVAL;
-    if (length > TASK_SIZE || address > TASK_SIZE - length) return -EINVAL;
+    if (length > mm->task_size || address > mm->task_size - length) return -EINVAL;
 
     mutex_lock(&mm->mmap_lock);
     int result = do_munmap(mm, address, page_align(length));
@@ -574,7 +575,7 @@ int vm_mprotect(struct mm_struct* mm, u64 address, u64 length, u32 prot) {
 
     length = page_align(length);
 
-    if (!length || length > TASK_SIZE || address > TASK_SIZE - length) return -ENOMEM;
+    if (!length || length > mm->task_size || address > mm->task_size - length) return -ENOMEM;
 
     mutex_lock(&mm->mmap_lock);
     int result = do_mprotect(mm, address, address + length, prot);
@@ -587,7 +588,7 @@ static i64 do_mremap(struct mm_struct* mm, u64 address, u64 old_length, u64 new_
                      u32 flags, u64 new_address) {
     if (flags & MREMAP_FIXED) {
         if (new_address & ~PAGE_MASK) return -EINVAL;
-        if (new_length > TASK_SIZE || new_address > TASK_SIZE - new_length) return -EINVAL;
+        if (new_length > mm->task_size || new_address > mm->task_size - new_length) return -EINVAL;
         if (new_address < address + old_length && address < new_address + new_length) return -EINVAL;
         if (new_address < MMAP_MIN_ADDR) return -EPERM;
     }
@@ -610,7 +611,7 @@ static i64 do_mremap(struct mm_struct* mm, u64 address, u64 old_length, u64 new_
         // Grow in place if the pages behind the area are free
         u64 end = address + new_length;
 
-        if (address + old_length == vma->vm_end && end > address && end <= TASK_SIZE &&
+        if (address + old_length == vma->vm_end && end > address && end <= mm->task_size &&
             !range_used(mm, vma->vm_end, end)) {
             vma->vm_end = end;
             merge_around(mm, vma);
@@ -668,8 +669,8 @@ i64 vm_mremap(struct mm_struct* mm, u64 address, u64 old_length, u64 new_length,
     old_length = page_align(old_length);
     new_length = page_align(new_length);
 
-    if (!new_length || new_length > TASK_SIZE) return -EINVAL;
-    if (old_length > TASK_SIZE || address > TASK_SIZE - old_length) return -EINVAL;
+    if (!new_length || new_length > mm->task_size) return -EINVAL;
+    if (old_length > mm->task_size || address > mm->task_size - old_length) return -EINVAL;
 
     mutex_lock(&mm->mmap_lock);
     i64 result = do_mremap(mm, address, old_length, new_length, flags, new_address);
@@ -685,7 +686,7 @@ u64 vm_brk(struct mm_struct* mm, u64 brk) {
     u64 old_end = page_align(mm->brk);
     u64 new_end = page_align(brk);
 
-    if (brk >= mm->start_brk && brk < TASK_SIZE) {
+    if (brk >= mm->start_brk && brk < mm->task_size) {
         bool ok = true;
 
         if (new_end < old_end) {
@@ -842,6 +843,7 @@ struct mm_struct* dup_mm(struct mm_struct* old) {
 
     mutex_lock(&old->mmap_lock);
 
+    mm->task_size = old->task_size;
     mm->mmap_base = old->mmap_base;
     mm->start_brk = old->start_brk;
     mm->brk = old->brk;

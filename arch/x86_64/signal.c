@@ -8,6 +8,7 @@
 #include <nucleus/syscall.h>
 #include <nucleus/uaccess.h>
 #include <nucleus/unistd.h>
+#include "ia32.h"
 
 #define UC_SIGCONTEXT_SS  2
 #define UC_STRICT_RESTORE_SS 4
@@ -41,6 +42,36 @@ struct rt_sigframe {
 _Static_assert(sizeof(struct sigcontext) == 256, "bad sigcontext layout");
 _Static_assert(sizeof(struct rt_sigframe) == 440, "bad signal frame layout");
 
+int put_siginfo(siginfo_t* user, const siginfo_t* info) {
+#ifdef CONFIG_IA32_EMULATION
+    if (in_ia32_syscall()) {
+        siginfo32_t out;
+
+        siginfo_to_ia32(&out, info);
+
+        return copy_to_user(user, &out, sizeof(out)) ? -EFAULT : 0;
+    }
+#endif
+
+    return copy_to_user(user, info, sizeof(*info)) ? -EFAULT : 0;
+}
+
+int get_user_siginfo(siginfo_t* info, const siginfo_t* user) {
+#ifdef CONFIG_IA32_EMULATION
+    if (in_ia32_syscall()) {
+        siginfo32_t in;
+
+        if (copy_from_user(&in, user, sizeof(in))) return -EFAULT;
+
+        siginfo_from_ia32(info, &in);
+
+        return 0;
+    }
+#endif
+
+    return copy_from_user(info, user, sizeof(*info)) ? -EFAULT : 0;
+}
+
 static bool on_sig_stack(u64 sp) {
     return sp > current->sas_ss_sp && sp - current->sas_ss_sp <= current->sas_ss_size;
 }
@@ -52,6 +83,10 @@ static int sas_flags(u64 sp) {
 }
 
 bool arch_setup_signal_frame(struct ksignal* ksig, u64 saved_mask, interrupt_frame_t* regs) {
+#ifdef CONFIG_IA32_EMULATION
+    if (ksig->ka.sa_flags & SA_IA32_ABI) return ia32_setup_signal_frame(ksig, saved_mask, regs);
+#endif
+
     // x86_64 programs always supply the code that calls rt_sigreturn
     if (!(ksig->ka.sa_flags & SA_RESTORER)) return false;
 
@@ -183,8 +218,14 @@ static bool restore_frame(interrupt_frame_t* regs) {
     regs->rsp = sc->rsp;
     regs->rip = sc->rip;
     regs->rflags = (regs->rflags & ~RFLAGS_USER) | (sc->eflags & RFLAGS_USER);
+#ifdef CONFIG_IA32_EMULATION
+    // 32-bit code can have been interrupted, as Wine does
+    regs->cs = sc->cs | 3;
+    regs->ss = uc.uc_flags & UC_STRICT_RESTORE_SS ? sc->ss | 3 : GDT_USER_DATA;
+#else
     regs->cs = GDT_USER_CODE;
     regs->ss = GDT_USER_DATA;
+#endif
 
     // The return value of an interrupted system call must not be restarted
     regs->error = ~0ULL;
@@ -226,7 +267,7 @@ SYSCALL_DEFINE2(sigaltstack, const stack_t*, new_stack, stack_t*, old_stack) {
     if (new_stack) {
         stack_t stack;
 
-        if (copy_from_user(&stack, new_stack, sizeof(stack))) return -EFAULT;
+        if (get_user_words(&stack, new_stack, 3)) return -EFAULT;
         if (on_sig_stack(sp)) return -EPERM;
 
         u32 mode = stack.ss_flags & ~SS_AUTODISARM;
@@ -245,7 +286,7 @@ SYSCALL_DEFINE2(sigaltstack, const stack_t*, new_stack, stack_t*, old_stack) {
         current->sas_ss_flags = stack.ss_flags & SS_AUTODISARM;
     }
 
-    if (old_stack && copy_to_user(old_stack, &old, sizeof(old))) return -EFAULT;
+    if (old_stack && put_user_words(old_stack, &old, 3)) return -EFAULT;
 
     return 0;
 }
@@ -319,7 +360,7 @@ void do_signal(interrupt_frame_t* regs) {
             regs->rip -= 2;
             break;
         case ERESTART_RESTARTBLOCK:
-            regs->rax = __NR_restart_syscall;
+            regs->rax = in_ia32_syscall() ? 0 : __NR_restart_syscall;
             regs->rip -= 2;
             break;
         }

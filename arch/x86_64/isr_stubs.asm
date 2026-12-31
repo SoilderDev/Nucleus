@@ -2,15 +2,16 @@
 default rel
 
 extern isr_dispatch
+extern bad_iret
 global isr_stub_table
 
 section .text
 
-isr_common:
-    test qword [rsp + 24], 3
-    jz .entry
-    swapgs
-.entry:
+; Offsets in interrupt_frame_t
+FRAME_RIP equ 17 * 8
+FRAME_CS  equ 18 * 8
+
+%macro PUSH_REGS 0
     push rax
     push rbx
     push rcx
@@ -26,6 +27,24 @@ isr_common:
     push r13
     push r14
     push r15
+%endmacro
+
+; Swaps the GS bases if the frame at rsp belongs to user mode. IRETQ also has the base of
+; the user already when it faults.
+%macro SWAPGS_IF_USER 0
+    test qword [rsp + FRAME_CS], 3
+    jnz %%swap
+    lea rax, [isr_iret]
+    cmp [rsp + FRAME_RIP], rax
+    jne %%done
+%%swap:
+    swapgs
+%%done:
+%endmacro
+
+isr_common:
+    PUSH_REGS
+    SWAPGS_IF_USER
     cld
     mov rdi, rsp
     call isr_dispatch
@@ -33,6 +52,7 @@ isr_common:
 ; Leaves the kernel through the interrupt frame at rsp, with interrupts off
 global isr_return
 isr_return:
+    SWAPGS_IF_USER
     pop r15
     pop r14
     pop r13
@@ -48,12 +68,24 @@ isr_return:
     pop rcx
     pop rbx
     pop rax
-    test qword [rsp + 24], 3
-    jz .exit
-    swapgs
-.exit:
     add rsp, 16
+isr_iret:
     iretq
+
+; A program can have segments that IRETQ does not accept. The exception
+; comes back here, still with the frame for the user on the stack.
+isr_bad_iret:
+    push qword 0
+    push qword 13
+    PUSH_REGS
+    cld
+    mov rdi, rsp
+    call bad_iret
+    jmp isr_return
+
+section __ex_table progbits alloc noexec nowrite align=8
+    dq isr_iret, isr_bad_iret
+section .text
 
 %assign i 0
 %rep 256

@@ -2,6 +2,7 @@
 #include <nucleus/arch/arch.h>
 #include <nucleus/arch/gdt.h>
 #include <nucleus/arch/idt.h>
+#include <nucleus/arch/isr.h>
 
 typedef struct {
     u16 offset_low;
@@ -21,6 +22,7 @@ typedef struct {
 _Static_assert(sizeof(idt_entry_t) == 16, "bad idt layout");
 
 extern const u64 isr_stub_table[256];
+extern void ia32_syscall_entry(void);
 
 static idt_entry_t idt[256];
 
@@ -45,6 +47,10 @@ void idt_init(void) {
         // User programs may only raise breakpoints themselves
         idt_set(i, isr_stub_table[i], ist, i == 3 ? 0xEE : 0x8E);
     }
+
+#ifdef CONFIG_IA32_EMULATION
+    idt_set(VECTOR_IA32_SYSCALL, (u64)ia32_syscall_entry, 0, 0xEE);
+#endif
 }
 
 void idt_load(void) {

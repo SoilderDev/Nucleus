@@ -16,11 +16,11 @@
 #include <termios.h>
 #include <unistd.h>
 
-#define MAX_TESTS 32
+#define MAX_TESTS 48
 
 static int is_late(const char* name) {
     return !strcmp(name, "fs") || !strcmp(name, "sysfs") || !strcmp(name, "usb") ||
-           !strcmp(name, "media");
+           !strcmp(name, "media") || !strcmp(name, "ia32-dev"); // there is only one screen
 }
 
 // Returns how many failed, and adds the number of programs to `total`

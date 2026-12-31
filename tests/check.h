@@ -8,9 +8,32 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+// The numbers for 32-bit programs whose times have 64 bits
+#if defined(__i386__) && _TIME_BITS == 64
+#undef SYS_futex
+#undef SYS_timer_settime
+#undef SYS_timer_gettime
+#undef SYS_sched_rr_get_interval
+#undef SYS_semtimedop
+#undef SYS_clock_nanosleep
+#undef SYS_clock_gettime
+#undef SYS_ppoll
+#undef SYS_pselect6
+#define SYS_futex         SYS_futex_time64
+#define SYS_timer_settime SYS_timer_settime64
+#define SYS_timer_gettime SYS_timer_gettime64
+#define SYS_sched_rr_get_interval SYS_sched_rr_get_interval_time64
+#define SYS_semtimedop    SYS_semtimedop_time64
+#define SYS_clock_nanosleep SYS_clock_nanosleep_time64
+#define SYS_clock_gettime SYS_clock_gettime64
+#define SYS_ppoll         SYS_ppoll_time64
+#define SYS_pselect6      SYS_pselect6_time64
+#endif
 
 static int failures, checks;
 static const char* self;
