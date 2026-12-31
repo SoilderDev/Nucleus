@@ -43,7 +43,7 @@ Do this once, where the number enters or leaves the kernel.
 
 There are no namespaces for control groups and clocks, because Nucleus has no control groups.
 
-The links in `/proc/PID/ns` lead to files that keep a namespace alive, and that `setns` takes.
+The links in `/proc/PID/ns` lead to files that keep a namespace alive, and that `setns` takes. They can be mounted on another file, which keeps the namespace without a process, as `ip netns` does. `/proc/sys/user/max_user_namespaces` limits how many user namespaces each user may have, and with 0, there are no new ones.
 
 ### Mounts
 
