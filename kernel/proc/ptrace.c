@@ -4,6 +4,7 @@
 #include <nucleus/arch/cpu.h>
 #include <nucleus/mem/slab.h>
 #include <nucleus/proc/ptrace.h>
+#include <nucleus/proc/seccomp.h>
 #include <nucleus/proc/wait.h>
 #include <nucleus/syscall.h>
 #include <nucleus/uaccess.h>
@@ -13,7 +14,6 @@
 // system calls and other events, in TASK_TRACED. tasklist_lock protects who
 // traces whom, and siglock the state of a stop.
 
-#define AUDIT_ARCH_X86_64 0xC000003E
 #define PEEK_SHARED 1
 #define SYSCALL_INFO_HEADER 24
 
@@ -92,7 +92,7 @@ void ptrace_unlink(struct task_struct* child) {
 
     list_del(&child->ptrace_node);
     child->tracer = NULL;
-    child->syscall_work = 0;
+    __atomic_and_fetch(&child->syscall_work, ~SYSCALL_WORK_PTRACE, __ATOMIC_RELEASE);
     if (!sighand) return;
 
     u64 flags = lock_acquire_irqsave(&sighand->siglock);
@@ -264,7 +264,7 @@ i32 syscall_trace_enter(interrupt_frame_t* regs) {
         if ((work & SYSCALL_WORK_EMU) || fatal_signal_pending(current)) return -1;
     }
 
-    return regs->error;
+    return work & SYSCALL_WORK_SECCOMP ? seccomp_enter(regs) : (i32)regs->error;
 }
 
 void syscall_trace_exit(interrupt_frame_t* regs) {
@@ -370,7 +370,8 @@ static i64 resume(struct task_struct* child, u32 request, u64 sig) {
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
 
     if (child->state & __TASK_TRACED) {
-        child->syscall_work = work;
+        __atomic_and_fetch(&child->syscall_work, ~SYSCALL_WORK_PTRACE, __ATOMIC_RELEASE);
+        __atomic_or_fetch(&child->syscall_work, work, __ATOMIC_RELEASE);
         child->stop_report = sig;
         try_to_wake_up(child, __TASK_TRACED);
     }

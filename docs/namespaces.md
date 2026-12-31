@@ -1,6 +1,6 @@
 # Users, capabilities and namespaces
 
-`kernel/proc/cred.c`, `kernel/proc/nsproxy.c`, `kernel/proc/pid.c`, `kernel/fs/namespace.c`, `kernel/net/net_namespace.c`, `kernel/ipc/`, `kernel/syscall/cred.c`, `<nucleus/proc/cred.h>`, `<nucleus/proc/nsproxy.h>`
+`kernel/proc/cred.c`, `kernel/proc/nsproxy.c`, `kernel/proc/pid.c`, `kernel/proc/seccomp.c`, `kernel/fs/namespace.c`, `kernel/net/net_namespace.c`, `kernel/ipc/`, `kernel/syscall/cred.c`, `<nucleus/proc/cred.h>`, `<nucleus/proc/nsproxy.h>`
 
 This is what programs like Bubblewrap and Flatpak build their containers from. The calls and files are those of Linux.
 
@@ -84,3 +84,9 @@ A namespace ends when no socket and no task uses it any more. Its own work queue
 ## System V IPC
 
 `kernel/ipc/`, option `SYSVIPC`, has shared memory, semaphores and message queues. Objects are found by their key and stay until somebody removes them, so `ipcs` and `ipcrm` are worth a look after a crash. A segment of shared memory is a file in memory, of which `shmat` makes an ordinary mapping. `/proc/sysvipc` lists everything, and the limits are in `/proc/sys/kernel`.
+
+## Filters for system calls
+
+A program can give up system calls with `seccomp`. Its filters are classic BPF programs (`<nucleus/bpf.h>`, the same that sockets use) that see the number and the arguments, not what pointers lead to. All filters of a task run before each call, and the most severe answer counts. They go to children, stay over `execve`, and cannot be taken away.
+
+Every answer of Linux works, except `SECCOMP_RET_USER_NOTIF`, for which `SECCOMP_GET_ACTION_AVAIL` says so. An answer that nobody knows ends the process. Only tasks with filters pay for them: `SYSCALL_WORK_SECCOMP` in `task->syscall_work` sends them the slow way.

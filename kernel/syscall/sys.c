@@ -17,6 +17,8 @@
 #define PR_SET_DUMPABLE     4
 #define PR_SET_NAME         15
 #define PR_GET_NAME         16
+#define PR_GET_SECCOMP       21
+#define PR_SET_SECCOMP       22
 #define PR_SET_CHILD_SUBREAPER 36
 #define PR_GET_CHILD_SUBREAPER 37
 #define PR_SET_NO_NEW_PRIVS 38
@@ -319,6 +321,10 @@ SYSCALL_DEFINE5(prctl, int, option, u64, arg2, u64, arg3, u64, arg4, u64, arg5) 
     case PR_GET_NO_NEW_PRIVS:
         if (arg2 || arg3 || arg4 || arg5) return -EINVAL;
         return current->no_new_privs;
+    case PR_SET_SECCOMP:
+        return prctl_set_seccomp(arg2, (const void*)arg3);
+    case PR_GET_SECCOMP:
+        return current->seccomp.mode;
     case PR_SET_CHILD_SUBREAPER:
         current->signal->child_subreaper = arg2;
         return 0;

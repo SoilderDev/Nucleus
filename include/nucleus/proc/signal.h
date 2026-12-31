@@ -117,6 +117,13 @@ typedef struct {
         };
 
         void* si_addr;
+
+        struct {
+            void* si_call_addr;
+            i32 si_syscall;
+            u32 si_arch;
+        };
+
         u8 fill_[112];
     };
 } siginfo_t;

@@ -46,6 +46,7 @@
 #define PTRACE_EVENT_EXEC       4
 #define PTRACE_EVENT_VFORK_DONE 5
 #define PTRACE_EVENT_EXIT       6
+#define PTRACE_EVENT_SECCOMP    7
 #define PTRACE_EVENT_STOP       128
 
 // The option for an event is 1 << event
@@ -60,10 +61,15 @@
 #define PTRACE_SYSCALL_INFO_ENTRY 1
 #define PTRACE_SYSCALL_INFO_EXIT  2
 
+// For seccomp and PTRACE_GET_SYSCALL_INFO: which numbers the system calls have
+#define AUDIT_ARCH_X86_64 0xC000003Eu
+
 // task->syscall_work
 #define SYSCALL_WORK_TRACE  1       // stop at both ends of a system call
 #define SYSCALL_WORK_EMU    2       // stop before it, and do not run it
 #define SYSCALL_WORK_STEP   4       // report the step over it
+#define SYSCALL_WORK_SECCOMP 8      // there are filters
+#define SYSCALL_WORK_PTRACE 7       // those that a tracer sets
 
 // Stops the current task until the tracer continues it. siglock is held, but
 // released in between. Returns the signal that the tracer wants to deliver.

@@ -5,6 +5,7 @@
 #include <nucleus/arch/process.h>
 #include <nucleus/fs/vfs.h>
 #include <nucleus/mem/mm.h>
+#include <nucleus/proc/seccomp.h>
 #include <nucleus/proc/cred.h>
 #include <nucleus/proc/signal.h>
 #include <nucleus/time/timer.h>
@@ -207,6 +208,7 @@ struct task_struct {
     struct nsproxy* nsproxy;        // NULL once it has exited
     struct cred cred;
     bool no_new_privs;
+    struct seccomp seccomp;
     bool did_exec;
 
     struct signal_struct* signal;

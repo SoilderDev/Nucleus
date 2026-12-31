@@ -22,7 +22,7 @@ System calls use the x86_64 Linux ABI: the same numbers, registers, structures, 
 | Threads | `futex` `set_robust_list` `get_robust_list` |
 | Signals | `kill` `tkill` `tgkill` `rt_sigaction` `rt_sigprocmask` `rt_sigpending` `rt_sigtimedwait` `rt_sigsuspend` `rt_sigqueueinfo` `rt_tgsigqueueinfo` `rt_sigreturn` `sigaltstack` `pause` `restart_syscall` |
 | Users | `getuid` `geteuid` `getgid` `getegid` `setuid` `setgid` `setreuid` `setregid` `setresuid` `getresuid` `setresgid` `getresgid` `getgroups` `setgroups` `setfsuid` `setfsgid` `capget` `capset` |
-| [Namespaces](namespaces.md) | `unshare` `setns` |
+| [Namespaces and filters](namespaces.md) | `unshare` `setns` `seccomp` |
 | [System V IPC](namespaces.md#system-v-ipc) | `shmget` `shmat` `shmdt` `shmctl` `semget` `semop` `semtimedop` `semctl` `msgget` `msgsnd` `msgrcv` `msgctl` |
 | Time | `clock_gettime` `clock_settime` `clock_getres` `clock_nanosleep` `nanosleep` `gettimeofday` `settimeofday` `time` `getitimer` `setitimer` `alarm` |
 | Sockets | `socket` `socketpair` `bind` `connect` `listen` `accept` `accept4` `shutdown` `getsockname` `getpeername` `setsockopt` `getsockopt` `sendto` `recvfrom` `sendmsg` `recvmsg` `sendmmsg` `recvmmsg` |
@@ -69,6 +69,7 @@ tests/run.sh -enable-kvm -cpu host
 | `syscalls.c` | Files, memory, processes, signals, time. Built as static, static-PIE, dynamic PIE and dynamic non-PIE |
 | `ns.c` | [Capabilities and namespaces](namespaces.md), as user 0 and as anybody else |
 | `sysvipc.c` | [Shared memory, semaphores and message queues](namespaces.md#system-v-ipc) of System V |
+| `seccomp.c` | [Filters for system calls](namespaces.md#filters-for-system-calls) |
 | `net.c` | The [network](networking.md#testing) over `lo`. Runs in a network namespace of its own on your Linux |
 | `io.c` | UNIX and netlink sockets, `epoll`, `eventfd`, `signalfd`, `timerfd` |
 | `debug.c` | `ptrace` and access to other processes |

@@ -250,7 +250,12 @@ static int show_status(struct seq_file* m, struct task_struct* task) {
 
     seq_printf(m, "CapInh:\t%016llx\nCapPrm:\t%016llx\nCapEff:\t%016llx\nCapBnd:\t%016llx\nCapAmb:\t%016llx\n",
                cred.cap_inheritable, cred.cap_permitted, cred.cap_effective, cred.cap_bset, cred.cap_ambient);
-    seq_printf(m, "NoNewPrivs:\t%d\nSeccomp:\t0\n", task->no_new_privs);
+    flags = lock_acquire_irqsave(&tasklist_lock);
+
+    u32 filters = seccomp_filter_count(task);
+
+    lock_release_irqrestore(&tasklist_lock, flags);
+    seq_printf(m, "NoNewPrivs:\t%d\nSeccomp:\t%d\nSeccomp_filters:\t%u\n", task->no_new_privs, task->seccomp.mode, filters);
 
     u64 cpus = task->cpus_mask;
 

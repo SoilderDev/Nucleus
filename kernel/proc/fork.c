@@ -128,6 +128,7 @@ void put_task_struct(struct task_struct* task) {
 
     put_signal_struct(task->signal);
     put_user_ns(task->cred.user_ns);
+    put_seccomp(task);
     free_stack(task->stack);
     kmem_cache_free(task_cache, task);
 }
@@ -169,6 +170,7 @@ static struct task_struct* dup_task_struct(void) {
     task->stop_signal = 0;
     task->tracer = NULL;
     task->syscall_work = 0;
+    task->seccomp = (struct seccomp) { 0 };
     task->ptrace_options = 0;
     task->ptrace_seized = task->trap_stop = task->trap_notify = task->listening = false;
     task->stop_report = 0;
@@ -320,6 +322,10 @@ static int link_task(struct task_struct* task, struct kernel_clone_args* args) {
     }
 
     struct signal_struct* signal = task->signal;
+
+    // Under the lock, so that no new thread misses a filter for all of them
+    if (!args->fn)
+        copy_seccomp(task);
 
     // Its number keeps the namespace
     task->pid_ns = task->nsproxy->pid_ns;
