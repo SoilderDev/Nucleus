@@ -46,14 +46,18 @@ struct peek_siginfo_args {
 bool ptrace_may_access(struct task_struct* task, int mode) {
     struct cred* self = &current->cred;
     struct cred* cred = &task->cred;
-    uid_t uid = mode & PTRACE_MODE_FSCREDS ? self->euid : self->uid;
-    gid_t gid = mode & PTRACE_MODE_FSCREDS ? self->egid : self->gid;
+    uid_t uid = mode & PTRACE_MODE_FSCREDS ? self->fsuid : self->uid;
+    gid_t gid = mode & PTRACE_MODE_FSCREDS ? self->fsgid : self->gid;
 
-    if (task->tgid == current->tgid || capable()) return true;
+    if (task->tgid == current->tgid) return true;
+    if (ns_capable(cred->user_ns, CAP_SYS_PTRACE)) return true;
 
     if (uid != cred->euid || uid != cred->suid || uid != cred->uid || gid != cred->egid || gid != cred->sgid ||
         gid != cred->gid)
         return false;
+
+    // It may have more rights than its user
+    if (cred->user_ns != self->user_ns || (cred->cap_permitted & ~self->cap_permitted)) return false;
 
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
     bool dumpable = !task->mm || task->mm->dumpable;
@@ -212,7 +216,7 @@ int ptrace_notify(int code, u64 message) {
     info.si_signo = SIGTRAP;
     info.si_code = code;
     info.si_pid = current->pid;
-    info.si_uid = current->cred.uid;
+    info.si_uid = from_kuid_munged(current->cred.user_ns, current->cred.uid);
 
     u64 flags = lock_acquire_irqsave(&current->sighand->siglock);
     int sig = ptrace_stop(code, CLD_TRAPPED, message, &info);

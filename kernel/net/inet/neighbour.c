@@ -413,7 +413,7 @@ int arp_ioctl(u64 cmd, void* arg) {
     struct arpreq r;
 
     if (cmd < SIOCDARP || cmd > SIOCSARP) return -ENOIOCTLCMD;
-    if (cmd != SIOCGARP && !capable()) return -EPERM;
+    if (cmd != SIOCGARP && !capable(CAP_NET_ADMIN)) return -EPERM;
     if (copy_from_user(&r, arg, sizeof(r))) return -EFAULT;
     if (r.pa.sa_family != AF_INET) return -EPFNOSUPPORT;
 

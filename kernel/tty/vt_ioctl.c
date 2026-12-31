@@ -148,7 +148,7 @@ int vt_ioctl(struct tty_struct* tty, struct file* file, u32 cmd, void* arg) {
 
     struct vt* vt = tty->driver_data;
     u64 value = (u64)arg;
-    bool allowed = current->signal->tty == tty || capable();
+    bool allowed = current->signal->tty == tty || capable(CAP_SYS_TTY_CONFIG);
     struct vt_mode mode;
 
     switch (cmd) {

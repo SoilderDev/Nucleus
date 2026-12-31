@@ -268,7 +268,7 @@ static int check_master_permission(struct drm_file* file) {
     // given the file away
     if (file->was_master && file->pid == current->tgid) return 0;
 
-    return capable() ? 0 : -EACCES;
+    return capable(CAP_SYS_ADMIN) ? 0 : -EACCES;
 }
 
 int drm_setmaster_ioctl(struct drm_device* dev, void* data, struct drm_file* file) {
@@ -575,7 +575,7 @@ struct drm_file* drm_file_alloc(struct drm_device* dev, enum drm_minor_type type
     file->pid = current->tgid;
     file->uid = current->cred.euid;
     file->client_id = __atomic_add_fetch(&last_id, 1, __ATOMIC_RELAXED);
-    file->authenticated = capable();
+    file->authenticated = capable(CAP_SYS_ADMIN);
     file->event_space = EVENT_SPACE;
     INIT_LIST_HEAD(&file->node);
     INIT_LIST_HEAD(&file->fbs);

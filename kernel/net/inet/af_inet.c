@@ -152,7 +152,8 @@ static int inet_bind(struct socket* sock, const struct sockaddr* addr, socklen_t
         if (type != RTN_LOCAL && type != RTN_MULTICAST && type != RTN_BROADCAST && !inet->freebind) return -EADDRNOTAVAIL;
     }
 
-    if (port && ntohs(port) < net_sysctls.unprivileged_port_start && sk->type != SOCK_RAW && !capable()) return -EACCES;
+    if (port && ntohs(port) < net_sysctls.unprivileged_port_start && sk->type != SOCK_RAW &&
+        !capable(CAP_NET_BIND_SERVICE)) return -EACCES;
 
     lock_sock(sk);
 
@@ -448,7 +449,7 @@ static int inet_create(struct socket* sock, int protocol) {
     }
 
     if (!p) return type_known ? -EPROTONOSUPPORT : -ESOCKTNOSUPPORT;
-    if (p->privileged && !capable()) return -EPERM;
+    if (p->privileged && !capable(CAP_NET_RAW)) return -EPERM;
 
     sock->protocol = protocol ? protocol : p->protocol;
     sock->ops = &inet_ops;

@@ -294,7 +294,7 @@ static const struct drm_ioctl_desc* find_ioctl(const struct drm_device* dev, u32
 static int check_permission(struct drm_file* file, u32 flags) {
     bool render = file->minor == DRM_MINOR_RENDER;
 
-    if ((flags & DRM_ROOT_ONLY) && !capable()) return -EACCES;
+    if ((flags & DRM_ROOT_ONLY) && !capable(CAP_SYS_ADMIN)) return -EACCES;
     if ((flags & DRM_AUTH) && !render && !file->authenticated) return -EACCES;
     if ((flags & DRM_MASTER) && !drm_is_current_master(file)) return -EACCES;
 

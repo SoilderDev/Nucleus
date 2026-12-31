@@ -172,7 +172,7 @@ int do_timerfd_create(int clock, int flags) {
     bool alarm = clock == CLOCK_REALTIME_ALARM || clock == CLOCK_BOOTTIME_ALARM;
 
     if (clock != CLOCK_REALTIME && clock != CLOCK_MONOTONIC && clock != CLOCK_BOOTTIME && !alarm) return -EINVAL;
-    if (alarm && !capable()) return -EPERM;
+    if (alarm && !capable(CAP_WAKE_ALARM)) return -EPERM;
 
     struct timerfd* ctx = kzalloc(sizeof(*ctx));
     if (!ctx) return -ENOMEM;

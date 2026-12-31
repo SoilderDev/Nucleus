@@ -728,7 +728,7 @@ int devinet_ioctl(u64 cmd, void* arg) {
 
     bool set = cmd == SIOCSIFADDR || cmd == SIOCSIFDSTADDR || cmd == SIOCSIFBRDADDR || cmd == SIOCSIFNETMASK;
 
-    if (set && !capable()) return -EPERM;
+    if (set && !capable(CAP_NET_ADMIN)) return -EPERM;
     if (copy_from_user(&ifr, arg, sizeof(ifr))) return -EFAULT;
     if (set && ifr.addr.sin_family != AF_INET && ifr.addr.sin_family) return -EINVAL;
 
@@ -774,7 +774,7 @@ int inet6_ioctl(u64 cmd, void* arg) {
 
     if (cmd == SIOCADDRT || cmd == SIOCDELRT) return inet6_rt_ioctl(cmd, arg);
     if (cmd != SIOCSIFADDR && cmd != SIOCDIFADDR) return -ENOIOCTLCMD;
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_NET_ADMIN)) return -EPERM;
     if (copy_from_user(&ifr, arg, sizeof(ifr))) return -EFAULT;
     if (ifr.prefixlen > 128 || inet_addr_is_multicast(&ifr.addr)) return -EINVAL;
 

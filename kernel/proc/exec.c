@@ -153,7 +153,7 @@ static int remove_arg_zero(struct linux_binprm* bprm) {
 // Somebody without the rights of the new user must not control such a program
 static bool tracer_is_limited(void) {
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
-    bool limited = current->tracer && current->tracer->cred.euid;
+    bool limited = current->tracer && !cred_capable(&current->tracer->cred, current->cred.user_ns, CAP_SYS_PTRACE);
 
     lock_release_irqrestore(&tasklist_lock, flags);
 
@@ -211,7 +211,10 @@ static int prepare_file(struct linux_binprm* bprm, int dirfd, cstr path, bool no
     struct inode* inode = file->inode;
     struct cred* cred = &bprm->cred;
 
-    if (!(file->path.mnt->flags & MS_NOSUID) && !current->no_new_privs && !tracer_is_limited()) {
+    struct user_namespace* ns = cred->user_ns;
+    bool mapped = from_kuid(ns, inode->uid) != INVALID_ID && from_kgid(ns, inode->gid) != INVALID_ID;
+
+    if (mapped && !(file->path.mnt->flags & MS_NOSUID) && !current->no_new_privs && !tracer_is_limited()) {
         if (inode->mode & S_ISUID)
             cred->euid = inode->uid;
 
@@ -219,8 +222,11 @@ static int prepare_file(struct linux_binprm* bprm, int dirfd, cstr path, bool no
             cred->egid = inode->gid;
     }
 
-    cred->suid = cred->euid;
-    cred->sgid = cred->egid;
+    bool set_id = cred->euid != current->cred.euid || cred->egid != current->cred.egid;
+
+    cred->suid = cred->fsuid = cred->euid;
+    cred->sgid = cred->fsgid = cred->egid;
+    cred_exec(cred, &current->cred, set_id);
     bprm->secure = cred->euid != cred->uid || cred->egid != cred->gid;
 
     // What the user may not read must not be readable through the process
@@ -460,7 +466,7 @@ int begin_new_exec(struct linux_binprm* bprm) {
     current->sas_ss_flags = 0;
     current->set_child_tid = NULL;
     current->restart_block.fn = NULL;
-    current->cred = bprm->cred;
+    commit_creds(&bprm->cred);
 
     flush_signal_handlers(current, false);
     files_close_on_exec(current->files);

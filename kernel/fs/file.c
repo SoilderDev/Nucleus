@@ -29,6 +29,24 @@ struct file* alloc_file(struct inode* inode, const struct file_operations* fops,
     return file;
 }
 
+int pseudo_path(struct inode* inode, cstr name, struct path* out) {
+    char full[64];
+
+    snprintf(full, sizeof(full), "%s:[%llu]", name, inode->ino);
+
+    struct dentry* dentry = d_alloc(NULL, full, inode);
+
+    if (!dentry) {
+        iput(inode);
+        return -ENOMEM;
+    }
+
+    *out = (struct path) { &pseudo_mount, dentry };
+    __atomic_add_fetch(&pseudo_mount.count, 1, __ATOMIC_RELAXED);
+
+    return 0;
+}
+
 struct file* alloc_file_pseudo(struct inode* inode, const struct file_operations* fops, u32 flags, cstr name) {
     char full[VFS_NAME_MAX];
     struct file* file = alloc_file(inode, fops, flags);
@@ -1040,12 +1058,11 @@ int vfs_fallocate(int fd, int mode, off_t offset, off_t length) {
 }
 
 static int set_attributes(struct inode* inode, mode_t mode, uid_t uid, gid_t gid) {
-    const struct cred* cred = &current->cred;
+    bool owner = current->cred.fsuid == inode->uid;
 
-    if (cred->euid) {
-        if (cred->euid != inode->uid || uid != inode->uid) return -EPERM;
-        if (gid != inode->gid && !in_group(gid)) return -EPERM;
-    }
+    if (mode != inode->mode && !inode_owner_or_capable(inode)) return -EPERM;
+    if (uid != inode->uid && !capable_wrt_inode(inode, CAP_CHOWN)) return -EPERM;
+    if (gid != inode->gid && !(owner && in_group(gid)) && !capable_wrt_inode(inode, CAP_CHOWN)) return -EPERM;
 
     if (inode->flags & (S_APPEND | S_IMMUTABLE)) return -EPERM;
 
@@ -1163,11 +1180,9 @@ int vfs_fchown(int fd, uid_t uid, gid_t gid) {
 
 static int set_times(const struct path* path, i64 atime, i64 mtime, bool now) {
     struct inode* inode = path->dentry->inode;
-    uid_t uid = current->cred.euid;
-
     if (path->mnt && mnt_want_write(path)) return -EROFS;
 
-    if (uid && uid != inode->uid) {
+    if (!inode_owner_or_capable(inode)) {
         if (!now) return -EPERM;
         if (inode_permission(inode, MAY_WRITE)) return -EACCES;
     }
@@ -1218,8 +1233,13 @@ int vfs_accessat(int dirfd, cstr name, int mask, int flags) {
     struct cred saved = current->cred;
 
     if (!(flags & AT_EACCESS)) {
-        current->cred.euid = saved.uid;
-        current->cred.egid = saved.gid;
+        struct cred* cred = &current->cred;
+
+        cred->fsuid = saved.uid;
+        cred->fsgid = saved.gid;
+
+        if (!(cred->securebits & SECBIT_NO_SETUID_FIXUP))
+            cred->cap_effective = cred->uid == make_kuid(cred->user_ns, 0) ? cred->cap_permitted : 0;
     }
 
     vfs_lock_acquire();
@@ -1271,7 +1291,7 @@ static int change_directory(cstr name, bool root) {
 
     int result = path_lookup(&current->fs->pwd, name, true, &path);
 
-    if (!result && root && !capable())
+    if (!result && root && !ns_capable(current->cred.user_ns, CAP_SYS_CHROOT))
         result = -EPERM;
 
     if (!result)

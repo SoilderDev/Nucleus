@@ -289,8 +289,8 @@ int vfs_pipe(int fds[2], u32 flags) {
     struct inode* inode = new_inode(&pipefs, S_IFIFO | 0600);
     if (!inode) return -ENOMEM;
 
-    inode->uid = current->cred.euid;
-    inode->gid = current->cred.egid;
+    inode->uid = current->cred.fsuid;
+    inode->gid = current->cred.fsgid;
     inode->pipe = pipe_alloc();
 
     struct file* files[2] = { NULL, NULL };

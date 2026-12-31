@@ -25,8 +25,15 @@ struct task_struct* proc_get_task(struct inode* inode) {
 void proc_update_owner(struct inode* inode, struct task_struct* task) {
     bool visible = inode->mode == (S_IFDIR | 0555) || task_dumpable(task);
 
-    inode->uid = visible ? task->cred.euid : 0;
-    inode->gid = visible ? task->cred.egid : 0;
+    // User 0 of its namespace, or of ours if there is none yet
+    inode->uid = visible ? task->cred.euid : make_kuid(task->cred.user_ns, 0);
+    inode->gid = visible ? task->cred.egid : make_kgid(task->cred.user_ns, 0);
+
+    if (inode->uid == INVALID_ID)
+        inode->uid = 0;
+
+    if (inode->gid == INVALID_ID)
+        inode->gid = 0;
 }
 
 // Regular files
@@ -86,7 +93,7 @@ static int write_numbers(const struct proc_entry* entry, const char* text) {
     int numbers[4];
     int count = 0, wanted = entry->count ? entry->count : 1;
 
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_SYS_ADMIN)) return -EPERM;
 
     for (;;) {
         bool negative = false;

@@ -20,7 +20,7 @@
         struct net_device* dev = to_net_dev(d);                                                       \
         u32 value;                                                                                    \
         (void)attr;                                                                                   \
-        if (!capable()) return -EPERM;                                                                \
+        if (!capable(CAP_NET_ADMIN)) return -EPERM;                                                                \
         int error = kstrtou32(buf, 0, &value);                                                        \
         if (error) return error;                                                                      \
         rtnl_lock();                                                                                  \
@@ -131,7 +131,7 @@ static ssize_t ifalias_store(struct device* d, const struct device_attribute* at
 
     (void)attr;
 
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_NET_ADMIN)) return -EPERM;
     if (length && buf[length - 1] == '\n')
         length--;
     if (length > 255) return -EINVAL;

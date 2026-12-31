@@ -149,7 +149,7 @@ int tty_open_file(struct tty_struct* tty, struct file* file, bool console, bool 
     struct tty_file* tf = kmalloc(sizeof(*tf));
     if (!tf) return -ENOMEM;
 
-    int result = tty->exclusive && !capable() ? -EBUSY : 0;
+    int result = tty->exclusive && !capable(CAP_SYS_ADMIN) ? -EBUSY : 0;
 
     if (!result && tty->driver->ops->open)
         result = tty->driver->ops->open(tty);
@@ -393,7 +393,7 @@ void tty_drivers_show(struct seq_file* m) {
 }
 
 SYSCALL_DEFINE0(vhangup) {
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_SYS_TTY_CONFIG)) return -EPERM;
 
     struct tty_struct* tty = get_current_tty();
 

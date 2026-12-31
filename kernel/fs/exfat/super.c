@@ -383,8 +383,8 @@ static int fill_super(struct super_block* sb, cstr options) {
 
     sb->private_data = sbi;
     mutex_init(&sbi->lock);
-    sbi->uid = current->cred.euid;
-    sbi->gid = current->cred.egid;
+    sbi->uid = current->cred.fsuid;
+    sbi->gid = current->cred.fsgid;
     sbi->fmask = sbi->dmask = current->fs->umask;
     error = parse_options(sbi, options);
 

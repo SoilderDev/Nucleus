@@ -49,6 +49,7 @@ struct task_struct init_task = {
     .sighand = &init_sighand,
     .files = &init_files,
     .fs = &init_fs,
+    .nsproxy = &init_nsproxy,
     .run_node = LIST_HEAD_INIT(init_task.run_node),
     .pid_node = LIST_HEAD_INIT(init_task.pid_node),
     .tasks = LIST_HEAD_INIT(init_task.tasks),
@@ -58,6 +59,12 @@ struct task_struct init_task = {
     .ptrace_node = LIST_HEAD_INIT(init_task.ptrace_node),
     .pending = { LIST_HEAD_INIT(init_task.pending.queue), 0 },
     .saved_sigmask = 0,
+    .cred = {
+        .cap_permitted = CAP_FULL,
+        .cap_effective = CAP_FULL,
+        .cap_bset = CAP_FULL,
+        .user_ns = &init_user_ns,
+    },
     .sas_ss_flags = 0,
 };
 
@@ -118,6 +125,7 @@ void put_task_struct(struct task_struct* task) {
     if (__atomic_sub_fetch(&task->usage, 1, __ATOMIC_ACQ_REL)) return;
 
     put_signal_struct(task->signal);
+    put_user_ns(task->cred.user_ns);
     free_stack(task->stack);
     kmem_cache_free(task_cache, task);
 }
@@ -257,7 +265,9 @@ static struct signal_struct* copy_signal(u64 flags) {
 u64 total_forks = 0;                // protected by tasklist_lock
 
 static int check_clone_flags(u64 flags) {
-    if (flags & (CLONE_NAMESPACES | CLONE_PIDFD)) return -EINVAL;
+    if (flags & (CLONE_NEWCGROUP | CLONE_NEWNS | CLONE_NEWIPC | CLONE_NEWPID | CLONE_NEWNET | CLONE_PIDFD)) return -EINVAL;
+    if ((flags & (CLONE_NEWNS | CLONE_NEWUSER)) && (flags & CLONE_FS)) return -EINVAL;
+    if ((flags & (CLONE_NEWUSER | CLONE_NEWPID)) && (flags & (CLONE_THREAD | CLONE_PARENT))) return -EINVAL;
     if ((flags & CLONE_THREAD) && !(flags & CLONE_SIGHAND)) return -EINVAL;
     if ((flags & CLONE_SIGHAND) && !(flags & CLONE_VM)) return -EINVAL;
     if ((flags & CLONE_SIGHAND) && (flags & CLONE_CLEAR_SIGHAND)) return -EINVAL;
@@ -292,7 +302,7 @@ static int link_task(struct task_struct* task, struct kernel_clone_args* args) {
     // first, and start over
     if (signal_pending(current) && !(current->flags & PF_KTHREAD))
         result = -ERESTARTNOINTR;
-    else if (!capable() && count_processes(current->cred.uid) >= rlimit(RLIMIT_NPROC))
+    else if (!capable(CAP_SYS_RESOURCE) && !capable(CAP_SYS_ADMIN) && count_processes(current->cred.uid) >= rlimit(RLIMIT_NPROC))
         result = -EAGAIN;
     else
         result = task->pid = alloc_pid();
@@ -385,10 +395,6 @@ static struct task_struct* copy_process(struct kernel_clone_args* args) {
     struct task_struct* task = dup_task_struct();
     if (!task) return (struct task_struct*)(i64)-ENOMEM;
 
-    result = -ENOMEM;
-    task->stack = alloc_stack();
-    if (!task->stack) goto fail;
-
     if (args->fn) {
         task->flags |= PF_KTHREAD;
         task->cred = init_task.cred;
@@ -396,6 +402,33 @@ static struct task_struct* copy_process(struct kernel_clone_args* args) {
         task->nice = 0;
         set_task_comm(task, args->name);
     }
+
+    // Whatever happens next, put_task_struct() drops this
+    get_user_ns(task->cred.user_ns);
+
+    if (flags & CLONE_NEWUSER) {
+        struct user_namespace* ns = create_user_ns(&current->cred);
+
+        if (IS_ERR(ns)) {
+            result = PTR_ERR(ns);
+            task->nsproxy = NULL;
+            goto fail;
+        }
+
+        put_user_ns(task->cred.user_ns);
+        cred_enter_user_ns(&task->cred, ns);
+    }
+
+    if (args->fn)
+        task->nsproxy = &init_nsproxy;
+
+    result = copy_namespaces(flags, task);
+    if (result < 0) goto fail;
+
+    result = -ENOMEM;
+
+    task->stack = alloc_stack();
+    if (!task->stack) goto fail;
 
     task->cpus_mask = args->cpu >= 0 ? 1ULL << args->cpu :
                       args->fn || (current->flags & PF_IDLE) ? ~0ULL : current->cpus_mask;
@@ -481,6 +514,7 @@ fail:
     put_files(task->files);
     put_fs(task->fs);
     put_sighand(task->sighand);
+    put_nsproxy(task->nsproxy);
     task->usage = 1;
     put_task_struct(task);
 

@@ -126,7 +126,7 @@ SYSCALL_DEFINE2(clock_settime, int, clock, const struct timespec*, user) {
 
     int error = get_timespec_ns(user, &ns);
     if (error) return error;
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_SYS_TIME)) return -EPERM;
 
     ktime_set_real_ns(ns);
 
@@ -151,7 +151,7 @@ SYSCALL_DEFINE2(settimeofday, const struct timeval*, user, const void*, zone) {
     if (user && copy_from_user(&tv, user, sizeof(tv))) return -EFAULT;
     if (user && (tv.tv_sec < 0 || tv.tv_usec < 0 || tv.tv_usec >= 1000000 ||
                  tv.tv_sec >= INT64_MAX / NSEC_PER_SEC)) return -EINVAL;
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_SYS_TIME)) return -EPERM;
 
     if (user)
         ktime_set_real_ns(tv.tv_sec * NSEC_PER_SEC + tv.tv_usec * NSEC_PER_USEC);

@@ -294,7 +294,7 @@ void drm_fb_close_file(struct drm_file* file) {
 int drm_mode_getfb2_ioctl(struct drm_device* dev, void* data, struct drm_file* file) {
     struct drm_mode_fb_cmd2* args = data;
     struct drm_framebuffer* fb = find_fb(dev, args->fb_id);
-    bool allowed = drm_is_current_master(file) || capable();
+    bool allowed = drm_is_current_master(file) || capable(CAP_SYS_ADMIN);
     int error = 0;
 
     if (!fb) return -ENOENT;
@@ -357,7 +357,7 @@ int drm_mode_getfb(struct drm_device* dev, void* data, struct drm_file* file) {
         args->handle = 0;
 
         // Others must not see what is on the screen
-        if (drm_is_current_master(file) || capable())
+        if (drm_is_current_master(file) || capable(CAP_SYS_ADMIN))
             error = drm_gem_handle_create(file, fb->obj[0], &args->handle);
     }
 

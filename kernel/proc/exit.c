@@ -312,6 +312,7 @@ void do_exit(int code) {
 
     task_set_files(NULL);
     task_set_fs(NULL);
+    switch_task_namespaces(NULL);
 
     if (group_dead)
         disassociate_ctty(true);
@@ -404,7 +405,7 @@ static bool wait_task(struct task_struct* p, int options, struct wait_result* ou
         traced = true;
 
     out->pid = p->pid;
-    out->uid = p->cred.uid;
+    out->uid = from_kuid_munged(current->cred.user_ns, p->cred.uid);
 
     if (p->exit_state == EXIT_ZOMBIE && !delayed && (traced || !p->tracer)) {
         if (!(options & WEXITED)) return false;

@@ -10,7 +10,7 @@
 bool in_group(gid_t gid) {
     const struct cred* cred = &current->cred;
 
-    if (cred->egid == gid) return true;
+    if (cred->fsgid == gid) return true;
 
     for (u32 i = 0; i < cred->ngroups; i++) {
         if (cred->groups[i] == gid)
@@ -23,31 +23,35 @@ bool in_group(gid_t gid) {
 int inode_permission(struct inode* inode, int mask) {
     if (inode->i_op && inode->i_op->permission) return inode->i_op->permission(inode, mask);
 
-    uid_t uid = current->cred.euid;
     mode_t bits = inode->mode;
 
     if ((mask & MAY_WRITE) && (inode->flags & S_IMMUTABLE)) return -EPERM;
 
-    // User 0 may do anything, except run a file nobody may run
-    if (!uid) {
-        bool runnable = S_ISDIR(bits) || (bits & 0111);
-
-        return (mask & MAY_EXEC) && !runnable ? -EACCES : 0;
-    }
-
-    if (uid == inode->uid)
+    if (current->cred.fsuid == inode->uid)
         bits >>= 6;
     else if (in_group(inode->gid))
         bits >>= 3;
 
-    return (bits & mask) == (mode_t)mask ? 0 : -EACCES;
+    if ((bits & mask) == (mode_t)mask) return 0;
+
+    // Some may do anything, except run a file nobody may run
+    bool runnable = S_ISDIR(inode->mode) || (inode->mode & 0111);
+
+    if ((!(mask & MAY_EXEC) || runnable) && capable_wrt_inode(inode, CAP_DAC_OVERRIDE)) return 0;
+
+    // Or at least look at it
+    if (!(mask & MAY_WRITE) && (S_ISDIR(inode->mode) || !(mask & MAY_EXEC)) &&
+        capable_wrt_inode(inode, CAP_DAC_READ_SEARCH))
+        return 0;
+
+    return -EACCES;
 }
 
 // In a directory with the sticky bit, only owners may remove or rename a file
 static bool is_sticky(struct inode* dir, struct inode* inode) {
-    uid_t uid = current->cred.euid;
+    uid_t uid = current->cred.fsuid;
 
-    return (dir->mode & S_ISVTX) && uid && uid != inode->uid && uid != dir->uid;
+    return (dir->mode & S_ISVTX) && uid != inode->uid && uid != dir->uid && !capable_wrt_inode(inode, CAP_FOWNER);
 }
 
 // Whether the entry of a directory can go away or get another name
@@ -70,8 +74,8 @@ static void touch_inode(struct inode* inode) {
 void inode_init_owner(struct inode* inode, struct inode* dir) {
     bool from_dir = (dir->mode & S_ISGID) || (dir->sb->flags & SB_DIR_GROUP);
 
-    inode->uid = current->cred.euid;
-    inode->gid = from_dir ? dir->gid : current->cred.egid;
+    inode->uid = current->cred.fsuid;
+    inode->gid = from_dir ? dir->gid : current->cred.fsgid;
 
     // Directories pass this rule on to those inside
     if ((dir->mode & S_ISGID) && S_ISDIR(inode->mode))
@@ -394,7 +398,7 @@ int vfs_mknodat(int dirfd, cstr path, mode_t mode, dev_t dev) {
     if (type == S_IFDIR) return -EPERM;
     if (type != S_IFREG && type != S_IFCHR && type != S_IFBLK && type != S_IFIFO && type != S_IFSOCK)
         return -EINVAL;
-    if ((type == S_IFCHR || type == S_IFBLK) && !capable()) return -EPERM;
+    if ((type == S_IFCHR || type == S_IFBLK) && !capable(CAP_MKNOD)) return -EPERM;
 
     return create_at(dirfd, path, type | (mode & 07777 & ~current->fs->umask), dev, NULL);
 }

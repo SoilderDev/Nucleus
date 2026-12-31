@@ -188,8 +188,8 @@ static int simulate_input(struct tty_struct* tty, u8* arg) {
 
     // Otherwise a program started with su could type commands into the terminal of the
     // user who started it
-    if (!tty_legacy_tiocsti && !capable()) return -EIO;
-    if (current->signal->tty != tty && !capable()) return -EPERM;
+    if (!tty_legacy_tiocsti && !capable(CAP_SYS_ADMIN)) return -EIO;
+    if (current->signal->tty != tty && !capable(CAP_SYS_ADMIN)) return -EPERM;
     if (get_user(c, arg)) return -EFAULT;
 
     tty_receive(tty, &c, 1);
@@ -280,7 +280,7 @@ int tty_ioctl(struct file* file, u64 cmd, void* arg) {
     case TIOCGDEV:
         return put_user(encode_dev(real->devt), (u32*)arg);
     case TIOCVHANGUP:
-        if (!capable()) return -EPERM;
+        if (!capable(CAP_SYS_ADMIN)) return -EPERM;
 
         tty_hangup(tty);
         return 0;

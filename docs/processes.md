@@ -89,7 +89,7 @@ When a page fault finds no free memory, `out_of_memory` (`kernel/mem/oom.c`) kil
 ## Limitations
 
 - Only SSE state is saved. AVX is not enabled, and programs that use it without checking CPUID crash.
-- There are no core dumps, namespaces, pidfds, cgroups or capabilities; user 0 may do everything.
+- There are no core dumps, pidfds or cgroups. [Namespaces](namespaces.md) has what containers need.
 - Real-time scheduling policies are refused with `-EPERM`.
 - Priority-inheritance futexes are not implemented.
 - `RLIMIT_NOFILE`, `RLIMIT_NPROC` and `RLIMIT_STACK` are enforced. The other limits are only stored.

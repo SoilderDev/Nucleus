@@ -18,7 +18,7 @@ static void show_uts(struct seq_file* m, enum uts_name which) {
 }
 
 static int write_uts(char* text, enum uts_name which) {
-    if (!capable()) return -EPERM;
+    if (!ns_capable(current->nsproxy->uts_ns->user_ns, CAP_SYS_ADMIN)) return -EPERM;
 
     usize length = 0;
 
@@ -105,7 +105,7 @@ static int write_legacy_tiocsti(struct task_struct* task, char* text, usize size
     (void)task;
     (void)size;
 
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_SYS_ADMIN)) return -EPERM;
     if ((text[0] != '0' && text[0] != '1') || (text[1] && text[1] != '\n')) return -EINVAL;
 
     tty_legacy_tiocsti = text[0] == '1';

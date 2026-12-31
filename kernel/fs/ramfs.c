@@ -524,8 +524,8 @@ struct file* memfd_file(cstr name, mode_t mode, u32 seals) {
     if (!inode) return NULL;
 
     inode->nlink = 0;
-    inode->uid = current->cred.euid;
-    inode->gid = current->cred.egid;
+    inode->uid = current->cred.fsuid;
+    inode->gid = current->cred.fsgid;
     ((ramfs_data_t*)inode->private_data)->seals = seals;
     snprintf(full, sizeof(full), "/memfd:%.200s (deleted)", name);
 

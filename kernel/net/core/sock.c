@@ -90,7 +90,7 @@ int sock_put_option(void* value, socklen_t* len, const void* data, socklen_t siz
 
 static int bind_to_device(struct sock* sk, int ifindex) {
     // Only a privileged program can change what is set already
-    if (sk->bound_dev_if && !capable()) return -EPERM;
+    if (sk->bound_dev_if && !capable(CAP_NET_RAW)) return -EPERM;
     if (ifindex < 0) return -EINVAL;
     if (ifindex && !__dev_get_by_index(ifindex)) return -ENODEV;
 
@@ -132,7 +132,7 @@ int sock_common_setsockopt(struct sock* sk, int name, const void* value, socklen
         sk->timestamp_ns = number;
         return 0;
     case SO_MARK:
-        if (!capable()) return -EPERM;
+        if (!capable(CAP_NET_ADMIN)) return -EPERM;
         sk->mark = number;
         return 0;
     case SO_NO_CHECK:

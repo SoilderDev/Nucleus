@@ -14,6 +14,7 @@
 | [Sockets](sockets.md) | UNIX and netlink sockets, adding a protocol family |
 | [Networking](networking.md) | IPv4 and IPv6, interfaces, drivers for network cards, virtio |
 | [Processes and scheduling](processes.md) | Running programs, ELF loader, scheduler, signals, `ptrace` |
+| [Users, capabilities and namespaces](namespaces.md) | Credentials, ids, `unshare`, `setns` |
 | [System calls](syscalls.md) | Linux compatibility, adding and testing calls |
 | [Devices](devices.md) | Adding drivers and options, driver model, character, misc and PCI devices |
 | [Block devices](block.md) | Disks, partitions, the page cache, the ATA and NVMe drivers |

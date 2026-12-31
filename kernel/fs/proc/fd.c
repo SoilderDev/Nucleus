@@ -166,11 +166,9 @@ static int fd_iterate(struct file* dir, struct dirent* out) {
 static int fd_permission(struct inode* inode, int mask) {
     if (PROC_I(inode)->pid == current->tgid || PROC_I(inode)->pid == current->pid) return 0;
 
-    uid_t uid = current->cred.euid;
+    if (capable_wrt_inode(inode, CAP_DAC_OVERRIDE)) return 0;
 
-    if (!uid) return 0;
-
-    mode_t bits = uid == inode->uid ? inode->mode >> 6 : in_group(inode->gid) ? inode->mode >> 3 : inode->mode;
+    mode_t bits = current->cred.fsuid == inode->uid ? inode->mode >> 6 : in_group(inode->gid) ? inode->mode >> 3 : inode->mode;
 
     return (bits & mask) == (mode_t)mask ? 0 : -EACCES;
 }

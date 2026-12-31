@@ -156,6 +156,7 @@ static int show_status(struct seq_file* m, struct task_struct* task) {
     struct mm_struct* mm = get_task_mm(task);
     struct files_struct* files = get_task_files(task);
     struct fs_struct* fs = get_task_fs(task);
+    struct user_namespace* ns = current->cred.user_ns;
     struct cred cred;
     sigset_t pending, shared, blocked, ignored = 0, caught = 0;
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
@@ -191,12 +192,14 @@ static int show_status(struct seq_file* m, struct task_struct* task) {
 
     seq_printf(m, "State:\t%s\n", state_name(state_letter(task)));
     seq_printf(m, "Tgid:\t%d\nNgid:\t0\nPid:\t%d\nPPid:\t%d\nTracerPid:\t%d\n", task->tgid, task->pid, parent, tracer);
-    seq_printf(m, "Uid:\t%u\t%u\t%u\t%u\n", cred.uid, cred.euid, cred.suid, cred.euid);
-    seq_printf(m, "Gid:\t%u\t%u\t%u\t%u\n", cred.gid, cred.egid, cred.sgid, cred.egid);
+    seq_printf(m, "Uid:\t%u\t%u\t%u\t%u\n", from_kuid_munged(ns, cred.uid), from_kuid_munged(ns, cred.euid),
+               from_kuid_munged(ns, cred.suid), from_kuid_munged(ns, cred.fsuid));
+    seq_printf(m, "Gid:\t%u\t%u\t%u\t%u\n", from_kgid_munged(ns, cred.gid), from_kgid_munged(ns, cred.egid),
+               from_kgid_munged(ns, cred.sgid), from_kgid_munged(ns, cred.fsgid));
     seq_printf(m, "FDSize:\t%d\nGroups:\t", files ? VFS_MAX_FDS : 0);
 
     for (u32 i = 0; i < cred.ngroups; i++)
-        seq_printf(m, "%u ", cred.groups[i]);
+        seq_printf(m, "%u ", from_kgid_munged(ns, cred.groups[i]));
 
     seq_printf(m, "\nNStgid:\t%d\nNSpid:\t%d\nNSpgid:\t%d\nNSsid:\t%d\n", task->tgid, task->pid, pgrp, session);
     seq_printf(m, "Kthread:\t%d\n", task->flags & PF_KTHREAD ? 1 : 0);
@@ -216,11 +219,8 @@ static int show_status(struct seq_file* m, struct task_struct* task) {
     seq_printf(m, "SigPnd:\t%016llx\nShdPnd:\t%016llx\nSigBlk:\t%016llx\nSigIgn:\t%016llx\nSigCgt:\t%016llx\n",
                pending, shared, blocked, ignored, caught);
 
-    // There are no capabilities: user 0 has all of them
-    u64 caps = cred.euid ? 0 : 0x1FFFFFFFFFFULL;
-
-    seq_printf(m, "CapInh:\t%016llx\nCapPrm:\t%016llx\nCapEff:\t%016llx\nCapBnd:\t%016llx\nCapAmb:\t%016llx\n", 0ULL,
-               caps, caps, 0x1FFFFFFFFFFULL, 0ULL);
+    seq_printf(m, "CapInh:\t%016llx\nCapPrm:\t%016llx\nCapEff:\t%016llx\nCapBnd:\t%016llx\nCapAmb:\t%016llx\n",
+               cred.cap_inheritable, cred.cap_permitted, cred.cap_effective, cred.cap_bset, cred.cap_ambient);
     seq_printf(m, "NoNewPrivs:\t%d\nSeccomp:\t0\n", task->no_new_privs);
 
     u64 cpus = task->cpus_mask;
@@ -233,6 +233,42 @@ static int show_status(struct seq_file* m, struct task_struct* task) {
         put_files(files);
 
     return 0;
+}
+
+static int show_uid_map(struct seq_file* m, struct task_struct* task) {
+    show_id_map(m, task, false);
+
+    return 0;
+}
+
+static int show_gid_map(struct seq_file* m, struct task_struct* task) {
+    show_id_map(m, task, true);
+
+    return 0;
+}
+
+static int write_uid_map(struct task_struct* task, char* text, usize size) {
+    (void)size;
+
+    return write_id_map(task, text, false);
+}
+
+static int write_gid_map(struct task_struct* task, char* text, usize size) {
+    (void)size;
+
+    return write_id_map(task, text, true);
+}
+
+static int show_setgroups(struct seq_file* m, struct task_struct* task) {
+    seq_puts(m, task->cred.user_ns->setgroups_denied ? "deny\n" : "allow\n");
+
+    return 0;
+}
+
+static int set_setgroups(struct task_struct* task, char* text, usize size) {
+    (void)size;
+
+    return write_setgroups(task, text);
 }
 
 // The fields are explained in proc_pid_stat(5)
@@ -413,7 +449,7 @@ static int write_oom_score_adj(struct task_struct* task, char* text, usize size)
         value = -value;
 
     // Only user 0 may make a process safer
-    if (value < task->signal->oom_score_adj && !capable()) return -EACCES;
+    if (value < task->signal->oom_score_adj && !capable(CAP_SYS_RESOURCE)) return -EACCES;
 
     task->signal->oom_score_adj = value;
 
@@ -729,6 +765,26 @@ static int exe_link(struct task_struct* task, int fd, struct path* out) {
     return found ? 0 : -ENOENT;
 }
 
+// Namespaces
+
+static int user_ns_link(struct task_struct* task, int fd, struct path* out) {
+    (void)fd;
+
+    return ns_get_path(task, CLONE_NEWUSER, out);
+}
+
+static int uts_ns_link(struct task_struct* task, int fd, struct path* out) {
+    (void)fd;
+
+    return ns_get_path(task, CLONE_NEWUTS, out);
+}
+
+static const struct proc_entry ns_table[] = {
+    { .name = "user", .mode = S_IFLNK | 0777, .get_link = user_ns_link },
+    { .name = "uts", .mode = S_IFLNK | 0777, .get_link = uts_ns_link },
+    { 0 },
+};
+
 // Threads
 
 static struct task_struct* get_thread(struct inode* dir, pid_t tid) {
@@ -831,20 +887,24 @@ static const struct proc_entry net_table[] = {
     { .name = "exe", .mode = S_IFLNK | 0777, .get_link = exe_link }, \
     { .name = "fd", .mode = S_IFDIR | 0500, .iops = &proc_fd_iops, .fops = &proc_fd_fops }, \
     { .name = "fdinfo", .mode = S_IFDIR | 0555, .iops = &proc_fdinfo_iops, .fops = &proc_fdinfo_fops }, \
+    { .name = "gid_map", .mode = S_IFREG | 0644, .show_task = show_gid_map, .write = write_gid_map }, \
     { .name = "limits", .mode = S_IFREG | 0444, .show_task = show_limits }, \
     { .name = "maps", .mode = S_IFREG | 0444, .show_task = show_maps, .is_private = true }, \
     { .name = "mem", .mode = S_IFREG | 0600, .fops = &mem_fops }, \
     { .name = "mountinfo", .mode = S_IFREG | 0444, .show_task = show_mountinfo }, \
     { .name = "mounts", .mode = S_IFREG | 0444, .show_task = show_mounts }, \
     { .name = "net", .mode = S_IFDIR | 0555, .children = net_table }, \
+    { .name = "ns", .mode = S_IFDIR | 0511, .children = ns_table }, \
     { .name = "oom_score", .mode = S_IFREG | 0444, .show_task = show_oom_score }, \
     { .name = "oom_score_adj", .mode = S_IFREG | 0644, .show_task = show_oom_score_adj, \
       .write = write_oom_score_adj }, \
     { .name = "personality", .mode = S_IFREG | 0400, .show_task = show_personality, .is_private = true }, \
     { .name = "root", .mode = S_IFLNK | 0777, .get_link = root_link }, \
+    { .name = "setgroups", .mode = S_IFREG | 0644, .show_task = show_setgroups, .write = set_setgroups }, \
     { .name = "statm", .mode = S_IFREG | 0444, .show_task = show_statm }, \
     { .name = "status", .mode = S_IFREG | 0444, .show_task = show_status }, \
     { .name = "syscall", .mode = S_IFREG | 0400, .show_task = show_syscall, .is_private = true }, \
+    { .name = "uid_map", .mode = S_IFREG | 0644, .show_task = show_uid_map, .write = write_uid_map }, \
     { .name = "wchan", .mode = S_IFREG | 0444, .text = "0" }
 
 static const struct proc_entry thread_table[] = {

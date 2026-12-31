@@ -12,7 +12,7 @@ static bool may_signal(struct task_struct* task, int sig) {
     struct cred* self = &current->cred;
     struct cred* cred = &task->cred;
 
-    return capable() || self->euid == cred->suid || self->euid == cred->uid ||
+    return ns_capable(cred->user_ns, CAP_KILL) || self->euid == cred->suid || self->euid == cred->uid ||
            self->uid == cred->suid || self->uid == cred->uid ||
            (sig == SIGCONT && task->signal->session == current->signal->session);
 }

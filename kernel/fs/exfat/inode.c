@@ -713,7 +713,7 @@ static int set_attributes(struct file* file, u32 attrs) {
     bool directory = S_ISDIR(inode->mode);
 
     if ((inode->sb->flags & SB_RDONLY) || (file->path.mnt->flags & MS_RDONLY)) return -EROFS;
-    if (current->cred.euid && current->cred.euid != inode->uid) return -EPERM;
+    if (!inode_owner_or_capable(inode)) return -EPERM;
     if (inode == inode->sb->root->inode) return -EINVAL;
 
     attrs = (attrs & (ATTR_RO | ATTR_HIDDEN | ATTR_SYS | ATTR_ARCH)) | (directory ? ATTR_DIR : 0);

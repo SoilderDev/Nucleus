@@ -475,8 +475,8 @@ int fat_fill_super(struct super_block* sb, cstr options, const struct fat_names*
     mutex_init(&sbi->lock);
     sbi->names = names;
     sbi->vfat = vfat;
-    sbi->uid = current->cred.euid;
-    sbi->gid = current->cred.egid;
+    sbi->uid = current->cred.fsuid;
+    sbi->gid = current->cred.fsgid;
     sbi->fmask = sbi->dmask = current->fs->umask;
     sbi->codepage = fat_find_codepage(437);
     sbi->shortname = SHORT_SHOW_WINNT | SHORT_CREATE_WIN95;

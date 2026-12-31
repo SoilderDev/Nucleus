@@ -476,7 +476,7 @@ static const struct proto_ops packet_ops = {
 };
 
 static int packet_create(struct socket* sock, int protocol) {
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_NET_RAW)) return -EPERM;
     if (sock->type != SOCK_RAW && sock->type != SOCK_DGRAM) return -ESOCKTNOSUPPORT;
 
     struct sock* sk = sk_alloc(sock, &packet_prot, sizeof(struct packet_sock));

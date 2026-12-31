@@ -445,7 +445,7 @@ static int bind_port(struct netlink_sock* nl, u32 portid) {
 }
 
 static bool may_multicast(struct netlink_sock* nl) {
-    return nl->protocol->user_multicast || capable();
+    return nl->protocol->user_multicast || capable(CAP_NET_ADMIN);
 }
 
 static int netlink_bind(struct socket* sock, const struct sockaddr* name, socklen_t len) {
@@ -480,7 +480,7 @@ static int netlink_connect(struct socket* sock, const struct sockaddr* name, soc
     }
 
     if (len < sizeof(*addr) || addr->nl_family != AF_NETLINK) return -EINVAL;
-    if ((addr->nl_groups || addr->nl_pid) && !nl->protocol->user_send && !capable()) return -EPERM;
+    if ((addr->nl_groups || addr->nl_pid) && !nl->protocol->user_send && !capable(CAP_NET_ADMIN)) return -EPERM;
 
     int result = nl->bound ? 0 : bind_port(nl, 0);
 
@@ -520,7 +520,7 @@ static ssize_t netlink_sendmsg(struct socket* sock, struct socket_msg* msg) {
         portid = addr->nl_pid;
         group = addr->nl_groups ? __builtin_ctz(addr->nl_groups) + 1 : 0;
 
-        if ((group || portid) && !nl->protocol->user_send && !capable()) return -EPERM;
+        if ((group || portid) && !nl->protocol->user_send && !capable(CAP_NET_ADMIN)) return -EPERM;
     }
 
     if (!nl->bound) {

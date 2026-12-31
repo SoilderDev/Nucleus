@@ -363,8 +363,22 @@ SYSCALL_DEFINE2(fchmod, int, fd, mode_t, mode) {
     return vfs_fchmod(fd, mode);
 }
 
+// To the ids of the kernel. -1 means no change.
+static bool map_owner(uid_t* uid, gid_t* gid) {
+    const struct user_namespace* ns = current->cred.user_ns;
+    uid_t kuid = make_kuid(ns, *uid);
+    gid_t kgid = make_kgid(ns, *gid);
+    bool found = (*uid == INVALID_ID || kuid != INVALID_ID) && (*gid == INVALID_ID || kgid != INVALID_ID);
+
+    *uid = kuid;
+    *gid = kgid;
+
+    return found;
+}
+
 static i64 do_chown(int dirfd, const char* path, uid_t uid, gid_t gid, int flags) {
     if (flags & ~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH)) return -EINVAL;
+    if (!map_owner(&uid, &gid)) return -EINVAL;
 
     return WITH_PATH(name, path, vfs_chownat(dirfd, name, uid, gid, flags));
 }
@@ -382,7 +396,7 @@ SYSCALL_DEFINE5(fchownat, int, dirfd, const char*, path, uid_t, uid, gid_t, gid,
 }
 
 SYSCALL_DEFINE3(fchown, int, fd, uid_t, uid, gid_t, gid) {
-    return vfs_fchown(fd, uid, gid);
+    return map_owner(&uid, &gid) ? vfs_fchown(fd, uid, gid) : -EINVAL;
 }
 
 SYSCALL_DEFINE2(truncate, const char*, path, off_t, size) {
@@ -588,7 +602,7 @@ SYSCALL_DEFINE3(getdents64, int, fd, void*, buf, u32, count) {
 }
 
 SYSCALL_DEFINE5(mount, const char*, source, const char*, target, const char*, type, u64, flags, void*, data) {
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_SYS_ADMIN)) return -EPERM;
 
     if ((flags & MS_MGC_MSK) == MS_MGC_VAL)
         flags &= ~(u64)MS_MGC_MSK;
@@ -636,7 +650,7 @@ SYSCALL_DEFINE5(mount, const char*, source, const char*, target, const char*, ty
 
 SYSCALL_DEFINE2(umount2, const char*, target, int, flags) {
     if (flags & ~UMOUNT_NOFOLLOW) return -EINVAL;
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_SYS_ADMIN)) return -EPERM;
 
     return WITH_PATH(name, target, vfs_umount(name));
 }

@@ -92,7 +92,7 @@ static ssize_t boot_vga_show(struct device* dev, const struct device_attribute* 
 static ssize_t config_read(struct file* file, struct kobject* kobj, const struct bin_attribute* attr, char* buf,
                            off_t offset, usize count) {
     struct pci_dev* pdev = to_pci_dev(kobj_to_dev(kobj));
-    usize limit = capable() ? CONFIG_SIZE : CONFIG_PUBLIC;
+    usize limit = capable(CAP_SYS_ADMIN) ? CONFIG_SIZE : CONFIG_PUBLIC;
     usize done = 0;
 
     (void)file;

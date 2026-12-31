@@ -94,7 +94,7 @@ static int pass_through(struct nvme* nvme, struct nvme_passthru_cmd* user) {
 
 int nvme_ioctl(struct nvme* nvme, u32 cmd, void* arg) {
     if (cmd != NVME_IOCTL_ADMIN_CMD && cmd != NVME_IOCTL_RESET && cmd != NVME_IOCTL_RESCAN) return -ENOTTY;
-    if (!capable()) return -EACCES;
+    if (!capable(CAP_SYS_ADMIN)) return -EACCES;
 
     if (cmd == NVME_IOCTL_ADMIN_CMD) return pass_through(nvme, arg);
 

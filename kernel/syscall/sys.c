@@ -44,30 +44,31 @@ struct utsname {
     char domainname[UTS_LENGTH + 1];
 };
 
-// C libraries take the release for the version of the Linux interface
-static struct utsname uts = {
+// C libraries take the release for the version of the Linux interface. The two names that can
+// change are in the namespace.
+static const struct utsname uts = {
     .sysname = "Nucleus",
-    .nodename = "(none)",
     .release = "6.6.0-nucleus",
     .version = "v" VER_STRING "(" VER_NAME ")  SMP " VER_BUILD,
     .machine = "x86_64",
-    .domainname = "(none)",
 };
 
 static mutex_t uts_lock = MUTEX_INIT;
 
 SYSCALL_DEFINE1(uname, struct utsname*, user) {
-    struct utsname copy;
+    struct utsname copy = uts;
 
     mutex_lock(&uts_lock);
-    copy = uts;
+    memcpy(copy.nodename, current->nsproxy->uts_ns->nodename, sizeof(copy.nodename));
+    memcpy(copy.domainname, current->nsproxy->uts_ns->domainname, sizeof(copy.domainname));
     mutex_unlock(&uts_lock);
 
     return copy_to_user(user, &copy, sizeof(copy)) ? -EFAULT : 0;
 }
 
 static char* uts_field(enum uts_name which) {
-    char* const fields[] = { uts.sysname, uts.nodename, uts.release, uts.version, uts.domainname };
+    struct uts_namespace* ns = current->nsproxy->uts_ns;
+    char* const fields[] = { (char*)uts.sysname, ns->nodename, (char*)uts.release, (char*)uts.version, ns->domainname };
 
     return fields[which];
 }
@@ -87,10 +88,17 @@ void uts_set(enum uts_name which, cstr name, usize length) {
     mutex_unlock(&uts_lock);
 }
 
+void uts_copy_names(struct uts_namespace* from, struct uts_namespace* to) {
+    mutex_lock(&uts_lock);
+    memcpy(to->nodename, from->nodename, sizeof(to->nodename));
+    memcpy(to->domainname, from->domainname, sizeof(to->domainname));
+    mutex_unlock(&uts_lock);
+}
+
 static i64 set_name(enum uts_name which, const char* user, int length) {
     char name[UTS_LENGTH];
 
-    if (!capable()) return -EPERM;
+    if (!ns_capable(current->nsproxy->uts_ns->user_ns, CAP_SYS_ADMIN)) return -EPERM;
     if (length < 0 || length > UTS_LENGTH) return -EINVAL;
     if (copy_from_user(name, user, length)) return -EFAULT;
 
@@ -156,7 +164,7 @@ static i64 do_prlimit(struct task_struct* task, u32 resource, const struct rlimi
     }
 
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
-    i64 result = new_limit && new_limit->rlim_max > slot->rlim_max && !capable() ? -EPERM : 0;
+    i64 result = new_limit && new_limit->rlim_max > slot->rlim_max && !capable(CAP_SYS_RESOURCE) ? -EPERM : 0;
 
     if (!result) {
         if (old)
@@ -196,7 +204,7 @@ SYSCALL_DEFINE4(prlimit64, pid_t, pid, u32, resource, const struct rlimit*, user
 
     struct cred* self = &current->cred;
     struct cred* cred = &task->cred;
-    bool allowed = task == current || capable() ||
+    bool allowed = task == current || ns_capable(cred->user_ns, CAP_SYS_RESOURCE) ||
                    (self->uid == cred->uid && self->uid == cred->euid && self->uid == cred->suid &&
                     self->gid == cred->gid && self->gid == cred->egid && self->gid == cred->sgid);
 
@@ -310,7 +318,7 @@ SYSCALL_DEFINE5(prctl, int, option, u64, arg2, u64, arg3, u64, arg4, u64, arg5) 
         if (arg2 || arg3 || arg4 || arg5) return -EINVAL;
         return current->no_new_privs;
     default:
-        return -EINVAL;
+        return cred_prctl(option, arg2, arg3, arg4, arg5);
     }
 }
 
@@ -384,7 +392,7 @@ void ctrl_alt_del(void) {
 SYSCALL_DEFINE4(reboot, u32, magic1, u32, magic2, u32, cmd, void*, arg) {
     (void)arg;
 
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_SYS_BOOT)) return -EPERM;
 
     if (magic1 != LINUX_REBOOT_MAGIC1 ||
         (magic2 != LINUX_REBOOT_MAGIC2 && magic2 != LINUX_REBOOT_MAGIC2A &&

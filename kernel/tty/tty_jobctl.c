@@ -88,9 +88,9 @@ static int set_controlling_tty(struct tty_struct* tty, struct file* file, bool s
         // It is already
     } else if (signal->session != current->tgid || signal->tty) {
         result = -EPERM;
-    } else if (tty->session && !(steal && capable())) {
+    } else if (tty->session && !(steal && capable(CAP_SYS_ADMIN))) {
         result = -EPERM;
-    } else if ((file->flags & O_ACCMODE) == O_WRONLY && !capable()) {
+    } else if ((file->flags & O_ACCMODE) == O_WRONLY && !capable(CAP_SYS_ADMIN)) {
         result = -EPERM;
     } else {
         session_clear_tty(tty->session);

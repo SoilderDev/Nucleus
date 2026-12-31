@@ -1040,7 +1040,7 @@ static int rtnetlink_request(struct nl_request* request) {
     if (type > RTM_MAX) return -EOPNOTSUPP;
 
     // The two lowest bits tell NEW, DEL, GET and SET apart
-    if ((type & 3) != 2 && !capable()) return -EPERM;
+    if ((type & 3) != 2 && !capable(CAP_NET_ADMIN)) return -EPERM;
 
     rtnl_lock();
 

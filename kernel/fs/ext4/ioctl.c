@@ -16,7 +16,7 @@ static int set_flags(struct inode* inode, u32 flags) {
 
     mutex_lock(&inode->lock);
 
-    if (((flags ^ ei->flags) & (EXT4_APPEND_FL | EXT4_IMMUTABLE_FL)) && !capable()) {
+    if (((flags ^ ei->flags) & (EXT4_APPEND_FL | EXT4_IMMUTABLE_FL)) && !capable(CAP_LINUX_IMMUTABLE)) {
         error = -EPERM;
     } else {
         ei->flags = (ei->flags & ~EXT4_FL_MODIFIABLE) | (flags & EXT4_FL_MODIFIABLE);
@@ -41,7 +41,7 @@ int ext4_ioctl(struct file* file, u64 cmd, void* arg) {
         return put_user(inode->generation, (u32*)arg) ? -EFAULT : 0;
     case FS_IOC_SETFLAGS:
     case FS_IOC_SETVERSION:
-        if (current->cred.euid && current->cred.euid != inode->uid) return -EPERM;
+        if (!inode_owner_or_capable(inode)) return -EPERM;
         if ((inode->sb->flags & SB_RDONLY) || (file->path.mnt->flags & MS_RDONLY)) return -EROFS;
         if (get_user(value, (u32*)arg)) return -EFAULT;
         if (cmd == FS_IOC_SETFLAGS) return set_flags(inode, value);

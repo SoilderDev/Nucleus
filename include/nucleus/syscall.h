@@ -61,6 +61,8 @@ enum uts_name { UTS_SYSNAME, UTS_NODENAME, UTS_RELEASE, UTS_VERSION, UTS_DOMAINN
 
 void uts_get(enum uts_name which, char out[UTS_LENGTH + 1]);
 void uts_set(enum uts_name which, cstr name, usize length);
+struct uts_namespace;
+void uts_copy_names(struct uts_namespace* from, struct uts_namespace* to);
 
 // Kernel time formats of the ABI
 struct timespec {

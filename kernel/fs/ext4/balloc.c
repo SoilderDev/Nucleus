@@ -299,8 +299,8 @@ int ext4_new_blocks(struct inode* inode, u64 goal, u32* count, u64* first) {
     struct super_block* sb = inode->sb;
     struct ext4_sb* sbi = EXT4_SB(sb);
     struct ext4_super* es = sbi->es;
-    uid_t uid = current->cred.euid;
-    bool privileged = !uid || uid == sbi->resuid || (sbi->resgid && in_group(sbi->resgid));
+    bool privileged = capable(CAP_SYS_RESOURCE) || current->cred.fsuid == sbi->resuid ||
+                      (sbi->resgid && in_group(sbi->resgid));
 
     if (goal <= es->first_data_block || goal >= sbi->blocks_count)
         goal = es->first_data_block + 1;

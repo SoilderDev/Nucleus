@@ -330,7 +330,7 @@ int ip_rt_ioctl(u64 cmd, void* arg) {
     struct fib_info f = { .family = AF_INET, .protocol = RTPROT_BOOT, .type = RTN_UNICAST };
 
     if (cmd != SIOCADDRT && cmd != SIOCDELRT) return -ENOIOCTLCMD;
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_NET_ADMIN)) return -EPERM;
     if (copy_from_user(&rt, arg, sizeof(rt))) return -EFAULT;
     if (rt.rt_dst.sa_family != AF_INET) return -EAFNOSUPPORT;
 
@@ -374,7 +374,7 @@ int ip_rt_ioctl(u64 cmd, void* arg) {
 int inet6_rt_ioctl(u64 cmd, void* arg) {
     struct in6_rtmsg rt;
 
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_NET_ADMIN)) return -EPERM;
     if (copy_from_user(&rt, arg, sizeof(rt))) return -EFAULT;
     if (rt.dst_len > 128) return -EINVAL;
 

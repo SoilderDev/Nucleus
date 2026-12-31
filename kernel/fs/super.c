@@ -456,7 +456,7 @@ static int do_mount(cstr source, cstr target, cstr fstype, u32 flags, void* data
 
 int vfs_mount(cstr source, cstr target, cstr fstype, u32 flags, void* data) {
     if (!target || !fstype) return -EINVAL;
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_SYS_ADMIN)) return -EPERM;
 
     mutex_lock(&mount_mutex);
     int result = do_mount(source, target, fstype, flags, data, NULL);
@@ -495,7 +495,7 @@ static int remount_sb(struct super_block* sb, u32 flags, void* data) {
 
 int vfs_remount(cstr target, u32 flags, void* data) {
     if (!target) return -EINVAL;
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_SYS_ADMIN)) return -EPERM;
 
     mutex_lock(&mount_mutex);
     vfs_lock_acquire();
@@ -523,7 +523,7 @@ int vfs_remount(cstr target, u32 flags, void* data) {
 
 int vfs_umount(cstr target) {
     if (!target) return -EINVAL;
-    if (!capable()) return -EPERM;
+    if (!capable(CAP_SYS_ADMIN)) return -EPERM;
 
     mutex_lock(&mount_mutex);
     vfs_lock_acquire();

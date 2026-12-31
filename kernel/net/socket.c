@@ -183,8 +183,8 @@ static int sock_map(struct socket* sock, int flags) {
         return -ENOMEM;
     }
 
-    inode->uid = current->cred.euid;
-    inode->gid = current->cred.egid;
+    inode->uid = current->cred.fsuid;
+    inode->gid = current->cred.fsgid;
 
     struct file* file = alloc_file_pseudo(inode, &socket_fops, O_RDWR | (flags & O_NONBLOCK), "socket");
 
@@ -496,7 +496,7 @@ static int sock_setsockopt(struct socket* sock, int name, const void* value, soc
         return -ENOPROTOOPT;
     case SO_SNDBUFFORCE:
     case SO_RCVBUFFORCE:
-        if (!capable()) return -EPERM;
+        if (!capable(CAP_NET_ADMIN)) return -EPERM;
 
         if (name == SO_SNDBUFFORCE)
             sock->sndbuf = clamp_buffer(number, SOCK_MIN_SNDBUF, true);
@@ -516,7 +516,7 @@ static int sock_setsockopt(struct socket* sock, int name, const void* value, soc
         sock->timestamp = number;
         return 0;
     case SO_PRIORITY:
-        if ((number < 0 || number > 6) && !capable()) return -EPERM;
+        if ((number < 0 || number > 6) && !capable(CAP_NET_ADMIN)) return -EPERM;
         sock->priority = number;
         return 0;
     case SO_RCVLOWAT:

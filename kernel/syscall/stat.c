@@ -98,8 +98,8 @@ static i64 put_stat(struct stat* user, const struct kstat* st) {
     out.st_ino = st->ino;
     out.st_nlink = st->nlink;
     out.st_mode = st->mode;
-    out.st_uid = st->uid;
-    out.st_gid = st->gid;
+    out.st_uid = from_kuid_munged(current->cred.user_ns, st->uid);
+    out.st_gid = from_kgid_munged(current->cred.user_ns, st->gid);
     out.st_rdev = encode_dev(st->rdev);
     out.st_size = st->size;
     out.st_blksize = st->blksize;
@@ -160,8 +160,8 @@ SYSCALL_DEFINE5(statx, int, dirfd, const char*, path, u32, flags, u32, mask, str
     out.stx_mask = STATX_BASIC_STATS;
     out.stx_blksize = st.blksize;
     out.stx_nlink = st.nlink;
-    out.stx_uid = st.uid;
-    out.stx_gid = st.gid;
+    out.stx_uid = from_kuid_munged(current->cred.user_ns, st.uid);
+    out.stx_gid = from_kgid_munged(current->cred.user_ns, st.gid);
     out.stx_mode = st.mode;
     out.stx_ino = st.ino;
     out.stx_size = st.size;

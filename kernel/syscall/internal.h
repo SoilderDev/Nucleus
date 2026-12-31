@@ -53,5 +53,19 @@ int getname(const char* user, char** out);
         result_;                                    \
     })
 
+// Options of prctl() that have to do with capabilities
+#define PR_GET_KEEPCAPS  7
+#define PR_SET_KEEPCAPS  8
+#define PR_CAPBSET_READ  23
+#define PR_CAPBSET_DROP  24
+#define PR_GET_SECUREBITS 27
+#define PR_SET_SECUREBITS 28
+#define PR_CAP_AMBIENT   47
+#define PR_CAP_AMBIENT_IS_SET    1
+#define PR_CAP_AMBIENT_RAISE     2
+#define PR_CAP_AMBIENT_LOWER     3
+#define PR_CAP_AMBIENT_CLEAR_ALL 4
+
+i64 cred_prctl(int option, u64 arg2, u64 arg3, u64 arg4, u64 arg5);
 
 #endif // _SYSCALL_INTERNAL_H

@@ -510,6 +510,8 @@ struct file* get_file(struct file* file);
 
 // A file without a place in the file system. It is shown as "name:[inode]", or
 // as the name itself if that has a colon or slash.
+// The path of such a file, for links in /proc. Takes over the reference to the inode.
+int pseudo_path(struct inode* inode, cstr name, struct path* out);
 struct file* alloc_file_pseudo(struct inode* inode, const struct file_operations* fops, u32 flags, cstr name);
 
 // A file for a kernel object: "anon_inode:[name]", or the name itself if it has a slash

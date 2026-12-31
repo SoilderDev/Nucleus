@@ -299,7 +299,7 @@ static i64 read_log(int action, char* user, int size) {
 SYSCALL_DEFINE3(syslog, int, action, char*, buf, int, length) {
     static enum log_level saved = LOG_DEBUG;
 
-    if (action != ACTION_READ_ALL && action != ACTION_SIZE_BUFFER && !capable()) return -EPERM;
+    if (action != ACTION_READ_ALL && action != ACTION_SIZE_BUFFER && !capable(CAP_SYSLOG)) return -EPERM;
 
     switch (action) {
     case 0:

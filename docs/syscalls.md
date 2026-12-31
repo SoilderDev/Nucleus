@@ -21,7 +21,8 @@ System calls use the x86_64 Linux ABI: the same numbers, registers, structures, 
 | Scheduling | `sched_yield` `sched_setaffinity` `sched_getaffinity` `sched_setscheduler` `sched_getscheduler` `sched_setparam` `sched_getparam` `sched_get_priority_max` `sched_get_priority_min` `setpriority` `getpriority` `getcpu` |
 | Threads | `futex` `set_robust_list` `get_robust_list` |
 | Signals | `kill` `tkill` `tgkill` `rt_sigaction` `rt_sigprocmask` `rt_sigpending` `rt_sigtimedwait` `rt_sigsuspend` `rt_sigqueueinfo` `rt_tgsigqueueinfo` `rt_sigreturn` `sigaltstack` `pause` `restart_syscall` |
-| Users | `getuid` `geteuid` `getgid` `getegid` `setuid` `setgid` `setreuid` `setregid` `setresuid` `getresuid` `setresgid` `getresgid` `getgroups` `setgroups` |
+| Users | `getuid` `geteuid` `getgid` `getegid` `setuid` `setgid` `setreuid` `setregid` `setresuid` `getresuid` `setresgid` `getresgid` `getgroups` `setgroups` `setfsuid` `setfsgid` `capget` `capset` |
+| [Namespaces](namespaces.md) | `unshare` `setns` |
 | Time | `clock_gettime` `clock_settime` `clock_getres` `clock_nanosleep` `nanosleep` `gettimeofday` `settimeofday` `time` `getitimer` `setitimer` `alarm` |
 | Sockets | `socket` `socketpair` `bind` `connect` `listen` `accept` `accept4` `shutdown` `getsockname` `getpeername` `setsockopt` `getsockopt` `sendto` `recvfrom` `sendmsg` `recvmsg` `sendmmsg` `recvmmsg` |
 | System | `uname` `sethostname` `setdomainname` `sysinfo` `getrlimit` `setrlimit` `prlimit64` `getrusage` `times` `getrandom` `reboot` `syslog` `vhangup` |
@@ -30,7 +31,7 @@ Any other number returns `-ENOSYS`, so programs can fall back. Notable gaps:
 
 - `inotify`, POSIX timers and message queues, System V IPC, `io_uring`.
 - Sockets other than internet, [packet](networking.md), [UNIX and netlink](sockets.md).
-- Unsupported options of implemented calls fail with an error rather than being ignored, for example namespaces and pidfds in `clone`.
+- Unsupported options of implemented calls fail with an error rather than being ignored, for example pidfds in `clone`.
 - There is no vDSO.
 - `getrusage` always reports a `ru_maxrss` of 0.
 
@@ -65,6 +66,7 @@ tests/run.sh -enable-kvm -cpu host
 | Source | Tests |
 |---|---|
 | `syscalls.c` | Files, memory, processes, signals, time. Built as static, static-PIE, dynamic PIE and dynamic non-PIE |
+| `ns.c` | [Capabilities and namespaces](namespaces.md), as user 0 and as anybody else |
 | `net.c` | The [network](networking.md#testing) over `lo`. Runs in a network namespace of its own on your Linux |
 | `io.c` | UNIX and netlink sockets, `epoll`, `eventfd`, `signalfd`, `timerfd` |
 | `debug.c` | `ptrace` and access to other processes |

@@ -307,7 +307,7 @@ static struct task_struct* get_task(pid_t pid) {
 }
 
 static bool may_change(struct task_struct* task) {
-    return capable() || current->cred.euid == task->cred.euid || current->cred.euid == task->cred.uid;
+    return ns_capable(task->cred.user_ns, CAP_SYS_NICE) || current->cred.euid == task->cred.euid || current->cred.euid == task->cred.uid;
 }
 
 SYSCALL_DEFINE3(sched_setaffinity, pid_t, pid, u32, size, const void*, user) {
@@ -413,17 +413,17 @@ SYSCALL_DEFINE1(sched_get_priority_min, int, policy) {
 
 static bool selected(struct task_struct* p, int which, int who) {
     return which == PRIO_PROCESS ? p->pid == who :
-           which == PRIO_PGRP ? p->signal->pgrp == who : p->cred.uid == (uid_t)who;
+           which == PRIO_PGRP ? p->signal->pgrp == who : p->cred.uid == make_kuid(current->cred.user_ns, who);
 }
 
 static int default_who(int which) {
     return which == PRIO_PROCESS ? current->pid :
-           which == PRIO_PGRP ? current->signal->pgrp : (int)current->cred.uid;
+           which == PRIO_PGRP ? current->signal->pgrp : (int)from_kuid_munged(current->cred.user_ns, current->cred.uid);
 }
 
 static i64 set_nice(struct task_struct* task, int nice, i64 result) {
     if (!may_change(task)) return -EPERM;
-    if (nice < task->nice && !capable()) return -EACCES;
+    if (nice < task->nice && !capable(CAP_SYS_NICE)) return -EACCES;
 
     set_user_nice(task, nice);
 

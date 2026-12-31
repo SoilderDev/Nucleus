@@ -166,7 +166,7 @@ int dev_ioctl(u64 cmd, void* arg) {
         return others(cmd, arg);
     }
 
-    if (change && !capable()) return -EPERM;
+    if (change && !capable(CAP_NET_ADMIN)) return -EPERM;
     if (copy_from_user(&ifr, arg, sizeof(ifr))) return -EFAULT;
 
     ifr.name[IFNAMSIZ - 1] = '\0';

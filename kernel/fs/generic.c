@@ -186,7 +186,7 @@ static void touch(struct inode* inode) {
     inode->mtime = inode->ctime = current_time();
 
     // Nobody should be able to change what runs as somebody else
-    if (current->cred.euid) {
+    if ((inode->mode & (S_ISUID | S_ISGID)) && !capable_wrt_inode(inode, CAP_FSETID)) {
         inode->mode &= ~S_ISUID;
 
         if (inode->mode & 010)

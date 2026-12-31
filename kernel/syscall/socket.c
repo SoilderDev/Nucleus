@@ -305,11 +305,16 @@ static int add_files(struct scm_cookie* scm, const int* fds, usize count) {
 }
 
 // Only a privileged process may pretend to be somebody else
-static int check_creds(const struct ucred* creds) {
+static int check_creds(struct ucred* creds) {
     const struct cred* cred = &current->cred;
     struct task_struct* task;
 
-    if (capable()) {
+    creds->uid = make_kuid(cred->user_ns, creds->uid);
+    creds->gid = make_kgid(cred->user_ns, creds->gid);
+
+    if (creds->uid == INVALID_ID || creds->gid == INVALID_ID) return -EINVAL;
+
+    if (capable(CAP_SYS_ADMIN)) {
         task = creds->pid == current->tgid ? NULL : find_get_task(creds->pid);
 
         if (!task && creds->pid != current->tgid) return -ESRCH;
@@ -514,8 +519,11 @@ static i64 do_recvmsg(int fd, struct msghdr* user, int flags) {
 
     vfs_getsockopt(fd, SOL_SOCKET, SO_PASSCRED, &passcred, &option_len);
 
-    if (passcred && in.scm.has_creds)
+    if (passcred && in.scm.has_creds) {
+        in.scm.creds.uid = from_kuid_munged(current->cred.user_ns, in.scm.creds.uid);
+        in.scm.creds.gid = from_kgid_munged(current->cred.user_ns, in.scm.creds.gid);
         error = put_control(&control, SOL_SOCKET, SCM_CREDENTIALS, &in.scm.creds, sizeof(in.scm.creds));
+    }
 
     if (!error && in.scm.group >= 0)
         error = put_control(&control, SOL_NETLINK, 3 /* NETLINK_PKTINFO */, &in.scm.group, sizeof(in.scm.group));

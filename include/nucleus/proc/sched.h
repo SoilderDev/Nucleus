@@ -5,6 +5,7 @@
 #include <nucleus/arch/process.h>
 #include <nucleus/fs/vfs.h>
 #include <nucleus/mem/mm.h>
+#include <nucleus/proc/cred.h>
 #include <nucleus/proc/signal.h>
 #include <nucleus/time/timer.h>
 #include <nucleus/util/list.h>
@@ -76,20 +77,12 @@
 #define RLIM_NLIMITS   16
 #define RLIM_INFINITY  (~0ULL)
 
-#define NGROUPS_MAX 32
 #define NICE_MIN (-20)
 #define NICE_MAX 19
 
 struct rlimit {
     u64 rlim_cur;
     u64 rlim_max;
-};
-
-struct cred {
-    uid_t uid, suid, euid;
-    gid_t gid, sgid, egid;
-    u32 ngroups;
-    gid_t groups[NGROUPS_MAX];
 };
 
 // signal_struct->flags
@@ -208,6 +201,7 @@ struct task_struct {
     struct journal* journal;        // it changes metadata right now, see ext4
     u32 journal_depth;
     struct files_struct* files;
+    struct nsproxy* nsproxy;        // NULL once it has exited
     struct cred cred;
     bool no_new_privs;
     bool did_exec;
@@ -277,10 +271,6 @@ static inline bool signal_pending(struct task_struct* task) {
 
 static inline bool fatal_signal_pending(struct task_struct* task) {
     return task->sigpending && (task->pending.signal & sigmask(SIGKILL));
-}
-
-static inline bool capable(void) {
-    return !current->cred.euid;
 }
 
 static inline u64 rlimit(int limit) {

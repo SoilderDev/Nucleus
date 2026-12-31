@@ -61,7 +61,7 @@ static int blkpg(struct block_device* bdev, void* user) {
     struct blkpg_ioctl_arg arg;
     struct blkpg_partition p;
 
-    if (!capable()) return -EACCES;
+    if (!capable(CAP_SYS_ADMIN)) return -EACCES;
     if (copy_from_user(&arg, user, sizeof(arg)) || copy_from_user(&p, arg.data, sizeof(p))) return -EFAULT;
     if (bdev->partno || p.pno <= 0) return -EINVAL;
 
@@ -106,7 +106,7 @@ static int blkpg(struct block_device* bdev, void* user) {
 static int reread_partitions(struct file* file, struct block_device* bdev) {
     struct gendisk* disk = bdev->disk;
 
-    if (!capable()) return -EACCES;
+    if (!capable(CAP_SYS_ADMIN)) return -EACCES;
     if (bdev->partno) return -EINVAL;
 
     mutex_lock(&disk->open_mutex);
@@ -172,7 +172,7 @@ int blkdev_ioctl(struct file* file, u64 cmd, void* arg) {
 
     switch ((u32)cmd) {
     case BLKROSET:
-        if (!capable()) return -EACCES;
+        if (!capable(CAP_SYS_ADMIN)) return -EACCES;
         if (get_user(value, (int*)arg)) return -EFAULT;
 
         bdev->read_only = value;
@@ -186,14 +186,14 @@ int blkdev_ioctl(struct file* file, u64 cmd, void* arg) {
     case BLKGETSIZE64:
         return put_long(arg, bdev_nr_bytes(bdev));
     case BLKFLSBUF:
-        if (!capable()) return -EACCES;
+        if (!capable(CAP_SYS_ADMIN)) return -EACCES;
 
         sync_blockdev(bdev);
         return 0;
     case BLKRASET:
     case BLKFRASET:
         // The readahead is fixed
-        return capable() ? 0 : -EACCES;
+        return capable(CAP_SYS_ADMIN) ? 0 : -EACCES;
     case BLKRAGET:
     case BLKFRAGET:
         return arg ? put_long(arg, READAHEAD_PAGES * PAGE_SIZE / SECTOR_SIZE) : -EINVAL;
@@ -214,7 +214,7 @@ int blkdev_ioctl(struct file* file, u64 cmd, void* arg) {
     case BLKBSZGET:
         return put_int(arg, PAGE_SIZE);
     case BLKBSZSET:
-        if (!capable()) return -EACCES;
+        if (!capable(CAP_SYS_ADMIN)) return -EACCES;
         if (!arg) return -EINVAL;
         if (get_user(value, (int*)arg)) return -EFAULT;
 
