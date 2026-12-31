@@ -1084,6 +1084,17 @@ static void test_netlink(void) {
     }
     CHECK(seen == 15);
 
+    // One of the flags is enough for a list
+    struct { struct nlmsghdr h; struct ifaddrmsg a; } get = {
+        { sizeof(get), RTM_GETADDR, NLM_F_REQUEST | NLM_F_MATCH, 1, 0 }, { .ifa_family = AF_INET } };
+    CHECK(send(fd, &get, sizeof(get), 0) == sizeof(get));
+    for (seen = 0; !(seen & 6) && poll1(fd, POLLIN, 1000) == POLLIN;) {
+        int n = recv(fd, buf, sizeof(buf), 0);
+        for (h = (void*)buf; NLMSG_OK(h, n); h = NLMSG_NEXT(h, n))
+            seen |= h->nlmsg_type == RTM_NEWADDR ? 1 : h->nlmsg_type == NLMSG_DONE ? 2 : 4;
+    }
+    CHECK(seen == 3);
+
     // They work at once
     int l = listener(AF_INET, "10.9.8.7", 1), l6 = listener(AF_INET6, "2001:db8:1::7", 1), c;
     union addr a = mk(AF_INET, "10.9.8.7", port_of(l)), a6 = mk(AF_INET6, "2001:db8:1::7", port_of(l6)), own;

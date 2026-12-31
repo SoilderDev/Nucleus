@@ -252,7 +252,7 @@ static u32 to_clock(u64 ticks) {
 }
 
 static bool is_dump(const struct nl_request* request) {
-    return (request->header->nlmsg_flags & NLM_F_DUMP) == NLM_F_DUMP;
+    return request->dump;
 }
 
 // Interfaces -------------------------------------------------------------------------------------
@@ -1026,6 +1026,10 @@ static int get_rules(struct nl_request* request) {
 }
 
 static int run(struct nl_request* request) {
+    // Types come in groups of NEW, DEL, GET and SET. For GET, one of the two flags is enough for a
+    // list; for the others, they mean something else.
+    request->dump = (request->header->nlmsg_type & 3) == 2 && (request->header->nlmsg_flags & NLM_F_DUMP);
+
     switch (request->header->nlmsg_type) {
     case RTM_GETLINK:  return get_link(request);
     case RTM_NEWLINK:

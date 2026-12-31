@@ -70,6 +70,7 @@ struct nl_request {
     const void* data;
     usize length;
     struct nl_buffer* reply;
+    bool dump;                  // set by the protocol: the reply is a list, which needs an end
 };
 
 // The kernel side of a protocol

@@ -28,7 +28,7 @@ struct genlmsghdr {
 static int genetlink_request(struct nl_request* request) {
     const struct genlmsghdr* header = request->data;
     struct nl_buffer* buf = request->reply;
-    bool dump = (request->header->nlmsg_flags & NLM_F_DUMP) == NLM_F_DUMP;
+    bool dump = request->dump = (request->header->nlmsg_flags & NLM_F_DUMP) == NLM_F_DUMP;
 
     if (request->header->nlmsg_type != GENL_ID_CTRL) return -ENOENT;
     if (request->length < sizeof(*header)) return -EINVAL;

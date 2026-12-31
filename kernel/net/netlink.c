@@ -281,7 +281,6 @@ static void put_error(struct nl_buffer* buf, const struct nlmsghdr* request, int
 static struct nl_msg* handle_request(struct netlink_sock* nl, const struct nlmsghdr* header) {
     struct netlink_protocol* protocol = nl->protocol;
     struct nl_msg* m = NULL;
-    bool dump = (header->nlmsg_flags & NLM_F_DUMP) == NLM_F_DUMP;
 
     for (usize size = REPLY_START; size <= REPLY_MAX && !m; size *= 4) {
         struct nl_msg* reply = kvmalloc(sizeof(*reply) + size);
@@ -291,10 +290,10 @@ static struct nl_msg* handle_request(struct netlink_sock* nl, const struct nlmsg
         INIT_LIST_HEAD(&reply->node);
 
         struct nl_buffer buf = { .data = reply->data, .size = size };
-        struct nl_request request = { nl->sock->net, header, NLMSG_DATA(header), header->nlmsg_len - sizeof(*header), &buf };
+        struct nl_request request = { nl->sock->net, header, NLMSG_DATA(header), header->nlmsg_len - sizeof(*header), &buf, false };
         int error = protocol->request ? protocol->request(&request) : -ECONNREFUSED;
 
-        if (!error && dump) {
+        if (!error && request.dump) {
             int* status = nl_start(&buf, header, NLMSG_DONE, NLM_F_MULTI, sizeof(int));
 
             *status = 0;
