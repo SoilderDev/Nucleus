@@ -35,7 +35,27 @@ static const struct attribute* const card_attrs[] = { &dev_attr_id.attr, &dev_at
 static const struct attribute_group card_group = { .attrs = card_attrs };
 static const struct attribute_group* const card_groups[] = { &card_group, NULL };
 
-struct device_class sound_class = { .name = "sound", .mode = 0660 };
+static ssize_t pcm_class_show(struct device* dev, const struct device_attribute* attr, char* buf) {
+    (void)dev;
+    (void)attr;
+
+    return sprintf(buf, "generic\n");
+}
+
+DEVICE_ATTR_RO(pcm_class);
+
+static mode_t pcm_visible(struct kobject* kobj, const struct attribute* attr, int index) {
+    (void)index;
+
+    return strstr(container_of(kobj, struct device, kobj)->name, "/pcmC") ? attr->mode : 0;
+}
+
+// Programs look there which devices are for sound, and not a modem
+static const struct attribute* const pcm_attrs[] = { &dev_attr_pcm_class.attr, NULL };
+static const struct attribute_group pcm_group = { .is_visible = pcm_visible, .attrs = pcm_attrs };
+static const struct attribute_group* const sound_groups[] = { &pcm_group, NULL };
+
+struct device_class sound_class = { .name = "sound", .mode = 0660, .dev_groups = sound_groups };
 
 struct snd_card* snd_card_ref(int number) {
     struct snd_card* card = NULL;

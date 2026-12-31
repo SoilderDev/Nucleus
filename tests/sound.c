@@ -223,6 +223,10 @@ static void test_files(void) {
     snprintf(path, sizeof(path), "/sys/class/sound/card%d/id", card);
     snprintf(text, sizeof(text), "%s\n", card_id);
     CHECK(has_line(path, text) == 1);
+    snprintf(path, sizeof(path), "/sys/class/sound/pcmC%dD0p/pcm_class", card);
+    CHECK(has_line(path, "generic\n") == 1);
+    snprintf(path, sizeof(path), "/sys/class/sound/controlC%d/pcm_class", card);
+    CHECK(access(path, F_OK));
     snprintf(path, sizeof(path), "/sys/class/sound/card%d/device/driver", card);
     CHECK(!stat(path, &st));
 

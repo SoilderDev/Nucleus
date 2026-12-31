@@ -18,7 +18,8 @@ struct futex_q {
     struct list_head node;
     struct futex_key key;
     struct task_struct* task;
-    u32 bitset;
+    u32 bitset;         // 0 if it waits for a lock
+    u32 tid;            // its number for the owner of the lock to write
     bool woken;
 };
 
@@ -137,7 +138,48 @@ static struct futex_bucket* lock_waiter(struct futex_q* q, u64* flags) {
     }
 }
 
+// Sleeps until somebody has woken this waiter. 0, or why it gave up.
 // `deadline` is in ktime nanoseconds, 0 for none
+static i64 wait_until_woken(struct futex_q* q, u64 deadline) {
+    struct futex_bucket* bucket;
+    u64 flags;
+    i64 result = 0;
+
+    for (;;) {
+        set_current_state(TASK_INTERRUPTIBLE);
+
+        if (__atomic_load_n(&q->woken, __ATOMIC_SEQ_CST)) break;
+
+        u64 now = deadline ? ktime_get_ns() : 0;
+
+        if (deadline && now >= deadline) {
+            result = -ETIMEDOUT;
+            break;
+        }
+
+        if (signal_pending(current)) {
+            result = -ERESTARTSYS;
+            break;
+        }
+
+        schedule_timeout(deadline ? ns_to_ticks(deadline - now) : SCHEDULE_FOREVER);
+    }
+
+    set_current_state(TASK_RUNNING);
+
+    // A wake-up that came meanwhile must not get lost
+    bucket = lock_waiter(q, &flags);
+
+    if (q->woken)
+        result = 0;
+    else
+        list_del(&q->node);
+
+    lock_release_irqrestore(&bucket->lock, flags);
+
+    return result;
+}
+
 static i64 futex_wait(u32* uaddr, bool shared, u32 expected, u64 deadline, u32 bitset) {
     struct futex_q q = { .task = current, .bitset = bitset, .woken = false };
     struct futex_bucket* bucket;
@@ -171,41 +213,7 @@ static i64 futex_wait(u32* uaddr, bool shared, u32 expected, u64 deadline, u32 b
     list_add_tail(&q.node, &bucket->queue);
     lock_release_irqrestore(&bucket->lock, flags);
 
-    i64 result = 0;
-
-    for (;;) {
-        set_current_state(TASK_INTERRUPTIBLE);
-
-        if (__atomic_load_n(&q.woken, __ATOMIC_SEQ_CST)) break;
-
-        u64 now = deadline ? ktime_get_ns() : 0;
-
-        if (deadline && now >= deadline) {
-            result = -ETIMEDOUT;
-            break;
-        }
-
-        if (signal_pending(current)) {
-            result = -ERESTARTSYS;
-            break;
-        }
-
-        schedule_timeout(deadline ? ns_to_ticks(deadline - now) : SCHEDULE_FOREVER);
-    }
-
-    set_current_state(TASK_RUNNING);
-
-    // A wake-up that came meanwhile must not get lost
-    bucket = lock_waiter(&q, &flags);
-
-    if (q.woken)
-        result = 0;
-    else
-        list_del(&q.node);
-
-    lock_release_irqrestore(&bucket->lock, flags);
-
-    return result;
+    return wait_until_woken(&q, deadline);
 }
 
 // Wakes some waiters and moves others to a second futex
@@ -250,7 +258,7 @@ static i64 futex_requeue(u32* uaddr, u32* uaddr2, bool shared, int nr_wake, int 
             LIST_HEAD(requeue);
 
             list_for_each_entry_safe(q, next, &a->queue, node) {
-                if (!same_key(&q->key, &from))
+                if (!q->bitset || !same_key(&q->key, &from))
                     continue;
 
                 if (count < nr_wake) {
@@ -331,6 +339,134 @@ static i64 futex_wake_op(u32* uaddr, u32* uaddr2, bool shared, int nr_wake, int 
     return woken;
 }
 
+// Locks with priority inheritance. The word has the id of the owner, and unlocking hands the
+// lock over to who has waited longest. The owner does not get the priority of the waiters.
+
+// Changes the word with the lock of its bucket held. False if it has another value by now, or
+// is not there, which the next try finds out.
+static bool change_locked(u32* uaddr, u32 from, u32 to) {
+    u32 seen;
+
+    pagefault_disable();
+    int result = cmpxchg_user(uaddr, from, to, &seen);
+    pagefault_enable();
+
+    return !result && seen == from;
+}
+
+static struct futex_q* first_locker(struct futex_bucket* bucket, const struct futex_key* key, bool* more) {
+    struct futex_q* found = NULL;
+    struct futex_q* q;
+
+    *more = false;
+
+    list_for_each_entry(q, &bucket->queue, node) {
+        if (q->bitset || !same_key(&q->key, key)) continue;
+
+        if (found) {
+            *more = true;
+            break;
+        }
+
+        found = q;
+    }
+
+    return found;
+}
+
+// Makes sure that the word can be changed, without the lock of the bucket
+static int touch_word(u32* uaddr, u32* value) {
+    u32 seen;
+
+    if (get_user(*value, uaddr) || cmpxchg_user(uaddr, *value, *value, &seen)) return -EFAULT;
+
+    return 0;
+}
+
+static bool task_exists(u32 tid) {
+    u64 flags = lock_acquire_irqsave(&tasklist_lock);
+    struct task_struct* task = find_task_by_vpid(tid);
+    bool exists = task && !(task->flags & PF_EXITING);
+
+    lock_release_irqrestore(&tasklist_lock, flags);
+
+    return exists;
+}
+
+static i64 futex_lock_pi(u32* uaddr, bool shared, u64 deadline, bool try) {
+    struct futex_q q = { .task = current, .tid = pid_vnr(current->pid) };
+
+    for (;;) {
+        u32 value;
+        u64 flags;
+        bool more;
+        int result = get_key(uaddr, shared, &q.key);
+
+        if (!result)
+            result = touch_word(uaddr, &value);
+
+        if (result) return result;
+
+        u32 owner = value & FUTEX_TID_MASK;
+
+        if (owner == q.tid) return -EDEADLK;
+        if (owner && try) return -EAGAIN;
+        if (owner && !task_exists(owner)) return -ESRCH;
+
+        struct futex_bucket* bucket = lock_bucket(&q.key, &flags);
+
+        if (!owner) {
+            u32 waiters = first_locker(bucket, &q.key, &more) ? FUTEX_WAITERS : 0;
+            bool taken = change_locked(uaddr, value, q.tid | waiters | (value & FUTEX_OWNER_DIED));
+
+            lock_release_irqrestore(&bucket->lock, flags);
+
+            if (taken) return 0;
+            continue;
+        }
+
+        // Tells the owner to come here when it unlocks
+        if (!change_locked(uaddr, value, value | FUTEX_WAITERS)) {
+            lock_release_irqrestore(&bucket->lock, flags);
+            continue;
+        }
+
+        q.woken = false;
+        list_add_tail(&q.node, &bucket->queue);
+        lock_release_irqrestore(&bucket->lock, flags);
+
+        return wait_until_woken(&q, deadline);
+    }
+}
+
+// Gives the lock of the current task to the next one. `died` is FUTEX_OWNER_DIED or 0.
+static i64 futex_hand_over(u32* uaddr, bool shared, u32 died) {
+    for (;;) {
+        struct futex_key key;
+        u32 value;
+        u64 flags;
+        bool more;
+        int result = get_key(uaddr, shared, &key);
+
+        if (!result)
+            result = touch_word(uaddr, &value);
+
+        if (result) return result;
+        if ((value & FUTEX_TID_MASK) != (u32)pid_vnr(current->pid)) return -EPERM;
+
+        struct futex_bucket* bucket = lock_bucket(&key, &flags);
+        struct futex_q* next = first_locker(bucket, &key, &more);
+        bool done = change_locked(uaddr, value, (next ? next->tid : 0) | (more ? FUTEX_WAITERS : 0) | died);
+
+        if (done && next)
+            wake_waiter(next);
+
+        lock_release_irqrestore(&bucket->lock, flags);
+
+        if (done) return 0;
+    }
+}
+
 i64 do_futex(u32* uaddr, int op, u32 val, u64 deadline, u32* uaddr2, u32 val2, u32 val3) {
     bool shared = !(op & FUTEX_PRIVATE_FLAG);
 
@@ -349,6 +485,13 @@ i64 do_futex(u32* uaddr, int op, u32 val, u64 deadline, u32* uaddr2, u32 val2, u
         return futex_requeue(uaddr, uaddr2, shared, val, val2, &val3);
     case FUTEX_WAKE_OP:
         return futex_wake_op(uaddr, uaddr2, shared, val, val2, val3);
+    case FUTEX_LOCK_PI:
+    case FUTEX_LOCK_PI2:
+        return futex_lock_pi(uaddr, shared, deadline, false);
+    case FUTEX_TRYLOCK_PI:
+        return futex_lock_pi(uaddr, shared, 0, true);
+    case FUTEX_UNLOCK_PI:
+        return futex_hand_over(uaddr, shared, 0);
     default:
         return -ENOSYS;
     }
@@ -374,8 +517,10 @@ static void robust_futex_death(u32* uaddr) {
 }
 
 static void robust_entry(u64 entry, i64 offset) {
-    // Bit 0 marks priority-inheritance locks, which are not supported
-    if (entry && !(entry & 1))
+    // Bit 0 marks locks with priority inheritance
+    if (entry & 1)
+        futex_hand_over((u32*)((entry & ~1ULL) + offset), true, FUTEX_OWNER_DIED);
+    else if (entry)
         robust_futex_death((u32*)(entry + offset));
 }
 

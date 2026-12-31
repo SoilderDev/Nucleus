@@ -4,13 +4,22 @@
 #include <nucleus/mem/slab.h>
 #include <nucleus/dev/device.h>
 #include <nucleus/fs/seq_file.h>
+#include <nucleus/proc/cred.h>
 #include <nucleus/random.h>
+#include <nucleus/uaccess.h>
 
 #define DYNAMIC_MAJOR_FIRST 254
 #define DYNAMIC_MAJOR_LAST  234
 #define REGION_MINORS 256
 #define DYNAMIC_MISC_FIRST 64
 #define MISC_MINORS 256
+
+#define RNDGETENTCNT   0x80045200
+#define RNDADDTOENTCNT 0x40045201
+#define RNDADDENTROPY  0x40085203
+#define RNDZAPENTCNT   0x5204
+#define RNDCLEARPOOL   0x5206
+#define RNDRESEEDCRNG  0x5207
 
 static mutex_t chrdev_lock = MUTEX_INIT;
 static LIST_HEAD(cdevs);
@@ -246,7 +255,49 @@ bool is_dev_zero(struct file* file) {
 
 static const struct file_operations full_fops = { .read = zero_read, .write = full_write };
 
-static const struct file_operations random_fops = { .read = random_read, .write = random_write };
+// There is always enough randomness, so counting it means nothing
+static int random_ioctl(struct file* file, u64 cmd, void* arg) {
+    int bits = 256, size;
+    u8 data[64];
+
+    (void)file;
+
+    switch (cmd) {
+    case RNDGETENTCNT:
+        return put_user(bits, (int*)arg);
+    case RNDADDTOENTCNT:
+    case RNDZAPENTCNT:
+    case RNDCLEARPOOL:
+    case RNDRESEEDCRNG:
+        return capable(CAP_SYS_ADMIN) ? 0 : -EPERM;
+    case RNDADDENTROPY: {
+        // How many bits it is worth, the size in bytes, and the data
+        const u8* user = (const u8*)arg + 2 * sizeof(int);
+
+        if (!capable(CAP_SYS_ADMIN)) return -EPERM;
+        if (get_user(bits, (int*)arg) || get_user(size, (int*)arg + 1)) return -EFAULT;
+        if (bits < 0 || size < 0) return -EINVAL;
+
+        while (size > 0) {
+            int count = size < (int)sizeof(data) ? size : (int)sizeof(data);
+
+            if (copy_from_user(data, user, count)) return -EFAULT;
+
+            add_entropy(data, count);
+            user += count;
+            size -= count;
+        }
+
+        return 0;
+    }
+    default:
+        return -ENOTTY;
+    }
+}
+
+static const struct file_operations random_fops = {
+    .read = random_read, .write = random_write, .ioctl = random_ioctl,
+};
 
 static struct cdev mem_cdevs[5];
 

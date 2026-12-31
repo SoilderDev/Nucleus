@@ -633,10 +633,11 @@ static i64 restart_futex(struct restart_block* block) {
 
 SYSCALL_DEFINE6(futex, u32*, uaddr, int, op, u32, val, const struct timespec*, timeout, u32*, uaddr2, u32, val3) {
     int cmd = op & FUTEX_CMD_MASK;
-    bool wait = cmd == FUTEX_WAIT || cmd == FUTEX_WAIT_BITSET;
+    bool wait = cmd == FUTEX_WAIT || cmd == FUTEX_WAIT_BITSET || cmd == FUTEX_LOCK_PI || cmd == FUTEX_LOCK_PI2;
+    bool real = (op & FUTEX_CLOCK_REALTIME) || cmd == FUTEX_LOCK_PI;
     u64 ns;
 
-    if ((op & FUTEX_CLOCK_REALTIME) && cmd != FUTEX_WAIT_BITSET) return -ENOSYS;
+    if ((op & FUTEX_CLOCK_REALTIME) && cmd != FUTEX_WAIT_BITSET && cmd != FUTEX_LOCK_PI2) return -ENOSYS;
 
     if (!wait || !timeout) return do_futex(uaddr, op, val, 0, uaddr2, (u64)timeout, val3);
 
@@ -645,10 +646,10 @@ SYSCALL_DEFINE6(futex, u32*, uaddr, int, op, u32, val, const struct timespec*, t
 
     u64 now = ktime_get_ns();
 
-    // WAIT takes a duration, WAIT_BITSET a point in time
+    // WAIT takes a duration, the others a point in time
     if (cmd == FUTEX_WAIT) {
         ns = ns < INT64_MAX - now ? now + ns : INT64_MAX;
-    } else if (op & FUTEX_CLOCK_REALTIME) {
+    } else if (real) {
         i64 offset = ktime_get_real_ns() - now;
         ns = (i64)ns > offset ? ns - offset : 1;
     }

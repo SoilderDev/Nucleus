@@ -1105,6 +1105,18 @@ static void* exec_thread(void* arg) {
     execl(self, self, "--exec-pid", (char*)arg, NULL);
     return NULL;
 }
+static int inherit_count;
+
+static void* inherit_thread(void* lock) {
+    for (int i = 0; i < 1000; i++) {
+        pthread_mutex_lock(lock);
+        inherit_count++;
+        if (i % 64 == 0) sched_yield();
+        pthread_mutex_unlock(lock);
+    }
+    return NULL;
+}
+
 static void* robust_thread(void* m) { pthread_mutex_lock(m); return NULL; }
 
 static void test_threads(void) {
@@ -1146,6 +1158,28 @@ static void test_threads(void) {
     pthread_create(&t[0], NULL, robust_thread, &robust);
     pthread_join(t[0], NULL);
     CHECK(pthread_mutex_lock(&robust) == EOWNERDEAD && !pthread_mutex_consistent(&robust) && !pthread_mutex_unlock(&robust));
+
+    // With priority inheritance, the kernel hands the lock over
+    pthread_mutex_t inherit;
+    pthread_mutexattr_init(&attr);
+    CHECK(!pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT) && !pthread_mutex_init(&inherit, &attr));
+    for (int i = 0; i < 4; i++) pthread_create(&t[i], NULL, inherit_thread, &inherit);
+    for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
+    CHECK(inherit_count == 4000);
+    pthread_mutexattr_setrobust(&attr, PTHREAD_MUTEX_ROBUST);
+    pthread_mutex_init(&inherit, &attr);
+    pthread_create(&t[0], NULL, robust_thread, &inherit);
+    pthread_join(t[0], NULL);
+    CHECK(pthread_mutex_lock(&inherit) == EOWNERDEAD && !pthread_mutex_consistent(&inherit) && !pthread_mutex_unlock(&inherit));
+    uint32_t lock = 0;
+    struct timespec soon = { 1, 0 };
+    CHECK(!syscall(SYS_futex, &lock, FUTEX_LOCK_PI, 0, NULL, NULL, 0) && lock == (uint32_t)syscall(SYS_gettid));
+    FAILS(syscall(SYS_futex, &lock, FUTEX_LOCK_PI, 0, NULL, NULL, 0), EDEADLK);
+    CHECK(!syscall(SYS_futex, &lock, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0) && !lock);
+    FAILS(syscall(SYS_futex, &lock, FUTEX_UNLOCK_PI, 0, NULL, NULL, 0), EPERM);
+    lock = 1;       // init has it
+    FAILS(syscall(SYS_futex, &lock, FUTEX_TRYLOCK_PI, 0, NULL, NULL, 0), EAGAIN);
+    if (!geteuid() || getpid() == 1) FAILS(syscall(SYS_futex, &lock, FUTEX_LOCK_PI, 0, &soon, NULL, 0), ETIMEDOUT);
 
     // Raw futexes
     uint32_t word = 1;
