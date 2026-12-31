@@ -671,7 +671,7 @@ int main(int argc, char** argv) {
 
 
     // Linux may not have the devices, and the user is looking at the screen
-    int nucleus = !strcmp(names.sysname, "Nucleus");
+    int nucleus = !!strstr(names.release, "nucleus");
 
     return run_tests(tests, sizeof(tests) / sizeof(tests[0]) - (nucleus ? 0 : 3), argc, argv);
 }

@@ -212,6 +212,7 @@ struct task_struct {
     struct nsproxy* nsproxy;        // NULL once it has exited
     struct cred cred;
     bool no_new_privs;
+    u8 pdeath_signal;               // for itself, when its parent ends
     struct seccomp seccomp;
     bool did_exec;
 

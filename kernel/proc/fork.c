@@ -333,6 +333,7 @@ static int link_task(struct task_struct* task, struct kernel_clone_args* args) {
     if (!args->fn)
         copy_seccomp(task);
 
+    task->pdeath_signal = 0;
     // Its number keeps the namespace
     task->pid_ns = task->nsproxy->pid_ns;
 

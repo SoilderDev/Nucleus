@@ -4,7 +4,7 @@
 
 System calls use the x86_64 Linux ABI: the same numbers, registers, structures, flags and error codes. The number goes in `rax`, arguments in `rdi`, `rsi`, `rdx`, `r10`, `r8` and `r9`, and the result comes back in `rax`, with errors as `-4095` to `-1`. `rcx` and `r11` are overwritten. `int 0x80` takes the [calls of 32-bit programs](ia32.md).
 
-`uname` reports `Nucleus`, with a release of `6.6.0-nucleus` because C libraries check that the version is recent enough. The [version of Nucleus](../CONTRIBUTING.md#versions) is in the `version` field, which `uname -v` shows.
+`uname` reports `Linux`, because Steam and many installers do not go on otherwise, with a release of `6.6.0-nucleus`, as C libraries check that the version is recent enough. Without `CONFIG_UNAME_LINUX` the name is `Nucleus`. The [version of Nucleus](../CONTRIBUTING.md#versions) is in the `version` field, which `uname -v` shows.
 
 ## Implemented
 

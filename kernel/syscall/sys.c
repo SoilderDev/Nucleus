@@ -14,6 +14,8 @@
 #define RUSAGE_THREAD   1
 
 #define PR_GET_DUMPABLE     3
+#define PR_SET_PDEATHSIG    1
+#define PR_GET_PDEATHSIG    2
 #define PR_SET_DUMPABLE     4
 #define PR_SET_NAME         15
 #define PR_GET_NAME         16
@@ -48,10 +50,16 @@ struct utsname {
     char domainname[UTS_LENGTH + 1];
 };
 
+#ifdef CONFIG_UNAME_LINUX
+#define SYSNAME "Linux"
+#else
+#define SYSNAME "Nucleus"
+#endif
+
 // C libraries take the release for the version of the Linux interface. The two names that can
 // change are in the namespace.
 static const struct utsname uts = {
-    .sysname = "Nucleus",
+    .sysname = SYSNAME,
     .release = "6.6.0-nucleus",
     .version = "v" VER_STRING "(" VER_NAME ")  SMP " VER_BUILD,
     .machine = "x86_64",
@@ -310,6 +318,12 @@ SYSCALL_DEFINE5(prctl, int, option, u64, arg2, u64, arg3, u64, arg4, u64, arg5) 
     char name[TASK_COMM_LEN] = { 0 };
 
     switch (option) {
+    case PR_SET_PDEATHSIG:
+        if (arg2 > NSIG) return -EINVAL;
+        current->pdeath_signal = arg2;
+        return 0;
+    case PR_GET_PDEATHSIG:
+        return put_user((int)current->pdeath_signal, (int*)arg2) ? -EFAULT : 0;
     case PR_SET_NAME:
         if (strncpy_from_user(name, (const char*)arg2, TASK_COMM_LEN - 1) < 0) return -EFAULT;
         name[TASK_COMM_LEN - 1] = '\0';

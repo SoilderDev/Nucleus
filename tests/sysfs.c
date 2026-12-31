@@ -315,7 +315,7 @@ int main(int argc, char** argv) {
     struct statfs s;
 
     uname(&u);
-    nucleus = !strcmp(u.sysname, "Nucleus");
+    nucleus = !!strstr(u.release, "nucleus");
 
     if (statfs("/sys", &s) || s.f_type != 0x62656572) {
         dprintf(1, "sysfs: skipped, /sys is not there\n");

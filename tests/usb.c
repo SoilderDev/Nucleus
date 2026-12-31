@@ -252,7 +252,7 @@ int main(int argc, char** argv) {
     struct utsname u;
 
     uname(&u);
-    nucleus = !strcmp(u.sysname, "Nucleus");
+    nucleus = !!strstr(u.release, "nucleus");
 
     if (access(DEVICES, F_OK)) {
         dprintf(1, "usb: skipped, there is no USB\n");

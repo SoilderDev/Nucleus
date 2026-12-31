@@ -450,8 +450,10 @@ int begin_new_exec(struct linux_binprm* bprm) {
     bprm->point_of_no_return = true;
 
     // The caller must not weaken a program with more rights
-    if (bprm->secure)
+    if (bprm->secure) {
         current->personality = 0;
+        current->pdeath_signal = 0;
+    }
 
     int result = de_thread();
 

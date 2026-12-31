@@ -23,6 +23,7 @@
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/select.h>
@@ -936,9 +937,50 @@ static void test_signals(void) {
     signal(SIGUSR1, SIG_DFL);
 }
 
+// The grandchild asks to be told when its parent ends, and writes down that it was
+static void test_parent_death(void) {
+    int ready[2], told[2], st, got = 0;
+    sigset_t set;
+
+    CHECK(!pipe(ready) && !pipe(told));
+    sigemptyset(&set);
+    sigaddset(&set, SIGUSR2);
+    FAILS(prctl(PR_SET_PDEATHSIG, 65), EINVAL);
+
+    pid_t child = fork();
+    if (!child) {
+        prctl(PR_SET_PDEATHSIG, SIGUSR1);
+
+        if (!fork()) {
+            int sig = -1;
+
+            // It is not inherited
+            prctl(PR_GET_PDEATHSIG, &sig);
+            sigprocmask(SIG_BLOCK, &set, NULL);
+            prctl(PR_SET_PDEATHSIG, SIGUSR2);
+            write(ready[1], "x", 1);
+
+            struct timespec limit = { 5, 0 };
+            if (!sig) sig = sigtimedwait(&set, NULL, &limit);
+            write(told[1], &sig, sizeof(sig));
+            _exit(0);
+        }
+
+        char c;
+        read(ready[0], &c, 1);
+        _exit(0);
+    }
+
+    CHECK(waitpid(child, &st, 0) == child && EXITED(st, 0));
+    CHECK(read(told[0], &got, sizeof(got)) == sizeof(got) && got == SIGUSR2);
+    for (int i = 0; i < 2; i++) { close(ready[i]); close(told[i]); }
+}
+
 static void test_processes(void) {
     int st;
     siginfo_t info;
+
+    test_parent_death();
 
     CHECK(EXITED(CHILD(_exit(300)), 300 & 255));
     FAILS(waitpid(-1, &st, 0), ECHILD);

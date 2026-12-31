@@ -7,6 +7,14 @@ config SYSCALL_TRACE
 	  Writes every system call with its arguments and result to the debug
 	  output, like strace. This is slow.
 
+config UNAME_LINUX
+	bool "Call itself Linux"
+	default y
+	help
+	  What "uname" and /proc/version say. Steam, many installers and
+	  scripts only go on if this is Linux. The release still ends with
+	  "-nucleus". Without this, the name is Nucleus.
+
 config IA32_EMULATION
 	bool "32-bit programs"
 	default y

@@ -238,6 +238,11 @@ static void reparent_children(struct signal_struct* signal, struct list_head* de
 
         child->real_parent = init;
         child->exit_signal = SIGCHLD;
+
+        for_each_thread(child, t) {
+            if (t->pdeath_signal) send_sig_info(t->pdeath_signal, NULL, t, true);
+        }
+
         list_add_tail(&child->sibling, &init->signal->children);
 
         // Nobody waits for what ended with its namespace
