@@ -59,6 +59,7 @@ MODULES := \
 	kernel/fs/isofs \
 	kernel/dev \
 	kernel/block \
+	kernel/ipc \
 	kernel/net \
 	kernel/net/core \
 	kernel/net/inet \

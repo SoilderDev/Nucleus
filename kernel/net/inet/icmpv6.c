@@ -79,11 +79,11 @@ void icmpv6_send(struct sk_buff* skb, u8 type, u8 code, u32 info) {
     icmp->un.info = htonl(info);
     skb_put_data(reply, ip, quoted);
 
-    struct flowi fl = { .daddr = ip->saddr, .proto = IPPROTO_ICMPV6 };
+    struct flowi fl = { .net = skb->dev->net, .daddr = ip->saddr, .proto = IPPROTO_ICMPV6 };
 
     if (ipv6_addr_is_linklocal(&ip->saddr))
         fl.oif = skb->loop_iif ? skb->loop_iif : skb->dev->ifindex;
-    if (!ipv6_addr_is_multicast(&ip->daddr) && inet_addr_type(&ip->daddr, NULL) == RTN_LOCAL)
+    if (!ipv6_addr_is_multicast(&ip->daddr) && inet_addr_type(skb->dev->net, &ip->daddr, NULL) == RTN_LOCAL)
         fl.saddr = ip->daddr;
 
     send_reply(reply, &fl, 0);
@@ -100,7 +100,7 @@ static void echo(struct sk_buff* skb) {
     skb_put_data(reply, skb->data, skb->len);
     ((struct icmphdr*)reply->data)->type = ICMPV6_ECHO_REPLY;
 
-    struct flowi fl = { .daddr = parm->saddr, .proto = IPPROTO_ICMPV6 };
+    struct flowi fl = { .net = skb->dev->net, .daddr = parm->saddr, .proto = IPPROTO_ICMPV6 };
 
     if (ipv6_addr_is_linklocal(&parm->saddr))
         fl.oif = parm->iif;
@@ -120,10 +120,10 @@ static void handle_error(struct sk_buff* skb, const struct icmphdr* icmp) {
 
     struct in6_addr saddr = ((const struct ipv6hdr*)start)->saddr, daddr = ((const struct ipv6hdr*)start)->daddr;
 
-    if (inet_addr_type(&saddr, ipv6_addr_is_linklocal(&saddr) ? skb->dev : NULL) != RTN_LOCAL) return;
+    if (inet_addr_type(skb->dev->net, &saddr, ipv6_addr_is_linklocal(&saddr) ? skb->dev : NULL) != RTN_LOCAL) return;
 
     if (icmp->type == ICMPV6_PKT_TOOBIG)
-        ip_update_pmtu(&daddr, info);
+        ip_update_pmtu(skb->dev->net, &daddr, info);
 
     skb_pull(skb, inner - start);
     raw_err(skb, &saddr, &daddr, proto, icmp->type, icmp->code, info);

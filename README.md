@@ -91,7 +91,8 @@ The `./run` script starts the first VM. To add a disk, see [Block devices](docs/
 | `kernel/sound/` | Sound: cards, streams, controls |
 | `kernel/usb/` | USB framework and hubs |
 | `kernel/video/`, `kernel/font/` | Framebuffer framework, fonts |
-| `kernel/proc/` | Scheduler, processes, signals, futexes, `ptrace`, ELF loader |
+| `kernel/proc/` | Scheduler, processes, signals, futexes, `ptrace`, namespaces, ELF loader |
+| `kernel/ipc/` | Shared memory, semaphores and message queues of System V |
 | `kernel/syscall/` | System calls |
 | `kernel/dev/` | Device model, PCI bus, character devices |
 | `kernel/block/` | Disks, partitions, request queues |

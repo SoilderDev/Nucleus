@@ -159,6 +159,7 @@ struct proto_ops {
 };
 
 struct socket {
+    struct net* net;                // with a reference
     int family;
     int type;
     int protocol;

@@ -19,6 +19,8 @@ struct ns_common {
 // The numbers of the first namespaces, as on Linux
 #define PROC_UTS_INIT_INO  0xEFFFFFFEu
 #define PROC_USER_INIT_INO 0xEFFFFFFDu
+#define PROC_NET_INIT_INO  0xEFFFFFF9u
+#define PROC_IPC_INIT_INO  0xEFFFFFFFu
 #define PROC_PID_INIT_INO  0xEFFFFFFCu
 #define PROC_MNT_INIT_INO  0xF0000000u
 #define PROC_FIRST_FREE_INO 0xF0000001u
@@ -31,6 +33,10 @@ struct nsproxy {
     u32 count;
     struct mnt_namespace* mnt_ns;
     struct uts_namespace* uts_ns;
+    struct net* net_ns;
+#ifdef CONFIG_SYSVIPC
+    struct ipc_namespace* ipc_ns;
+#endif
     struct pid_namespace* pid_ns;   // for its children; its own one is task->pid_ns
 };
 

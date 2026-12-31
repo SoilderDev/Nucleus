@@ -59,7 +59,7 @@ u32 tcp_select_window(struct sock* sk) {
     struct tcp_sock* tp = tcp_sk(sk);
     u32 used = __atomic_load_n(&sk->rmem_alloc, __ATOMIC_ACQUIRE);
     u32 space = used < sk->rcvbuf ? (sk->rcvbuf - used) / 2 : 0;
-    u32 current = tcp_receive_window(tp);
+    u32 window = tcp_receive_window(tp);
     u32 mss = min_u32(max_u32(tp->rcv_mss, TCP_MSS_DEFAULT), sk->rcvbuf / 4);
     u32 scale = tp->wscale_ok ? tp->rcv_wscale : 0;
 
@@ -70,8 +70,8 @@ u32 tcp_select_window(struct sock* sk) {
     space = min_u32(space, 65535U << scale) >> scale << scale;
 
     // What was offered once cannot be taken back
-    if (space < current + (current ? mss : 0))
-        space = (current + (1U << scale) - 1) >> scale << scale;
+    if (space < window + (window ? mss : 0))
+        space = (window + (1U << scale) - 1) >> scale << scale;
 
     return min_u32(space, 65535U << scale);
 }
@@ -299,6 +299,7 @@ void tcp_reply_reset(struct sk_buff* skb, const struct tcp_in* in) {
     th->check = inet_csum_magic(&in->daddr, &in->saddr, sizeof(*th), IPPROTO_TCP, csum_partial(th, sizeof(*th), 0));
 
     struct flowi fl = {
+        .net = skb->dev->net,
         .saddr = in->daddr, .daddr = in->saddr, .proto = IPPROTO_TCP,
         .oif = ipv6_addr_is_linklocal(&in->saddr) ? in->iif : 0,
     };
@@ -567,13 +568,13 @@ void tcp_retransmit_lost(struct sock* sk) {
 
 void tcp_read_more(struct sock* sk) {
     struct tcp_sock* tp = tcp_sk(sk);
-    u32 current = tcp_receive_window(tp);
+    u32 window = tcp_receive_window(tp);
 
     if (!(TCPF(sk->state) & (TCPF(TCP_ESTABLISHED) | TCPF(TCP_FIN_WAIT1) | TCPF(TCP_FIN_WAIT2)))) return;
 
     // Only if it is worth a packet
     u32 new = tcp_select_window(sk);
 
-    if (new && new >= 2 * current && new - current >= min_u32(2 * max_u32(tp->rcv_mss, TCP_MSS_DEFAULT), sk->rcvbuf / 4))
+    if (new && new >= 2 * window && new - window >= min_u32(2 * max_u32(tp->rcv_mss, TCP_MSS_DEFAULT), sk->rcvbuf / 4))
         tcp_send_ack(sk);
 }

@@ -1,5 +1,6 @@
 #include <nucleus/errno.h>
 #include <nucleus/net/ip.h>
+#include <nucleus/net/net_namespace.h>
 #include <nucleus/proc/sched.h>
 #include <nucleus/uaccess.h>
 #include "core.h"
@@ -140,16 +141,16 @@ static int set(struct net_device* dev, u64 cmd, struct ifreq* ifr) {
     }
 }
 
-static int others(u64 cmd, void* arg) {
-    int result = devinet_ioctl(cmd, arg);
+static int others(struct net* net, u64 cmd, void* arg) {
+    int result = devinet_ioctl(net, cmd, arg);
 
     if (result == -ENOIOCTLCMD)
-        result = arp_ioctl(cmd, arg);
+        result = arp_ioctl(net, cmd, arg);
 
-    return result == -ENOIOCTLCMD ? ip_rt_ioctl(cmd, arg) : result;
+    return result == -ENOIOCTLCMD ? ip_rt_ioctl(net, cmd, arg) : result;
 }
 
-int dev_ioctl(u64 cmd, void* arg) {
+int dev_ioctl(struct net* net, u64 cmd, void* arg) {
     struct ifreq ifr;
     bool change = false;
     int error;
@@ -163,10 +164,10 @@ int dev_ioctl(u64 cmd, void* arg) {
         change = true;
         break;
     default:
-        return others(cmd, arg);
+        return others(net, cmd, arg);
     }
 
-    if (change && !capable(CAP_NET_ADMIN)) return -EPERM;
+    if (change && !net_capable(net, CAP_NET_ADMIN)) return -EPERM;
     if (copy_from_user(&ifr, arg, sizeof(ifr))) return -EFAULT;
 
     ifr.name[IFNAMSIZ - 1] = '\0';
@@ -183,7 +184,7 @@ int dev_ioctl(u64 cmd, void* arg) {
 
     rtnl_lock();
 
-    struct net_device* dev = cmd == SIOCGIFNAME ? __dev_get_by_index(ifr.number) : __dev_get_by_name(name);
+    struct net_device* dev = cmd == SIOCGIFNAME ? __dev_get_by_index(net, ifr.number) : __dev_get_by_name(net, name);
 
     if (!dev) {
         error = -ENODEV;

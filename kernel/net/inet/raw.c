@@ -35,9 +35,9 @@ static void raw_close(struct sock* sk) {
     sock_common_release(sk);
 }
 
-static bool matches(const struct inet_sock* inet, const struct in6_addr* saddr, const struct in6_addr* daddr, u8 proto,
+static bool matches(const struct net* net, const struct inet_sock* inet, const struct in6_addr* saddr, const struct in6_addr* daddr, u8 proto,
                     int iif) {
-    return inet->sk.protocol == proto && sk_is_v6(&inet->sk) != ipv6_addr_v4mapped(saddr) &&
+    return inet->sk.net == net && inet->sk.protocol == proto && sk_is_v6(&inet->sk) != ipv6_addr_v4mapped(saddr) &&
            (inet_addr_any(&inet->daddr) || ipv6_addr_equal(&inet->daddr, saddr)) &&
            (inet_addr_any(&inet->rcv_saddr) || ipv6_addr_equal(&inet->rcv_saddr, daddr)) &&
            (!inet->sk.bound_dev_if || inet->sk.bound_dev_if == iif);
@@ -64,7 +64,7 @@ bool raw_rcv(struct sk_buff* skb, u8 proto) {
     spin_lock_bh(&raw_lock);
 
     list_for_each_entry(inet, &raw_socks, bind_node) {
-        if (!matches(inet, &parm->saddr, &parm->daddr, proto, parm->iif)) continue;
+        if (!matches(skb->dev->net, inet, &parm->saddr, &parm->daddr, proto, parm->iif)) continue;
 
         found = true;
 
@@ -98,7 +98,7 @@ void raw_err(struct sk_buff* skb, const struct in6_addr* saddr, const struct in6
     spin_lock_bh(&raw_lock);
 
     list_for_each_entry(inet, &raw_socks, bind_node) {
-        if (matches(inet, daddr, saddr, proto, IPCB(skb)->iif))
+        if (matches(skb->dev->net, inet, daddr, saddr, proto, IPCB(skb)->iif))
             inet_datagram_err(&inet->sk, skb, 0, 0, type, code, info);
     }
 
@@ -242,7 +242,7 @@ static void show(struct seq_file* m, bool v6) {
     spin_lock_bh(&raw_lock);
 
     list_for_each_entry(inet, &raw_socks, bind_node) {
-        if (sk_is_v6(&inet->sk) != v6) continue;
+        if (inet->sk.net != current_net() || sk_is_v6(&inet->sk) != v6) continue;
 
         inet_seq_sock(m, &inet->sk, slot++, inet->sk.wmem_alloc, inet->sk.rmem_alloc, 0, 0, 0, 0);
         seq_printf(m, " %d %p %d\n", inet->sk.refs + 1, NULL, inet->sk.drops);
@@ -266,7 +266,7 @@ u32 raw_count(bool v6) {
     spin_lock_bh(&raw_lock);
 
     list_for_each_entry(inet, &raw_socks, bind_node)
-        count += sk_is_v6(&inet->sk) == v6;
+        count += inet->sk.net == current_net() && sk_is_v6(&inet->sk) == v6;
 
     spin_unlock_bh(&raw_lock);
 

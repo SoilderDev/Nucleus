@@ -2,6 +2,7 @@
 #define _IP_H
 
 #include <nucleus/errno.h>
+#include <nucleus/net/net_namespace.h>
 #include <nucleus/net/netdevice.h>
 #include <nucleus/net/sock.h>
 #include <nucleus/util/byteorder.h>
@@ -257,12 +258,12 @@ struct inet_ifaddr* inet_find_ifaddr(struct net_device* dev, const struct in6_ad
 void inet_ifaddr_changed(struct inet_ifaddr* ifa);  // new flags or lifetimes: tells programs
 struct inet_ifaddr* inet_alloc_ifaddr(struct net_device* dev, int family);
 // Whose address this is, or NULL. With `dev`, only there. Tentative ones do not count.
-struct net_device* inet_addr_dev(const struct in6_addr* address, struct net_device* dev);
+struct net_device* inet_addr_dev(const struct net* net, const struct in6_addr* address, struct net_device* dev);
 be32_t inet_select_addr(struct net_device* dev, be32_t dst, u8 scope);
 int ipv6_dev_get_saddr(struct net_device* dev, const struct in6_addr* daddr, struct in6_addr* saddr);
 int ipv6_get_lladdr(struct net_device* dev, struct in6_addr* address);
-int devinet_ioctl(u64 cmd, void* arg);
-int inet6_ioctl(u64 cmd, void* arg);        // the same numbers with other structures
+int devinet_ioctl(struct net* net, u64 cmd, void* arg);
+int inet6_ioctl(struct net* net, u64 cmd, void* arg);        // the same numbers with other structures
 void inet_verify_work(u64 when);            // something has to be done at this tick
 
 // Multicast, with sleeping allowed
@@ -302,6 +303,7 @@ void igmp_send(struct ip_mc_list* mc, bool leave);
 #define RTNH_F_LINKDOWN 16
 
 struct fib_info {
+    struct net* net;                // that of dev if it is not set
     struct list_head node;          // changes with rtnl_lock(), read with RCU
     int family;
     u32 table;
@@ -320,6 +322,7 @@ struct fib_info {
 
 // What to look for, and what is known about the packet
 struct flowi {
+    struct net* net;
     struct in6_addr saddr, daddr;
     int oif;
     u8 proto, tos;
@@ -346,14 +349,15 @@ struct dst_entry {
 
 int fib_add(const struct fib_info* config, u16 nlflags);    // with rtnl_lock(); NLM_F_*
 int fib_del(const struct fib_info* config);
+void fib_flush_net(const struct net* net);
 void fib_flush_dev(struct net_device* dev, bool all);
 void fib_flush_addr(struct net_device* dev, const struct in6_addr* prefsrc);
 // The best route, or a negative error. Until the caller sleeps.
 int fib_lookup(const struct flowi* fl, struct fib_info** out);
 int fib_table_lookup(u32 table, const struct flowi* fl, struct fib_info** out);
-extern struct list_head fib_list;   // sorted by table, prefix and metric
-int ip_rt_ioctl(u64 cmd, void* arg);
-int inet6_rt_ioctl(u64 cmd, void* arg);
+extern struct list_head fib_list;   // of all namespaces;  // sorted by table, prefix and metric
+int ip_rt_ioctl(struct net* net, u64 cmd, void* arg);
+int inet6_rt_ioctl(struct net* net, u64 cmd, void* arg);
 
 // Finds the way for a packet of this machine, and fills in fl->saddr if it is not set
 int route_output(struct flowi* fl, struct dst_entry** out);
@@ -363,11 +367,11 @@ int route_input(struct sk_buff* skb, const struct in6_addr* saddr, const struct 
 void dst_release(struct dst_entry* dst);
 struct dst_entry* dst_alloc(struct net_device* dev, u8 type);
 void fib_expire(u64 now, u64* next);
-u8 inet_addr_type(const struct in6_addr* address, struct net_device* dev);  // RTN_*
+u8 inet_addr_type(struct net* net, const struct in6_addr* address, struct net_device* dev);  // RTN_*
 bool dst_check(const struct dst_entry* dst);        // still valid
 u32 dst_mtu(const struct dst_entry* dst);
 // Routers have told us that packets to this address must not be larger
-void ip_update_pmtu(const struct in6_addr* daddr, u32 mtu);
+void ip_update_pmtu(const struct net* net, const struct in6_addr* daddr, u32 mtu);
 void rt_cache_flush(void);
 
 static inline struct dst_entry* dst_hold(struct dst_entry* dst) {
@@ -423,7 +427,7 @@ void neigh_confirm(const struct in6_addr* key, struct net_device* dev);     // i
 void neigh_flush_dev(struct net_device* dev);
 void neigh_for_each(void (*func)(struct neighbour* n, void* arg), void* arg);
 int neigh_delete(const struct in6_addr* key, struct net_device* dev);
-int arp_ioctl(u64 cmd, void* arg);
+int arp_ioctl(struct net* net, u64 cmd, void* arg);
 
 // Ask for an address. `ha` is where it was before, or NULL.
 void arp_solicit(struct neighbour* n, const u8* ha);
@@ -502,6 +506,7 @@ struct frag_key {
 // Takes a fragment whose data starts at skb->data, and returns the whole packet once it is
 // there. Its header is that of the first fragment.
 struct sk_buff* ip_frag_queue(struct sk_buff* skb, const struct frag_key* key, u32 offset, bool more);
+void ip_frag_flush(struct net_device* dev);
 
 // ICMP
 struct icmphdr {

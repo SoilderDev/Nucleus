@@ -12,6 +12,7 @@
 struct frag_queue {
     struct list_head node;
     struct frag_key key;
+    struct net_device* dev;         // of the first one that arrived, which keeps a reference to it
     struct sk_buff_head parts;      // sorted by offset, which is in skb->hash
     u32 length;                     // of the whole, once the last part is there
     u32 have;
@@ -29,6 +30,7 @@ static void put_queue(struct frag_queue* q) {
     if (__atomic_sub_fetch(&q->refs, 1, __ATOMIC_ACQ_REL)) return;
 
     __skb_queue_purge(&q->parts);
+    dev_put(q->dev);
     kfree(q);
 }
 
@@ -75,11 +77,11 @@ static void timed_out(struct soft_timer* timer) {
     put_queue(q);
 }
 
-static struct frag_queue* get_queue(const struct frag_key* key) {
+static struct frag_queue* get_queue(const struct frag_key* key, struct net_device* dev) {
     struct frag_queue* q;
 
     list_for_each_entry(q, &queues, node) {
-        if (q->key.id == key->id && q->key.proto == key->proto && q->key.iif == key->iif &&
+        if (q->dev->net == dev->net && q->key.id == key->id && q->key.proto == key->proto && q->key.iif == key->iif &&
             ipv6_addr_equal(&q->key.saddr, &key->saddr) && ipv6_addr_equal(&q->key.daddr, &key->daddr)) return q;
     }
 
@@ -92,6 +94,7 @@ static struct frag_queue* get_queue(const struct frag_key* key) {
     if (!q) return NULL;
 
     q->key = *key;
+    q->dev = dev_hold(dev);
     q->refs = 2;
     skb_queue_head_init(&q->parts);
     soft_timer_setup(&q->timer, timed_out);
@@ -99,6 +102,27 @@ static struct frag_queue* get_queue(const struct frag_key* key) {
     list_add_tail(&q->node, &queues);
 
     return q;
+}
+
+// Those of an interface that goes away
+void ip_frag_flush(struct net_device* dev) {
+    struct frag_queue* q;
+    struct frag_queue* tmp;
+
+    spin_lock_bh(&frag_lock);
+
+    list_for_each_entry_safe(q, tmp, &queues, node) {
+        struct sk_buff* part;
+        bool uses = q->dev == dev;
+
+        skb_queue_walk(&q->parts, part)
+            uses |= part->dev == dev;
+
+        if (uses)
+            remove_queue(q);
+    }
+
+    spin_unlock_bh(&frag_lock);
 }
 
 static struct sk_buff* join(struct frag_queue* q) {
@@ -139,7 +163,7 @@ struct sk_buff* ip_frag_queue(struct sk_buff* skb, const struct frag_key* key, u
     SNMP_INC(IP_REASMREQDS);
     spin_lock_bh(&frag_lock);
 
-    struct frag_queue* q = get_queue(key);
+    struct frag_queue* q = get_queue(key, skb->dev);
 
     if (!q) goto drop;
 

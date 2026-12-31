@@ -5,6 +5,7 @@
 #include <nucleus/fs/seq_file.h>
 #include <nucleus/mem/slab.h>
 #include <nucleus/mem/vmalloc.h>
+#include <nucleus/net/net_namespace.h>
 #include <nucleus/net/un.h>
 #include <nucleus/proc/sched.h>
 #include <nucleus/uaccess.h>
@@ -340,12 +341,12 @@ static bool is_abstract(const struct unix_addr* addr) {
     return !addr->name.sun_path[0];
 }
 
-static struct unix_sock* find_abstract(const struct unix_addr* addr) {
+static struct unix_sock* find_abstract(const struct net* net, const struct unix_addr* addr) {
     struct unix_sock* u;
 
     list_for_each_entry(u, &unix_socks, node) {
         if (u->addr && !u->addr->path.dentry && u->addr->len == addr->len && u->sock &&
-            !memcmp(&u->addr->name, &addr->name, addr->len))
+            u->sock->net == net && !memcmp(&u->addr->name, &addr->name, addr->len))
             return u;
     }
 
@@ -364,7 +365,7 @@ static struct unix_sock* find_inode(struct inode* inode) {
 }
 
 // Finds the socket with a name and returns a reference
-static struct unix_sock* find_sock(const struct sockaddr* name, socklen_t len, int type, int* error) {
+static struct unix_sock* find_sock(const struct net* net, const struct sockaddr* name, socklen_t len, int type, int* error) {
     struct unix_addr* addr = make_addr(name, len);
     struct unix_sock* found = NULL;
     struct path path = { NULL, NULL };
@@ -379,7 +380,7 @@ static struct unix_sock* find_sock(const struct sockaddr* name, socklen_t len, i
     if (!*error) {
         mutex_lock(&unix_mutex);
 
-        found = path.dentry ? find_inode(path.dentry->inode) : find_abstract(addr);
+        found = path.dentry ? find_inode(path.dentry->inode) : find_abstract(net, addr);
 
         if (!found)
             *error = -ECONNREFUSED;
@@ -412,7 +413,7 @@ static int autobind(struct unix_sock* u) {
 
         if (!addr)
             result = -ENOMEM;
-        else if (find_abstract(addr))
+        else if (find_abstract(u->sock->net, addr))
             addr_put(addr);
         else
             u->addr = addr;
@@ -440,7 +441,7 @@ static int unix_bind(struct socket* sock, const struct sockaddr* name, socklen_t
 
         if (u->addr)
             result = -EINVAL;
-        else if (is_abstract(addr) && find_abstract(addr))
+        else if (is_abstract(addr) && find_abstract(sock->net, addr))
             result = -EADDRINUSE;
         else
             u->addr = addr;
@@ -614,7 +615,7 @@ static int connect_stream(struct socket* sock, const struct sockaddr* name, sock
     if (!embryo) return -ENOMEM;
 
     for (;;) {
-        struct unix_sock* listener = find_sock(name, len, u->type, &result);
+        struct unix_sock* listener = find_sock(sock->net, name, len, u->type, &result);
         if (!listener) break;
 
         mutex_lock(&unix_mutex);
@@ -683,7 +684,7 @@ static int connect_dgram(struct socket* sock, const struct sockaddr* name, sockl
             if (result < 0) return result;
         }
 
-        other = find_sock(name, len, u->type, &result);
+        other = find_sock(sock->net, name, len, u->type, &result);
         if (!other) return result;
     }
 
@@ -931,7 +932,7 @@ static ssize_t send_dgram(struct socket* sock, struct socket_msg* msg) {
     memcpy(m->data, msg->data, msg->len);
 
     if (msg->name)
-        other = find_sock(msg->name, msg->name_len, u->type, &error);
+        other = find_sock(sock->net, msg->name, msg->name_len, u->type, &error);
 
     while (!error) {
         LIST_HEAD(lost);
@@ -1347,6 +1348,8 @@ void unix_seq_show(struct seq_file* m) {
 
     list_for_each_entry(u, &unix_socks, node) {
         struct file* file = u->sock ? u->sock->file : NULL;
+
+        if (u->sock && u->sock->net != current_net()) continue;
 
         seq_printf(m, "%016llx: %08X %08X %08X %04X %02X %5llu", (u64)u, u->count, 0,
                    u->state == UNIX_LISTENING ? 0x10000 : 0, u->type,

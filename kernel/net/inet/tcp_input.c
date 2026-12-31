@@ -959,10 +959,10 @@ static void state_listen(struct sock* sk, struct sk_buff* skb, const struct tcp_
     sock_put(child);
 }
 
-static struct sock* find_socket(const struct tcp_in* in) {
-    struct sock* sk = inet_lookup_conn(&tcp_table, &in->saddr, in->sport, &in->daddr, in->dport, in->iif);
+static struct sock* find_socket(const struct net* net, const struct tcp_in* in) {
+    struct sock* sk = inet_lookup_conn(&tcp_table, net, &in->saddr, in->sport, &in->daddr, in->dport, in->iif);
 
-    return sk ? sk : inet_lookup(&tcp_table, &in->saddr, in->sport, &in->daddr, in->dport, in->iif, TCP_LISTEN);
+    return sk ? sk : inet_lookup(&tcp_table, net, &in->saddr, in->sport, &in->daddr, in->dport, in->iif, TCP_LISTEN);
 }
 
 static int tcp_rcv(struct sk_buff* skb) {
@@ -977,7 +977,7 @@ static int tcp_rcv(struct sk_buff* skb) {
     }
 
     for (int attempt = 0; attempt < 2; attempt++) {
-        struct sock* sk = find_socket(&in);
+        struct sock* sk = find_socket(skb->dev->net, &in);
 
         if (!sk) break;
 
@@ -1026,7 +1026,7 @@ static void tcp_err(struct sk_buff* skb, const struct in6_addr* saddr, const str
                     u32 info) {
     const struct tcphdr* th = (const struct tcphdr*)skb->data;
     int family = IPCB(skb)->family == 4 ? AF_INET : AF_INET6;
-    struct sock* sk = inet_lookup_conn(&tcp_table, daddr, th->dest, saddr, th->source, 0);
+    struct sock* sk = inet_lookup_conn(&tcp_table, skb->dev->net, daddr, th->dest, saddr, th->source, 0);
     int error;
 
     (void)info;

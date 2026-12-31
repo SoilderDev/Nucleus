@@ -180,6 +180,7 @@ static void deliver_many(struct sk_buff* skb, const struct udphdr* uh) {
     spin_lock_bh(&bucket->lock);
 
     list_for_each_entry(inet, &bucket->list, bind_node) {
+        if (inet->sk.net != skb->dev->net) continue;
         if (inet_score(inet, &parm->saddr, uh->source, &parm->daddr, uh->dest, parm->iif) < 0) continue;
         if (inet_addr_is_multicast(&parm->daddr) && !inet_mc_wanted(&inet->sk, &parm->daddr, skb->dev->ifindex)) continue;
 
@@ -216,7 +217,7 @@ static int udp_rcv(struct sk_buff* skb) {
         return 0;
     }
 
-    struct sock* sk = inet_lookup(&udp_table, &parm->saddr, uh->source, &parm->daddr, uh->dest, parm->iif, 0);
+    struct sock* sk = inet_lookup(&udp_table, skb->dev->net, &parm->saddr, uh->source, &parm->daddr, uh->dest, parm->iif, 0);
 
     if (sk) {
         deliver(sk, skb);
@@ -252,7 +253,7 @@ static ssize_t udp_recvmsg(struct sock* sk, struct socket_msg* msg) {
 static void udp_err(struct sk_buff* skb, const struct in6_addr* saddr, const struct in6_addr* daddr, u8 type, u8 code,
                     u32 info) {
     const struct udphdr* uh = (const struct udphdr*)skb->data;
-    struct sock* sk = inet_lookup(&udp_table, daddr, uh->dest, saddr, uh->source, IPCB(skb)->iif, 0);
+    struct sock* sk = inet_lookup(&udp_table, skb->dev->net, daddr, uh->dest, saddr, uh->source, IPCB(skb)->iif, 0);
 
     if (!sk) return;
 
@@ -341,7 +342,7 @@ static void show(struct seq_file* m, bool v6) {
         spin_lock_bh(&udp_table.bind[i].lock);
 
         list_for_each_entry(inet, &udp_table.bind[i].list, bind_node) {
-            if (sk_is_v6(&inet->sk) != v6) continue;
+            if (inet->sk.net != current_net() || sk_is_v6(&inet->sk) != v6) continue;
 
             inet_seq_sock(m, &inet->sk, slot++, inet->sk.wmem_alloc, inet->sk.rmem_alloc, 0, 0, 0, 0);
             seq_printf(m, " %d %p %d\n", inet->sk.refs + 1, NULL, inet->sk.drops);
@@ -368,7 +369,7 @@ u32 udp_count(bool v6) {
         spin_lock_bh(&udp_table.bind[i].lock);
 
         list_for_each_entry(inet, &udp_table.bind[i].list, bind_node)
-            count += sk_is_v6(&inet->sk) == v6;
+            count += inet->sk.net == current_net() && sk_is_v6(&inet->sk) == v6;
 
         spin_unlock_bh(&udp_table.bind[i].lock);
     }

@@ -1,6 +1,6 @@
 # Users, capabilities and namespaces
 
-`kernel/proc/cred.c`, `kernel/proc/nsproxy.c`, `kernel/proc/pid.c`, `kernel/fs/namespace.c`, `kernel/syscall/cred.c`, `<nucleus/proc/cred.h>`, `<nucleus/proc/nsproxy.h>`
+`kernel/proc/cred.c`, `kernel/proc/nsproxy.c`, `kernel/proc/pid.c`, `kernel/fs/namespace.c`, `kernel/net/net_namespace.c`, `kernel/ipc/`, `kernel/syscall/cred.c`, `<nucleus/proc/cred.h>`, `<nucleus/proc/nsproxy.h>`
 
 This is what programs like Bubblewrap and Flatpak build their containers from. The calls and files are those of Linux.
 
@@ -38,6 +38,10 @@ Do this once, where the number enters or leaves the kernel.
 | `mnt` | `CLONE_NEWNS` | What is mounted where |
 | `uts` | `CLONE_NEWUTS` | Name of the host and domain |
 | `pid` | `CLONE_NEWPID` | Numbers of processes |
+| `net` | `CLONE_NEWNET` | Interfaces, addresses, routes, ports |
+| `ipc` | `CLONE_NEWIPC` | [System V IPC](#system-v-ipc) |
+
+There are no namespaces for control groups and clocks, because Nucleus has no control groups.
 
 The links in `/proc/PID/ns` lead to files that keep a namespace alive, and that `setns` takes.
 
@@ -64,3 +68,19 @@ As with ids, do this once where the number enters or leaves the kernel. A task n
 The first process of a namespace has the number 1. It gets the orphans, cannot be killed from inside, and takes all others with it when it ends. `prctl(PR_SET_CHILD_SUBREAPER)` lets any other process collect the orphans below it.
 
 A `/proc` shows the processes of the namespace in which it was mounted.
+
+### Network
+
+A new namespace has nothing but its own `lo`, which is down. `struct net` in `<nucleus/net/net_namespace.h>` stands for it: sockets, interfaces, routes and packets lead to theirs. `current_net()` is that of the current task, `init_net` the first one.
+
+- Interfaces cannot move to another namespace and there are no `veth` pairs, so a namespace has no way to the outside. Sandboxes use it to cut a program off.
+- Names and ports of sockets are separate, also those of abstract UNIX sockets and of netlink.
+- `lo` is interface 1 everywhere. The numbers of all others are unique over all namespaces.
+- `/sys/class/net` shows the first namespace, `/proc/net` that of the reader.
+- Ask `net_capable(net, cap)` before a change to the network, not `capable`.
+
+A namespace ends when no socket and no task uses it any more. Its own work queue then takes down the interfaces.
+
+## System V IPC
+
+`kernel/ipc/`, option `SYSVIPC`, has shared memory, semaphores and message queues. Objects are found by their key and stay until somebody removes them, so `ipcs` and `ipcrm` are worth a look after a crash. A segment of shared memory is a file in memory, of which `shmat` makes an ordinary mapping. `/proc/sysvipc` lists everything, and the limits are in `/proc/sys/kernel`.

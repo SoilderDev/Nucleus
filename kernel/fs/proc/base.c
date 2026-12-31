@@ -821,7 +821,25 @@ static int pid_ns_link(struct task_struct* task, int fd, struct path* out) {
     return ns_get_path(task, CLONE_NEWPID, out);
 }
 
+static int net_ns_link(struct task_struct* task, int fd, struct path* out) {
+    (void)fd;
+
+    return ns_get_path(task, CLONE_NEWNET, out);
+}
+
+#ifdef CONFIG_SYSVIPC
+static int ipc_ns_link(struct task_struct* task, int fd, struct path* out) {
+    (void)fd;
+
+    return ns_get_path(task, CLONE_NEWIPC, out);
+}
+#endif
+
 static const struct proc_entry ns_table[] = {
+#ifdef CONFIG_SYSVIPC
+    { .name = "ipc", .mode = S_IFLNK | 0777, .get_link = ipc_ns_link },
+#endif
+    { .name = "net", .mode = S_IFLNK | 0777, .get_link = net_ns_link },
     { .name = "pid", .mode = S_IFLNK | 0777, .get_link = pid_ns_link },
     { .name = "mnt", .mode = S_IFLNK | 0777, .get_link = mnt_ns_link },
     { .name = "user", .mode = S_IFLNK | 0777, .get_link = user_ns_link },

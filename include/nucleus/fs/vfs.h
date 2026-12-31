@@ -375,6 +375,7 @@ struct inode {
     struct pipe* pipe;  // of a FIFO that has been opened
     struct file_lock* locks;        // see locks.c
     void* private_data;
+    void* shm;                  // the segment of shared memory (System V) that it is
 };
 
 struct dentry {
@@ -569,7 +570,7 @@ ssize_t file_write(struct file* file, const void* buf, usize count, off_t* pos);
 bool file_seekable(struct file* file);
 
 // A file without a name, for shared anonymous memory
-struct file* anon_shared_file(u64 size);
+struct file* anon_shared_file(u64 size, cstr name);
 
 // A file that only exists in memory, for memfd_create(). Seals forbid changes to it, for good.
 struct file* memfd_file(cstr name, mode_t mode, u32 seals);

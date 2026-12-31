@@ -5,6 +5,7 @@
 #include <nucleus/string.h>
 #include <nucleus/dev/device.h>
 #include <nucleus/mem/slab.h>
+#include <nucleus/net/net_namespace.h>
 #include <nucleus/net/netlink.h>
 
 #define UEVENT_SIZE 2048
@@ -41,7 +42,7 @@ static int send(struct device* dev, cstr action, const char* extra, usize extra_
 
     pos += device_uevent_env(dev, buf + pos, UEVENT_SIZE - pos);
     pos = uevent_add(buf, pos, UEVENT_SIZE, "SEQNUM=%llu", __atomic_add_fetch(&sequence, 1, __ATOMIC_RELAXED));
-    netlink_broadcast(NETLINK_KOBJECT_UEVENT, 1, buf, pos);
+    netlink_broadcast(&init_net, NETLINK_KOBJECT_UEVENT, 1, buf, pos);
     kfree(buf);
 
     return 0;

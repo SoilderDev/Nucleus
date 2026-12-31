@@ -303,7 +303,7 @@ void addrconf_all_changed(void) {
         old[i] = new[i];
         ((int*)&net_sysctls.conf6)[i] = new[i];
 
-        for_each_netdev(dev) {
+        for_each_netdev(NULL, dev) {
             if (!dev->ip_ptr) continue;
 
             if (new + i == &net_sysctls.all6.disable_ipv6)
@@ -436,7 +436,7 @@ static void advert_worker(struct work_struct* work) {
 
         rtnl_lock();
 
-        struct net_device* dev = __dev_get_by_index(skb->skb_iif);
+        struct net_device* dev = __dev_get_by_index(NULL, skb->skb_iif);
 
         if (dev && dev->ip_ptr)
             handle_advert(dev->ip_ptr, skb);

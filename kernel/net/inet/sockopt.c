@@ -70,16 +70,16 @@ struct group_req {
 
 // Groups ---------------------------------------------------------------------------------------
 
-static struct net_device* group_dev(const struct in6_addr* group, be32_t address, int ifindex) {
-    if (ifindex) return __dev_get_by_index(ifindex);
+static struct net_device* group_dev(struct net* net, const struct in6_addr* group, be32_t address, int ifindex) {
+    if (ifindex) return __dev_get_by_index(net, ifindex);
 
     if (address) {
         struct in6_addr own = v4_to_in6(address);
 
-        return inet_addr_dev(&own, NULL);
+        return inet_addr_dev(net, &own, NULL);
     }
 
-    struct flowi fl = { .daddr = *group };
+    struct flowi fl = { .net = net, .daddr = *group };
     struct dst_entry* dst;
     struct net_device* dev = NULL;
 
@@ -98,7 +98,7 @@ static int join_group(struct sock* sk, const struct in6_addr* group, be32_t addr
 
     rtnl_lock();
 
-    struct net_device* dev = group_dev(group, address, ifindex);
+    struct net_device* dev = group_dev(sk->net, group, address, ifindex);
     struct inet_mc_socklist** place = &inet->mc_list;
     struct inet_mc_socklist* entry = join ? kzalloc(sizeof(*entry)) : NULL;
     int error = dev || !join ? 0 : -ENODEV;
@@ -123,7 +123,7 @@ static int join_group(struct sock* sk, const struct in6_addr* group, be32_t addr
     } else if (!error) {
         entry = *place;
         *place = entry->next;
-        dev = __dev_get_by_index(entry->ifindex);
+        dev = __dev_get_by_index(sk->net, entry->ifindex);
     }
 
     release_sock(sk);
@@ -160,7 +160,7 @@ void inet_mc_drop(struct sock* sk) {
 
     while (entry) {
         struct inet_mc_socklist* next = entry->next;
-        struct net_device* dev = __dev_get_by_index(entry->ifindex);
+        struct net_device* dev = __dev_get_by_index(sk->net, entry->ifindex);
 
         if (dev)
             ip_mc_leave(dev, &entry->group);
@@ -276,12 +276,12 @@ static int set_ip(struct sock* sk, int name, const void* value, socklen_t len) {
 
         if (!mreq.ifindex && mreq.address) {
             struct in6_addr own = v4_to_in6(mreq.address);
-            struct net_device* dev = inet_addr_dev(&own, NULL);
+            struct net_device* dev = inet_addr_dev(sk->net, &own, NULL);
 
             if (!dev) return -EADDRNOTAVAIL;
 
             mreq.ifindex = dev->ifindex;
-        } else if (mreq.ifindex && !__dev_get_by_index(mreq.ifindex)) {
+        } else if (mreq.ifindex && !__dev_get_by_index(sk->net, mreq.ifindex)) {
             return -EADDRNOTAVAIL;
         }
 
@@ -336,7 +336,7 @@ static int set_ipv6(struct sock* sk, int name, const void* value, socklen_t len)
         inet->mc_all = number;
         return 0;
     case IPV6_MULTICAST_IF:
-        if (number && !__dev_get_by_index(number)) return -ENODEV;
+        if (number && !__dev_get_by_index(sk->net, number)) return -ENODEV;
         inet->mc_index = number;
         return 0;
     case IPV6_ADD_MEMBERSHIP:

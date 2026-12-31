@@ -65,6 +65,7 @@ struct nl_buffer {
 };
 
 struct nl_request {
+    struct net* net;
     const struct nlmsghdr* header;
     const void* data;
     usize length;
@@ -85,8 +86,10 @@ struct netlink_protocol {
 
 int netlink_register(struct netlink_protocol* protocol);
 
+struct net;
+
 // Sends a message from the kernel to everybody in a group
-void netlink_broadcast(int protocol, u32 group, const void* data, usize length);
+void netlink_broadcast(const struct net* net, int protocol, u32 group, const void* data, usize length);
 
 void* nl_start(struct nl_buffer* buf, const struct nlmsghdr* request, u16 type, u16 flags, usize payload);
 void nl_end(struct nl_buffer* buf);

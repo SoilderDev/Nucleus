@@ -1,3 +1,4 @@
+#include <nucleus/ipc.h>
 #include <nucleus/net/inet_sock.h>
 #include <nucleus/net/socket.h>
 #include <nucleus/random.h>
@@ -126,6 +127,11 @@ static const struct proc_entry kernel_table[] = {
     { .name = "domainname", .mode = S_IFREG | 0644, .show = show_domainname, .write = write_domainname },
     { .name = "hostname", .mode = S_IFREG | 0644, .show = show_hostname, .write = write_hostname },
     PROC_TEXT("ngroups_max", STRING(NGROUPS_MAX) "\n"),
+#ifdef CONFIG_SYSVIPC
+    PROC_TEXT("msgmax", STRING(MSGMAX) "\n"),
+    PROC_TEXT("msgmnb", STRING(MSGMNB) "\n"),
+    PROC_TEXT("msgmni", STRING(MSGMNI) "\n"),
+#endif
     PROC_FILE("osrelease", show_osrelease),
     PROC_FILE("ostype", show_ostype),
     PROC_TEXT("overflowgid", "65534\n"),
@@ -133,6 +139,12 @@ static const struct proc_entry kernel_table[] = {
     PROC_TEXT("pid_max", STRING(PID_MAX) "\n"),
     PROC_DIR("random", random_table),
     PROC_TEXT("randomize_va_space", "2\n"),
+#ifdef CONFIG_SYSVIPC
+    PROC_TEXT("sem", STRING(SEMMSL) "\t1024000000\t" STRING(SEMOPM) "\t" STRING(SEMMNI) "\n"),
+    PROC_TEXT("shmall", "18446744073692774399\n"),
+    PROC_TEXT("shmmax", "18446744073692774399\n"),
+    PROC_TEXT("shmmni", STRING(SHMMNI) "\n"),
+#endif
     PROC_TEXT("tainted", "0\n"),
     PROC_TEXT("threads-max", STRING(PID_MAX) "\n"),
     PROC_FILE("version", show_version),

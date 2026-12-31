@@ -409,11 +409,11 @@ struct arpreq {
     char dev[IFNAMSIZ];
 };
 
-int arp_ioctl(u64 cmd, void* arg) {
+int arp_ioctl(struct net* net, u64 cmd, void* arg) {
     struct arpreq r;
 
     if (cmd < SIOCDARP || cmd > SIOCSARP) return -ENOIOCTLCMD;
-    if (cmd != SIOCGARP && !capable(CAP_NET_ADMIN)) return -EPERM;
+    if (cmd != SIOCGARP && !net_capable(net, CAP_NET_ADMIN)) return -EPERM;
     if (copy_from_user(&r, arg, sizeof(r))) return -EFAULT;
     if (r.pa.sa_family != AF_INET) return -EPFNOSUPPORT;
 
@@ -423,11 +423,11 @@ int arp_ioctl(u64 cmd, void* arg) {
     r.dev[IFNAMSIZ - 1] = '\0';
 
     if (r.dev[0]) {
-        dev = __dev_get_by_name(r.dev);
+        dev = __dev_get_by_name(net, r.dev);
 
         if (!dev) return -ENODEV;
     } else {
-        struct flowi fl = { .daddr = key };
+        struct flowi fl = { .net = net, .daddr = key };
         struct fib_info* f;
         int error = fib_lookup(&fl, &f);
 
@@ -469,7 +469,7 @@ static void show_arp(struct neighbour* n, void* arg) {
     char ip[INET_ADDR_TEXT];
     char ha[MAX_ADDR_LEN * 3 + 1] = "";
 
-    if (!ipv6_addr_v4mapped(&n->key) || n->state == NUD_NOARP) return;
+    if (!ipv6_addr_v4mapped(&n->key) || n->state == NUD_NOARP || n->dev->net != current_net()) return;
 
     for (int i = 0; i < n->dev->addr_len; i++)
         sprintf(ha + (i ? i * 3 - 1 : 0), i ? ":%02x" : "%02x", n->ha[i]);

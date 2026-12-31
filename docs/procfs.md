@@ -13,9 +13,9 @@ Mount it with `mount -t proc proc /proc`. The text formats are those of Linux, s
 | `sysctl.c` | `/proc/sys` |
 | `generic.c` | Entries that come and go |
 
-Processes have `auxv`, `cmdline`, `comm`, `cwd`, `environ`, `exe`, `fd`, `fdinfo`, `limits`, `maps`, `mem`, `mountinfo`, `mounts`, `net`, `oom_score`, `oom_score_adj`, `personality`, `root`, `stat`, `statm`, `status`, `syscall`, `task` and `wchan`.
+Processes have `auxv`, `cmdline`, `comm`, `cwd`, `environ`, `exe`, `fd`, `fdinfo`, `limits`, `maps`, `mem`, `mountinfo`, `mounts`, `net`, `ns`, `oom_score`, `oom_score_adj`, `personality`, `root`, `stat`, `statm`, `status`, `syscall`, `task` and `wchan`.
 
-The system has `cmdline`, `consoles`, `cpuinfo`, `devices`, `diskstats`, `fb`, `filesystems`, `interrupts`, `loadavg`, `meminfo`, `misc`, `partitions`, `stat`, `swaps`, `uptime`, `version`, `vmstat`, `bus/input/devices` and `tty/drivers`, and `asound` describes [sound cards](sound.md). `net` has the files of the [network](networking.md) that tools such as `netstat` read.
+The system has `cmdline`, `consoles`, `cpuinfo`, `devices`, `diskstats`, `fb`, `filesystems`, `interrupts`, `loadavg`, `meminfo`, `misc`, `partitions`, `stat`, `swaps`, `uptime`, `version`, `vmstat`, `bus/input/devices`, `sysvipc` and `tty/drivers`, and `asound` describes [sound cards](sound.md). `net` has the files of the [network](networking.md) that tools such as `netstat` read.
 
 ## Adding a file
 

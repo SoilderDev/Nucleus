@@ -54,6 +54,7 @@ static bool overlap(const struct inet_sock* a, const struct inet_sock* b) {
 
 // Whether b, which has the port already, keeps a from getting it
 static bool conflicts(const struct sock* a, const struct sock* b) {
+    if (a->net != b->net) return false;
     if (a->bound_dev_if && b->bound_dev_if && a->bound_dev_if != b->bound_dev_if) return false;
     if (sock_flag(a, SO_REUSEPORT) && sock_flag(b, SO_REUSEPORT) && a->uid == b->uid) return false;
 
@@ -161,7 +162,7 @@ int inet_score(const struct inet_sock* inet, const struct in6_addr* saddr, be16_
     return score + (v4 != sk_is_v6(&inet->sk));
 }
 
-struct sock* inet_lookup(struct inet_hashinfo* info, const struct in6_addr* saddr, be16_t sport,
+struct sock* inet_lookup(struct inet_hashinfo* info, const struct net* net, const struct in6_addr* saddr, be16_t sport,
                          const struct in6_addr* daddr, be16_t dport, int iif, u8 state) {
     struct inet_bucket* bucket = bind_bucket(info, ntohs(dport));
     struct inet_sock* inet;
@@ -173,7 +174,7 @@ struct sock* inet_lookup(struct inet_hashinfo* info, const struct in6_addr* sadd
     spin_lock_bh(&bucket->lock);
 
     list_for_each_entry(inet, &bucket->list, bind_node) {
-        if (state && inet->sk.state != state) continue;
+        if (inet->sk.net != net || (state && inet->sk.state != state)) continue;
 
         int score = inet_score(inet, saddr, sport, daddr, dport, iif);
 
@@ -196,12 +197,12 @@ struct sock* inet_lookup(struct inet_hashinfo* info, const struct in6_addr* sadd
     return best;
 }
 
-static struct inet_sock* find_conn(struct inet_bucket* bucket, const struct in6_addr* saddr, be16_t sport,
+static struct inet_sock* find_conn(struct inet_bucket* bucket, const struct net* net, const struct in6_addr* saddr, be16_t sport,
                                    const struct in6_addr* daddr, be16_t dport, int iif) {
     struct inet_sock* inet;
 
     list_for_each_entry(inet, &bucket->list, hash_node) {
-        if (inet->dport == sport && inet->sport == dport && ipv6_addr_equal(&inet->daddr, saddr) &&
+        if (inet->sk.net == net && inet->dport == sport && inet->sport == dport && ipv6_addr_equal(&inet->daddr, saddr) &&
             ipv6_addr_equal(&inet->saddr, daddr) && (!inet->sk.bound_dev_if || !iif || inet->sk.bound_dev_if == iif))
             return inet;
     }
@@ -209,13 +210,13 @@ static struct inet_sock* find_conn(struct inet_bucket* bucket, const struct in6_
     return NULL;
 }
 
-struct sock* inet_lookup_conn(struct inet_hashinfo* info, const struct in6_addr* saddr, be16_t sport,
+struct sock* inet_lookup_conn(struct inet_hashinfo* info, const struct net* net, const struct in6_addr* saddr, be16_t sport,
                               const struct in6_addr* daddr, be16_t dport, int iif) {
     struct inet_bucket* bucket = &info->conn[hash_conn(saddr, sport, daddr, dport) % INET_CONN_SIZE];
 
     spin_lock_bh(&bucket->lock);
 
-    struct inet_sock* inet = find_conn(bucket, saddr, sport, daddr, dport, iif);
+    struct inet_sock* inet = find_conn(bucket, net, saddr, sport, daddr, dport, iif);
     struct sock* sk = inet && sock_hold_not_zero(&inet->sk) ? &inet->sk : NULL;
 
     spin_unlock_bh(&bucket->lock);
@@ -230,7 +231,7 @@ int inet_hash_conn(struct inet_hashinfo* info, struct sock* sk) {
 
     spin_lock_bh(&bucket->lock);
 
-    bool taken = find_conn(bucket, &inet->daddr, inet->dport, &inet->saddr, inet->sport, sk->bound_dev_if);
+    bool taken = find_conn(bucket, sk->net, &inet->daddr, inet->dport, &inet->saddr, inet->sport, sk->bound_dev_if);
 
     if (!taken)
         list_add(&inet->hash_node, &bucket->list);

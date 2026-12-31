@@ -16,6 +16,7 @@ config NOINIT_WARN
 source "kernel/fs/Kconfig"
 source "kernel/block/Kconfig"
 source "kernel/scsi/Kconfig"
+source "kernel/ipc/Kconfig"
 source "kernel/net/Kconfig"
 source "kernel/sound/Kconfig"
 source "kernel/dma-buf/Kconfig"

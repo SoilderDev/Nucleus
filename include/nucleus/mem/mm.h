@@ -44,6 +44,10 @@ struct inode;
 struct task_struct;
 
 // A range of user addresses with the same backing and permissions
+static inline u64 page_align(u64 value) {
+    return (value + PAGE_SIZE - 1) & PAGE_MASK;
+}
+
 struct vm_area_struct {
     struct list_head node;
     u64 vm_start;
@@ -75,6 +79,8 @@ struct mm_struct {
 };
 
 #define MAX_MAP_COUNT 65530
+
+int vm_detach_shm(struct mm_struct* mm, u64 address);
 
 struct mm_struct* mm_alloc(void);
 struct mm_struct* dup_mm(struct mm_struct* old);

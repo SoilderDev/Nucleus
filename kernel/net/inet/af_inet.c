@@ -73,7 +73,7 @@ void inet_sk_flow(const struct sock* sk, struct flowi* fl) {
     const struct inet_sock* inet = inet_sk(sk);
 
     *fl = (struct flowi) {
-        .saddr = inet->saddr, .daddr = inet->daddr, .oif = sk->bound_dev_if, .proto = sk->protocol,
+        .net = sk->net, .saddr = inet->saddr, .daddr = inet->daddr, .oif = sk->bound_dev_if, .proto = sk->protocol,
         .tos = inet_is_v4(inet) ? inet->tos : inet->tclass, .sport = inet->sport, .dport = inet->dport, .mark = sk->mark,
     };
 
@@ -143,17 +143,17 @@ static int inet_bind(struct socket* sock, const struct sockaddr* addr, socklen_t
     if (!inet_addr_any(&address)) {
         if (!ipv6_addr_v4mapped(&address) && ipv6_addr_is_linklocal(&address) && !oif && !sk->bound_dev_if) return -EINVAL;
 
-        struct net_device* dev = oif ? __dev_get_by_index(oif) : NULL;
+        struct net_device* dev = oif ? __dev_get_by_index(sk->net, oif) : NULL;
 
         if (oif && !dev) return -ENODEV;
 
-        u8 type = inet_addr_type(&address, dev);
+        u8 type = inet_addr_type(sk->net, &address, dev);
 
         if (type != RTN_LOCAL && type != RTN_MULTICAST && type != RTN_BROADCAST && !inet->freebind) return -EADDRNOTAVAIL;
     }
 
     if (port && ntohs(port) < net_sysctls.unprivileged_port_start && sk->type != SOCK_RAW &&
-        !capable(CAP_NET_BIND_SERVICE)) return -EACCES;
+        !net_capable(sk->net, CAP_NET_BIND_SERVICE)) return -EACCES;
 
     lock_sock(sk);
 
@@ -393,7 +393,7 @@ static int inet_ioctl(struct socket* sock, u64 cmd, void* arg) {
     struct sock* sk = sock->sk;
 
     if (sk_is_v6(sk)) {
-        int result = inet6_ioctl(cmd, arg);
+        int result = inet6_ioctl(sk->net, cmd, arg);
 
         if (result != -ENOIOCTLCMD) return result;
     }
@@ -449,12 +449,12 @@ static int inet_create(struct socket* sock, int protocol) {
     }
 
     if (!p) return type_known ? -EPROTONOSUPPORT : -ESOCKTNOSUPPORT;
-    if (p->privileged && !capable(CAP_NET_RAW)) return -EPERM;
+    if (p->privileged && !net_capable(sock->net, CAP_NET_RAW)) return -EPERM;
 
     sock->protocol = protocol ? protocol : p->protocol;
     sock->ops = &inet_ops;
 
-    struct sock* sk = sk_alloc(sock, p->prot, p->prot->obj_size);
+    struct sock* sk = sk_alloc(sock->net, sock, p->prot, p->prot->obj_size);
 
     if (!sk) return -ENOMEM;
 

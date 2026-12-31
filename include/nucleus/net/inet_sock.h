@@ -111,10 +111,10 @@ int inet_score(const struct inet_sock* inet, const struct in6_addr* saddr, be16_
 // Adds or removes a connection. -EADDRNOTAVAIL if there is the same one already.
 int inet_hash_conn(struct inet_hashinfo* info, struct sock* sk);
 void inet_unhash_conn(struct inet_hashinfo* info, struct sock* sk);
-struct sock* inet_lookup_conn(struct inet_hashinfo* info, const struct in6_addr* saddr, be16_t sport,
+struct sock* inet_lookup_conn(struct inet_hashinfo* info, const struct net* net, const struct in6_addr* saddr, be16_t sport,
                               const struct in6_addr* daddr, be16_t dport, int iif);
 // The best socket for a packet, with a reference
-struct sock* inet_lookup(struct inet_hashinfo* info, const struct in6_addr* saddr, be16_t sport,
+struct sock* inet_lookup(struct inet_hashinfo* info, const struct net* net, const struct in6_addr* saddr, be16_t sport,
                          const struct in6_addr* daddr, be16_t dport, int iif, u8 state);    // 0: any
 
 // The families

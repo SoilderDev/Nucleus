@@ -1,3 +1,4 @@
+#include <nucleus/net/net_namespace.h>
 #include <nucleus/errno.h>
 #include <nucleus/stdio.h>
 #include <nucleus/mem/slab.h>
@@ -228,17 +229,22 @@ void netdev_sysfs_init(struct net_device* dev) {
     dev->dev.cls = &net_class;
 }
 
+// /sys only shows the first namespace, where every name exists once
 int netdev_sysfs_add(struct net_device* dev) {
+    if (dev->net != &init_net) return 0;
+
     strncpy(dev->dev.name, dev->name, IFNAMSIZ);
 
     return device_add(&dev->dev);
 }
 
 void device_del_netdev(struct net_device* dev) {
+    if (dev->net != &init_net) return;
+
     get_device(&dev->dev);          // the memory stays until free_netdev()
     device_unregister(&dev->dev);
 }
 
 int netdev_sysfs_rename(struct net_device* dev, cstr name) {
-    return device_rename(&dev->dev, name);
+    return dev->net == &init_net ? device_rename(&dev->dev, name) : 0;
 }

@@ -515,7 +515,7 @@ static int devtmpfs_mount(struct file_system_type* type, u32 flags, cstr source,
 
 static struct file_system_type devtmpfs_type = { .name = "devtmpfs", .mount = devtmpfs_mount, .nodev = true };
 
-struct file* anon_shared_file(u64 size) {
+struct file* anon_shared_file(u64 size, cstr name) {
     if (size > RAMFS_MAX_SIZE) return NULL;
 
     struct inode* inode = ramfs_inode(devtmpfs_sb, S_IFREG | 0600, 0);
@@ -524,7 +524,7 @@ struct file* anon_shared_file(u64 size) {
     inode->nlink = 0;
     inode->size = size;
 
-    struct file* file = alloc_file_pseudo(inode, &ramfs_file_fops, O_RDWR, "/dev/zero (deleted)");
+    struct file* file = alloc_file_pseudo(inode, &ramfs_file_fops, O_RDWR, name);
 
     iput(inode);
 

@@ -3,6 +3,7 @@
 #include <nucleus/string.h>
 #include <nucleus/dev/device.h>
 #include <nucleus/fs/vfs.h>
+#include <nucleus/ipc.h>
 #include <nucleus/mem/mm.h>
 #include <nucleus/mem/pmm.h>
 #include <nucleus/mem/slab.h>
@@ -33,10 +34,6 @@
 #define MS_SYNC       4
 
 #define LOW_ADDRESS_END 0x80000000ULL
-
-static u64 page_align(u64 value) {
-    return (value + PAGE_SIZE - 1) & PAGE_MASK;
-}
 
 struct mm_struct* mm_alloc(void) {
     struct mm_struct* mm = kzalloc(sizeof(*mm));
@@ -77,6 +74,12 @@ static void free_vma(struct mm_struct* mm, struct vm_area_struct* vma) {
 
     if (vma->vm_file) {
         count_mapping(vma, -1);
+
+#ifdef CONFIG_SYSVIPC
+        if (vma->vm_file->inode->shm)
+            shm_unmapped(vma->vm_file->inode);
+#endif
+
         fput(vma->vm_file);
     }
 
@@ -404,7 +407,7 @@ static i64 do_mmap(struct mm_struct* mm, struct file* file, u64 address, u64 len
             get_file(file);
     } else if (type != MAP_PRIVATE) {
         // Shared anonymous memory is a file without a name
-        file = anon_shared_file(length);
+        file = anon_shared_file(length, "/dev/zero (deleted)");
         if (!file) return -ENOMEM;
 
         vm_flags |= VM_SHARED;
@@ -491,6 +494,34 @@ int vm_munmap(struct mm_struct* mm, u64 address, u64 length) {
     mutex_unlock(&mm->mmap_lock);
 
     return result;
+}
+
+// Unmaps what is left of a segment of shared memory that was attached at `address`
+int vm_detach_shm(struct mm_struct* mm, u64 address) {
+    struct vm_area_struct* vma;
+    struct vm_area_struct* next;
+    struct inode* inode = NULL;
+    u64 end = 0;
+
+    mutex_lock(&mm->mmap_lock);
+
+    list_for_each_entry_safe(vma, next, &mm->mmap, node) {
+        if (vma->vm_start < address || !vma->vm_file) continue;
+        if (inode ? vma->vm_start >= end || vma->vm_file->inode != inode : !vma->vm_file->inode->shm) continue;
+        if (vma->vm_start - address != vma->vm_pgoff * PAGE_SIZE) continue;
+
+        if (!inode) {
+            inode = vma->vm_file->inode;
+            end = address + page_align(inode->size);
+        }
+
+        vmm_zap_range(mm->pgd, vma->vm_start, vma->vm_end);
+        free_vma(mm, vma);
+    }
+
+    mutex_unlock(&mm->mmap_lock);
+
+    return inode ? 0 : -EINVAL;
 }
 
 static int do_mprotect(struct mm_struct* mm, u64 start, u64 end, u32 prot) {

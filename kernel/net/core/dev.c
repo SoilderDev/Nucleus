@@ -4,6 +4,7 @@
 #include <nucleus/fs/seq_file.h>
 #include <nucleus/mem/slab.h>
 #include <nucleus/net/ip.h>
+#include <nucleus/net/net_namespace.h>
 #include <nucleus/net/netdevice.h>
 #include <nucleus/proc/sched.h>
 #include <nucleus/smp/smp.h>
@@ -17,7 +18,6 @@
 #define WATCHDOG    (5 * TIMER_HZ)
 
 LIST_HEAD(dev_base_head);
-struct net_device* loopback_dev;
 
 static mutex_t rtnl_mutex = MUTEX_INIT;
 static LIST_HEAD(notifiers);
@@ -52,10 +52,10 @@ static void clear_state(struct net_device* dev, u32 bits) {
 
 // Finding interfaces ------------------------------------------------------------------
 
-struct net_device* __dev_get_by_index(int ifindex) {
+struct net_device* __dev_get_by_index(const struct net* net, int ifindex) {
     struct net_device* dev;
 
-    for_each_netdev_rcu(dev) {
+    for_each_netdev_rcu(net, dev) {
         if (dev->ifindex == ifindex)
             return dev;
     }
@@ -63,10 +63,10 @@ struct net_device* __dev_get_by_index(int ifindex) {
     return NULL;
 }
 
-struct net_device* __dev_get_by_name(cstr name) {
+struct net_device* __dev_get_by_name(const struct net* net, cstr name) {
     struct net_device* dev;
 
-    for_each_netdev_rcu(dev) {
+    for_each_netdev_rcu(net, dev) {
         if (!strncmp(dev->name, name, IFNAMSIZ))
             return dev;
     }
@@ -74,8 +74,8 @@ struct net_device* __dev_get_by_name(cstr name) {
     return NULL;
 }
 
-struct net_device* dev_get_by_index(int ifindex) {
-    struct net_device* dev = __dev_get_by_index(ifindex);
+struct net_device* dev_get_by_index(const struct net* net, int ifindex) {
+    struct net_device* dev = __dev_get_by_index(net, ifindex);
 
     return dev ? dev_hold(dev) : NULL;
 }
@@ -93,7 +93,7 @@ void register_netdevice_notifier(struct notifier_block* nb) {
     rtnl_lock();
     list_add_tail(&nb->node, &notifiers);
 
-    for_each_netdev(dev) {
+    for_each_netdev(NULL, dev) {
         nb->call(dev, NETDEV_REGISTER);
 
         if (dev->flags & IFF_UP)
@@ -123,7 +123,7 @@ static void deliver_all(struct sk_buff* skb, struct net_device* dev, bool outgoi
     struct packet_type* pt;
 
     list_for_each_entry_rcu(pt, &ptype_all, list) {
-        if (pt->dev && pt->dev != dev) continue;
+        if ((pt->dev && pt->dev != dev) || (pt->net && pt->net != dev->net)) continue;
 
         // A socket does not get what it has sent itself
         if (outgoing && skb->sk && pt->af_packet_priv == skb->sk) continue;
@@ -166,7 +166,7 @@ void netif_receive_skb(struct sk_buff* skb) {
         deliver_all(skb, dev, false);
 
     list_for_each_entry_rcu(pt, &ptype_base, list) {
-        if (pt->type != skb->protocol || (pt->dev && pt->dev != dev)) continue;
+        if (pt->type != skb->protocol || (pt->dev && pt->dev != dev) || (pt->net && pt->net != dev->net)) continue;
 
         // The last one gets the packet itself
         if (found) {
@@ -709,11 +709,11 @@ static bool valid_name(cstr name) {
 }
 
 // Fills in a %d
-static int choose_name(char* out, cstr name) {
+static int choose_name(const struct net* net, char* out, cstr name) {
     if (!valid_name(name)) return -EINVAL;
 
     if (!strchr(name, '%')) {
-        if (__dev_get_by_name(name)) return -EEXIST;
+        if (__dev_get_by_name(net, name)) return -EEXIST;
 
         strncpy(out, name, IFNAMSIZ);
         return 0;
@@ -730,7 +730,7 @@ static int choose_name(char* out, cstr name) {
 
         if (strlen(text) >= IFNAMSIZ) return -ENAMETOOLONG;
 
-        if (!__dev_get_by_name(text)) {
+        if (!__dev_get_by_name(net, text)) {
             strncpy(out, text, IFNAMSIZ);
             return 0;
         }
@@ -744,7 +744,7 @@ int dev_change_name(struct net_device* dev, cstr name) {
 
     if (!strcmp(dev->name, name)) return 0;
 
-    int error = choose_name(new, name);
+    int error = choose_name(dev->net, new, name);
 
     if (!error)
         error = netdev_sysfs_rename(dev, new);
@@ -775,6 +775,7 @@ struct net_device* alloc_netdev(usize priv_size, cstr name, void (*setup)(struct
 
     dev->priv = (u8*)dev + size;
     dev->refs = 1;
+    dev->net = &init_net;
     dev->watchdog_timeo = WATCHDOG;
     INIT_LIST_HEAD(&dev->dev_list);
     INIT_LIST_HEAD(&dev->mc_list);
@@ -799,17 +800,17 @@ void free_netdev(struct net_device* dev) {
 }
 
 int register_netdev(struct net_device* dev) {
-    static int last_index = 0;
+    static int last_index = LOOPBACK_IFINDEX;
     char name[IFNAMSIZ] = "";
 
     rtnl_lock();
 
-    int error = choose_name(name, dev->name);
+    int error = choose_name(dev->net, name, dev->name);
 
     if (!error) {
         strncpy(dev->name, name, IFNAMSIZ);
         memcpy(dev->perm_addr, dev->dev_addr, sizeof(dev->perm_addr));
-        dev->ifindex = ++last_index;
+        dev->ifindex = dev->flags & IFF_LOOPBACK ? LOOPBACK_IFINDEX : ++last_index;
         error = netdev_sysfs_add(dev);
     }
 
@@ -873,7 +874,7 @@ void dev_seq_show(struct seq_file* m) {
                 "bytes    packets errs drop fifo colls carrier compressed\n");
     rtnl_lock();
 
-    for_each_netdev(dev) {
+    for_each_netdev(current_net(), dev) {
         struct rtnl_link_stats64 s;
 
         dev_get_stats(dev, &s);
@@ -893,7 +894,7 @@ void dev_mcast_seq_show(struct seq_file* m) {
 
     rtnl_lock();
 
-    for_each_netdev(dev) {
+    for_each_netdev(current_net(), dev) {
         struct netdev_hw_addr* entry;
 
         spin_lock_bh(&dev->addr_lock);

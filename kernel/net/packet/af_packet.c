@@ -135,7 +135,7 @@ static void unhook(struct packet_sock* po) {
 }
 
 static int hook(struct packet_sock* po, int ifindex, be16_t protocol) {
-    struct net_device* dev = ifindex ? dev_get_by_index(ifindex) : NULL;
+    struct net_device* dev = ifindex ? dev_get_by_index(po->sk.net, ifindex) : NULL;
 
     if (ifindex && !dev) return -ENODEV;
 
@@ -149,6 +149,7 @@ static int hook(struct packet_sock* po, int ifindex, be16_t protocol) {
         return 0;
     }
 
+    po->hook.net = po->sk.net;
     po->hook.type = protocol;
     po->hook.dev = dev;
     po->hook.func = packet_rcv;
@@ -179,8 +180,8 @@ static int packet_bind(struct socket* sock, const struct sockaddr* addr, socklen
 
 // Interfaces that this socket has changed ---------------------------------------------------------
 
-static void change_member(const struct packet_mreq* mreq, bool add) {
-    struct net_device* dev = __dev_get_by_index(mreq->ifindex);
+static void change_member(const struct net* net, const struct packet_mreq* mreq, bool add) {
+    struct net_device* dev = __dev_get_by_index(net, mreq->ifindex);
 
     if (!dev) return;
 
@@ -201,7 +202,7 @@ static int membership(struct packet_sock* po, const struct packet_mreq* mreq, bo
 
     rtnl_lock();
 
-    if (!__dev_get_by_index(mreq->ifindex) && add) {
+    if (!__dev_get_by_index(po->sk.net, mreq->ifindex) && add) {
         rtnl_unlock();
         return -ENODEV;
     }
@@ -212,7 +213,7 @@ static int membership(struct packet_sock* po, const struct packet_mreq* mreq, bo
         if (new) {
             *new = (struct packet_member) { .next = po->members, .mreq = *mreq };
             po->members = new;
-            change_member(mreq, true);
+            change_member(po->sk.net, mreq, true);
         }
 
         rtnl_unlock();
@@ -227,7 +228,7 @@ static int membership(struct packet_sock* po, const struct packet_mreq* mreq, bo
 
     if (found) {
         *at = found->next;
-        change_member(&found->mreq, false);
+        change_member(po->sk.net, &found->mreq, false);
     }
 
     rtnl_unlock();
@@ -278,7 +279,7 @@ static ssize_t packet_sendmsg(struct socket* sock, struct socket_msg* msg) {
         protocol = to->sll_protocol;
     }
 
-    struct net_device* dev = dev_get_by_index(ifindex);
+    struct net_device* dev = dev_get_by_index(sk->net, ifindex);
 
     if (!dev) return -ENXIO;
 
@@ -424,7 +425,7 @@ static int packet_getsockopt(struct socket* sock, int level, int name, void* val
 static int packet_getname(struct socket* sock, struct sockaddr* addr, socklen_t* len, bool peer) {
     struct packet_sock* po = pkt_sk(sock->sk);
     struct sockaddr_ll sll = { .sll_family = AF_PACKET, .sll_protocol = po->protocol, .sll_ifindex = po->ifindex };
-    struct net_device* dev = dev_get_by_index(po->ifindex);
+    struct net_device* dev = dev_get_by_index(po->sk.net, po->ifindex);
 
     if (dev && !peer) {
         sll.sll_hatype = dev->type;
@@ -476,10 +477,10 @@ static const struct proto_ops packet_ops = {
 };
 
 static int packet_create(struct socket* sock, int protocol) {
-    if (!capable(CAP_NET_RAW)) return -EPERM;
+    if (!net_capable(sock->net, CAP_NET_RAW)) return -EPERM;
     if (sock->type != SOCK_RAW && sock->type != SOCK_DGRAM) return -ESOCKTNOSUPPORT;
 
-    struct sock* sk = sk_alloc(sock, &packet_prot, sizeof(struct packet_sock));
+    struct sock* sk = sk_alloc(sock->net, sock, &packet_prot, sizeof(struct packet_sock));
 
     if (!sk) return -ENOBUFS;
 
@@ -529,9 +530,12 @@ void packet_seq_show(struct seq_file* m) {
     seq_puts(m, "sk               RefCnt Type Proto  Iface R Rmem   User   Inode\n");
     mutex_lock(&packet_lock);
 
-    list_for_each_entry(po, &packet_socks, node)
+    list_for_each_entry(po, &packet_socks, node) {
+        if (po->sk.net != current_net()) continue;
+
         seq_printf(m, "%016llx %-6d %-4d %04x   %-5d %1d %-6u %-6u %-6llu\n", 0ULL, po->sk.refs, po->sk.type,
                    ntohs(po->protocol), po->ifindex, po->running, po->sk.rmem_alloc, po->sk.uid, po->sk.ino);
+    }
 
     mutex_unlock(&packet_lock);
 }

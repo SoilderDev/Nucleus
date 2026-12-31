@@ -268,7 +268,7 @@ void igmp_seq_show(struct seq_file* m) {
     seq_puts(m, "Idx\tDevice    : Count Querier\tGroup    Users Timer\tReporter\n");
     rtnl_lock();
 
-    for_each_netdev(dev) {
+    for_each_netdev(current_net(), dev) {
         struct ip_mc_list* mc;
         u32 count = 0;
 
@@ -299,7 +299,7 @@ void igmp6_seq_show(struct seq_file* m) {
 
     rtnl_lock();
 
-    for_each_netdev(dev) {
+    for_each_netdev(current_net(), dev) {
         struct ip_mc_list* mc;
 
         if (!dev->ip_ptr) continue;

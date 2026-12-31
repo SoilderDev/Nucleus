@@ -124,9 +124,14 @@ struct netdev_hw_addr {
     u32 users;
 };
 
+struct net;
+
+#define LOOPBACK_IFINDEX 1          // of lo in every namespace
+
 struct net_device {
     char name[IFNAMSIZ];
-    int ifindex;
+    int ifindex;                    // unique in all namespaces, except for lo
+    struct net* net;                // it lives as long as that
     struct list_head dev_list;      // changes with rtnl_lock(), read with RCU
     u32 refs;
     u32 state;                      // __LINK_STATE_*, atomic
@@ -203,16 +208,23 @@ static inline void dev_put(struct net_device* dev) {
 }
 
 extern struct list_head dev_base_head;
-extern struct net_device* loopback_dev;
 
-#define for_each_netdev(dev) list_for_each_entry(dev, &dev_base_head, dev_list)
-#define for_each_netdev_rcu(dev) list_for_each_entry_rcu(dev, &dev_base_head, dev_list)
+// Those of a namespace, or all if it is NULL
+#define for_each_netdev(space, dev)                                                                 \
+    list_for_each_entry(dev, &dev_base_head, dev_list)                                              \
+        if ((space) && (dev)->net != (space)) {} else
+
+#define for_each_netdev_rcu(space, dev)                                                             \
+    list_for_each_entry_rcu(dev, &dev_base_head, dev_list)                                          \
+        if ((space) && (dev)->net != (space)) {} else
+
+int loopback_create(struct net* net);
 
 // Without a reference: with rtnl_lock(), or until the caller sleeps
-struct net_device* __dev_get_by_index(int ifindex);
-struct net_device* __dev_get_by_name(cstr name);
+struct net_device* __dev_get_by_index(const struct net* net, int ifindex);
+struct net_device* __dev_get_by_name(const struct net* net, cstr name);
 // With one, for dev_put()
-struct net_device* dev_get_by_index(int ifindex);
+struct net_device* dev_get_by_index(const struct net* net, int ifindex);
 
 // Settings, with rtnl_lock()
 int dev_open(struct net_device* dev);
@@ -288,6 +300,7 @@ int netif_rx(struct sk_buff* skb);
 // Who wants which packets. dev_add_pack() with ETH_P_ALL gets all of them, also those that
 // leave. The function owns the packet.
 struct packet_type {
+    struct net* net;                // only of this namespace, or NULL
     be16_t type;
     struct net_device* dev;         // or NULL for all
     int (*func)(struct sk_buff* skb, struct net_device* dev, struct packet_type* pt);
@@ -342,7 +355,7 @@ void register_netdevice_notifier(struct notifier_block* nb);
 void rtmsg_ifinfo(u16 type, struct net_device* dev, u32 change);
 
 // ioctl() for interfaces. -ENOIOCTLCMD if it is none of these.
-int dev_ioctl(u64 cmd, void* arg);
+int dev_ioctl(struct net* net, u64 cmd, void* arg);
 
 struct seq_file;
 void dev_seq_show(struct seq_file* m);

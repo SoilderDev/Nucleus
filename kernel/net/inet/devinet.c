@@ -252,10 +252,10 @@ void inet_ifaddr_changed(struct inet_ifaddr* ifa) {
     rt_cache_flush();
 }
 
-struct net_device* inet_addr_dev(const struct in6_addr* address, struct net_device* only) {
+struct net_device* inet_addr_dev(const struct net* net, const struct in6_addr* address, struct net_device* only) {
     struct net_device* dev;
 
-    for_each_netdev_rcu(dev) {
+    for_each_netdev_rcu(net, dev) {
         struct inet_ifaddr* ifa = only && dev != only ? NULL : inet_find_ifaddr(dev, address, -1);
 
         if (ifa && has_local_route(ifa)) return dev;
@@ -271,7 +271,7 @@ be32_t inet_select_addr(struct net_device* dev, be32_t dst, u8 scope) {
 
     // First those of the interface, then of any other
     for (int pass = 0; pass < 2 && !found; pass++) {
-        for_each_netdev_rcu(other) {
+        for_each_netdev_rcu(dev->net, other) {
             struct in_device* in_dev = in_dev_get_rcu(other);
             struct inet_ifaddr* ifa;
 
@@ -313,7 +313,7 @@ int ipv6_dev_get_saddr(struct net_device* dev, const struct in6_addr* daddr, str
     struct net_device* other;
     u32 best = 0;
 
-    for_each_netdev_rcu(other) {
+    for_each_netdev_rcu(dev->net, other) {
         struct in_device* in_dev = in_dev_get_rcu(other);
         struct inet_ifaddr* ifa;
 
@@ -417,7 +417,7 @@ static void verify(struct work_struct* work) {
 
     u64 now = timer_ticks();
 
-    for_each_netdev(dev) {
+    for_each_netdev(NULL, dev) {
         struct inet_ifaddr* ifa;
 
         if (!dev->ip_ptr) continue;
@@ -552,6 +552,7 @@ static void inetdev_event(struct net_device* dev, enum netdev_event event) {
 
     if (event == NETDEV_UNREGISTER) {
         flush_addrs(dev, true);
+        ip_frag_flush(dev);
         rcu_assign_pointer(dev->ip_ptr, NULL);
         call_rcu(&in_dev->rcu, free_in_dev);
     }
@@ -595,7 +596,7 @@ struct in6_ifreq {
     int ifindex;
 };
 
-static int gifconf(void* arg) {
+static int gifconf(const struct net* net, void* arg) {
     struct ifconf conf;
     struct net_device* dev;
     int total = 0;
@@ -605,7 +606,7 @@ static int gifconf(void* arg) {
 
     rtnl_lock();
 
-    for_each_netdev(dev) {
+    for_each_netdev(net, dev) {
         struct inet_ifaddr* ifa;
 
         if (!dev->ip_ptr) continue;
@@ -720,15 +721,15 @@ static int set_ifaddr(struct net_device* dev, struct inet_ifaddr* old, u64 cmd, 
     return inet_insert_ifaddr(new);
 }
 
-int devinet_ioctl(u64 cmd, void* arg) {
+int devinet_ioctl(struct net* net, u64 cmd, void* arg) {
     struct ifreq ifr;
 
-    if (cmd == SIOCGIFCONF) return gifconf(arg);
+    if (cmd == SIOCGIFCONF) return gifconf(net, arg);
     if (cmd < SIOCGIFADDR || cmd > SIOCSIFNETMASK) return -ENOIOCTLCMD;
 
     bool set = cmd == SIOCSIFADDR || cmd == SIOCSIFDSTADDR || cmd == SIOCSIFBRDADDR || cmd == SIOCSIFNETMASK;
 
-    if (set && !capable(CAP_NET_ADMIN)) return -EPERM;
+    if (set && !net_capable(net, CAP_NET_ADMIN)) return -EPERM;
     if (copy_from_user(&ifr, arg, sizeof(ifr))) return -EFAULT;
     if (set && ifr.addr.sin_family != AF_INET && ifr.addr.sin_family) return -EINVAL;
 
@@ -744,7 +745,7 @@ int devinet_ioctl(u64 cmd, void* arg) {
 
     rtnl_lock();
 
-    struct net_device* dev = __dev_get_by_name(name);
+    struct net_device* dev = __dev_get_by_name(net, name);
     struct inet_ifaddr* ifa = dev && dev->ip_ptr ? find_label(dev, ifr.name) : NULL;
     int error = 0;
 
@@ -769,18 +770,18 @@ int devinet_ioctl(u64 cmd, void* arg) {
     return error;
 }
 
-int inet6_ioctl(u64 cmd, void* arg) {
+int inet6_ioctl(struct net* net, u64 cmd, void* arg) {
     struct in6_ifreq ifr;
 
-    if (cmd == SIOCADDRT || cmd == SIOCDELRT) return inet6_rt_ioctl(cmd, arg);
+    if (cmd == SIOCADDRT || cmd == SIOCDELRT) return inet6_rt_ioctl(net, cmd, arg);
     if (cmd != SIOCSIFADDR && cmd != SIOCDIFADDR) return -ENOIOCTLCMD;
-    if (!capable(CAP_NET_ADMIN)) return -EPERM;
+    if (!net_capable(net, CAP_NET_ADMIN)) return -EPERM;
     if (copy_from_user(&ifr, arg, sizeof(ifr))) return -EFAULT;
     if (ifr.prefixlen > 128 || inet_addr_is_multicast(&ifr.addr)) return -EINVAL;
 
     rtnl_lock();
 
-    struct net_device* dev = __dev_get_by_index(ifr.ifindex);
+    struct net_device* dev = __dev_get_by_index(net, ifr.ifindex);
     int error = dev ? 0 : -ENODEV;
 
     if (dev && cmd == SIOCSIFADDR) {
@@ -813,7 +814,7 @@ void if_inet6_seq_show(struct seq_file* m) {
 
     rtnl_lock();
 
-    for_each_netdev(dev) {
+    for_each_netdev(current_net(), dev) {
         struct inet_ifaddr* ifa;
 
         if (!dev->ip_ptr) continue;

@@ -1185,12 +1185,26 @@ static void test_proc(void) {
 
     CHECK(read_file("/proc/sys/net/ipv4/ip_local_port_range", buf, sizeof(buf)) > 0 && !strcmp(buf, "32768\t60999\n"));
     CHECK(read_file("/proc/sys/net/ipv4/ip_forward", buf, sizeof(buf)) > 0 && buf[0] == '0');
-    write_file("/proc/sys/net/ipv4/ip_local_port_range", "40000 40001");
     int s[3];
-    union addr a = mk(AF_INET, "127.0.0.1", 0);
+    union addr a;
+    int port = 40000;
+    // Two ports without a connection of an earlier test that still waits for late packets
+    for (;; port += 2) {
+        int used = 0;
+        for (int i = 0; i < 2; i++) {
+            s[i] = socket(AF_INET, SOCK_STREAM, 0);
+            a = mk(AF_INET, "127.0.0.1", port + i);
+            used |= bind(s[i], &a.sa, sizeof(a.v4));
+        }
+        close(s[0]); close(s[1]);
+        if (!used || port > 50000) break;
+    }
+    snprintf(want, sizeof(want), "%d %d", port, port + 1);
+    write_file("/proc/sys/net/ipv4/ip_local_port_range", want);
+    a = mk(AF_INET, "127.0.0.1", 0);
     for (int i = 0; i < 3; i++) s[i] = socket(AF_INET, SOCK_STREAM, 0);
     CHECK(!bind(s[0], &a.sa, sizeof(a.v4)) && !bind(s[1], &a.sa, sizeof(a.v4)));
-    CHECK(port_of(s[0]) + port_of(s[1]) == 80001);
+    CHECK(port_of(s[0]) + port_of(s[1]) == 2 * port + 1);
     FAILS(bind(s[2], &a.sa, sizeof(a.v4)), EADDRINUSE);
     for (int i = 0; i < 3; i++) close(s[i]);
     write_file("/proc/sys/net/ipv4/ip_local_port_range", "32768 60999");

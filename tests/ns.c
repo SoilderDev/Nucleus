@@ -16,6 +16,11 @@
 #include <sys/un.h>
 #include <sys/utsname.h>
 #include <grp.h>
+#include <arpa/inet.h>
+#include <linux/if_packet.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <poll.h>
 
 #define ALL 0x1FFFFFFFFFFULL
 
@@ -458,6 +463,86 @@ static void test_pids(void) {
     CHECK(EXITED(status, 0));
 }
 
+static int udp_to(int port, struct sockaddr_in* a) {
+    *a = (struct sockaddr_in) { .sin_family = AF_INET, .sin_port = htons(port), .sin_addr = { htonl(INADDR_LOOPBACK) } };
+    return socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+}
+
+static int abstract_name(struct sockaddr_un* un, const char* name) {
+    *un = (struct sockaddr_un) { .sun_family = AF_UNIX };
+    strcpy(un->sun_path + 1, name);
+    return offsetof(struct sockaddr_un, sun_path) + 1 + strlen(name);
+}
+
+static void test_network(void) {
+    struct sockaddr_in a;
+    struct sockaddr_un un;
+    char name[32];
+    int status;
+    int len = abstract_name(&un, "ns-test");
+    int outside = udp_to(0, &a);
+    a.sin_port = 0;
+    socklen_t size = sizeof(a);
+    CHECK(!bind(outside, (void*)&a, size) && !getsockname(outside, (void*)&a, &size));
+    int port = ntohs(a.sin_port);
+    int listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(!bind(listener, (void*)&un, len) && !listen(listener, 1));
+
+    for (int round = 0; round < 3; round++) {
+        status = CHILD({
+            struct ifreq ifr;
+            struct sockaddr_in b;
+            char buf[8];
+            CHECK(!unshare(CLONE_NEWUSER | CLONE_NEWNET));
+            CHECK(readlink("/proc/self/ns/net", name, 5) == 5 && !strncmp(name, "net:[", 5));
+            struct if_nameindex* list = if_nameindex();
+            CHECK(list && list[0].if_index && !strcmp(list[0].if_name, "lo") && !list[1].if_index);
+
+            // Down at first, and then with its usual address
+            int in = udp_to(port, &b);
+            FAILS(sendto(in, "x", 1, 0, (void*)&b, sizeof(b)), ENETUNREACH);
+            close(in);
+            in = udp_to(port, &b);
+            memset(&ifr, 0, sizeof(ifr));
+            strcpy(ifr.ifr_name, "lo");
+            CHECK(!ioctl(in, SIOCGIFFLAGS, &ifr) && !(ifr.ifr_flags & IFF_UP));
+            ifr.ifr_flags |= IFF_UP;
+            CHECK(!ioctl(in, SIOCSIFFLAGS, &ifr));
+
+            // The port and the name are free here, and messages stay inside
+            CHECK(!bind(in, (void*)&b, sizeof(b)));
+            int out = udp_to(port, &b);
+            CHECK(sendto(out, "in", 2, 0, (void*)&b, sizeof(b)) == 2);
+            CHECK(recv(in, buf, sizeof(buf), 0) == 2);
+            int s = socket(AF_UNIX, SOCK_STREAM, 0);
+            FAILS(connect(s, (void*)&un, len), ECONNREFUSED);
+            CHECK(!bind(s, (void*)&un, len));
+
+            // TCP, with a connection that is still open at the end
+            int l = socket(AF_INET, SOCK_STREAM, 0);
+            CHECK(!bind(l, (void*)&b, sizeof(b)) && !listen(l, 1));
+            int c = socket(AF_INET, SOCK_STREAM, 0);
+            CHECK(!connect(c, (void*)&b, sizeof(b)));
+            int peer = accept(l, NULL, NULL);
+            CHECK(peer >= 0 && write(c, "tcp", 3) == 3 && read(peer, buf, 3) == 3);
+            CHECK(strstr(read_file("/proc/self/net/dev"), "lo:") && !strstr(read_file("/proc/self/net/dev"), "eth"));
+            CHECK(socket(AF_PACKET, SOCK_RAW, htons(0x0003)) >= 0); // allowed here
+        });
+        CHECK(EXITED(status, 0));
+    }
+
+    struct pollfd p = { outside, POLLIN, 0 };
+    CHECK(poll(&p, 1, 0) == 0);
+    int s = socket(AF_UNIX, SOCK_STREAM, 0);
+    CHECK(!connect(s, (void*)&un, len));
+    close(s); close(listener); close(outside);
+
+    if (geteuid()) {
+        CHECK(!unshare(0));
+        FAILS(unshare(CLONE_NEWNET), EPERM);
+    }
+}
+
 static void test_subreaper(void) {
     int status = CHILD({
         int on = 0;
@@ -574,7 +659,7 @@ static void test_creds_across(void) {
 static const struct test tests[] = {
     { "capget", test_capget }, { "user_ns", test_user_ns }, { "uts", test_uts }, { "setns", test_setns },
     { "mounts", test_mounts }, { "locked", test_locked }, { "pivot", test_pivot },
-    { "pids", test_pids }, { "subreaper", test_subreaper },
+    { "pids", test_pids }, { "network", test_network }, { "subreaper", test_subreaper },
     { "set_caps", test_set_caps }, { "become_user", test_become_user }, { "creds_across", test_creds_across },
 };
 

@@ -4,7 +4,9 @@
 #include <nucleus/stdio.h>
 #include <nucleus/string.h>
 #include <nucleus/fs/vfs.h>
+#include <nucleus/ipc.h>
 #include <nucleus/mem/slab.h>
+#include <nucleus/net/net_namespace.h>
 #include <nucleus/proc/nsproxy.h>
 #include <nucleus/proc/sched.h>
 #include <nucleus/syscall.h>
@@ -17,8 +19,14 @@
 #define NS_GET_PARENT    0xB702
 #define NS_GET_NSTYPE    0xB703
 #define NS_GET_OWNER_UID 0xB704
+#ifdef CONFIG_SYSVIPC
+#define IPC_FLAG CLONE_NEWIPC
+#else
+#define IPC_FLAG 0
+#endif
 
-#define SUPPORTED (CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWPID)
+
+#define SUPPORTED (CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWPID | CLONE_NEWNET | IPC_FLAG)
 
 struct uts_namespace init_uts_ns = {
     .ns = { 1, CLONE_NEWUTS, PROC_UTS_INIT_INO },
@@ -31,6 +39,10 @@ struct nsproxy init_nsproxy = {
     .count = 1,
     .mnt_ns = &init_mnt_ns,
     .uts_ns = &init_uts_ns,
+    .net_ns = &init_net,
+#ifdef CONFIG_SYSVIPC
+    .ipc_ns = &init_ipc_ns,
+#endif
     .pid_ns = &init_pid_ns,
 };
 
@@ -77,6 +89,18 @@ static void ns_put(struct ns_common* ns) {
         return;
     }
 
+    if (ns->type == CLONE_NEWNET) {
+        put_net((struct net*)ns);
+        return;
+    }
+
+#ifdef CONFIG_SYSVIPC
+    if (ns->type == CLONE_NEWIPC) {
+        put_ipc_ns((struct ipc_namespace*)ns);
+        return;
+    }
+#endif
+
     if (__atomic_sub_fetch(&ns->count, 1, __ATOMIC_ACQ_REL)) return;
 
     switch (ns->type) {
@@ -97,6 +121,12 @@ static struct user_namespace* ns_owner(struct ns_common* ns) {
         return ((struct uts_namespace*)ns)->user_ns;
     case CLONE_NEWPID:
         return ((struct pid_namespace*)ns)->user_ns;
+    case CLONE_NEWNET:
+        return ((struct net*)ns)->user_ns;
+#ifdef CONFIG_SYSVIPC
+    case CLONE_NEWIPC:
+        return ((struct ipc_namespace*)ns)->user_ns;
+#endif
     default:
         return NULL;
     }
@@ -122,6 +152,14 @@ static struct ns_common* task_ns(struct task_struct* task, u32 type) {
         case CLONE_NEWPID:
             ns = &task->pid_ns->ns;
             break;
+        case CLONE_NEWNET:
+            ns = &proxy->net_ns->ns;
+            break;
+#ifdef CONFIG_SYSVIPC
+        case CLONE_NEWIPC:
+            ns = &proxy->ipc_ns->ns;
+            break;
+#endif
         }
     }
 
@@ -151,6 +189,11 @@ void put_nsproxy(struct nsproxy* ns) {
     if (ns->pid_ns)
         ns_put(&ns->pid_ns->ns);
 
+    put_net(ns->net_ns);
+#ifdef CONFIG_SYSVIPC
+    put_ipc_ns(ns->ipc_ns);
+#endif
+
     kfree(ns);
 }
 
@@ -173,6 +216,10 @@ static struct nsproxy* clone_nsproxy(const struct nsproxy* old) {
     ns_get(&ns->mnt_ns->ns);
     ns_get(&ns->uts_ns->ns);
     ns_get(&ns->pid_ns->ns);
+    get_net(ns->net_ns);
+#ifdef CONFIG_SYSVIPC
+    ns_get(&ns->ipc_ns->ns);
+#endif
 
     return ns;
 }
@@ -203,6 +250,26 @@ static struct nsproxy* create_namespaces(u64 flags, const struct nsproxy* old, s
         ns_put(&ns->pid_ns->ns);
         ns->pid_ns = pid_ns;
     }
+
+    if (flags & CLONE_NEWNET) {
+        struct net* net = create_net_ns(user_ns);
+
+        if (IS_ERR(net)) {
+            error = PTR_ERR(net);
+            goto fail;
+        }
+
+        put_net(ns->net_ns);
+        ns->net_ns = net;
+    }
+
+#ifdef CONFIG_SYSVIPC
+    if (flags & CLONE_NEWIPC) {
+        put_ipc_ns(ns->ipc_ns);
+        ns->ipc_ns = create_ipc_ns(user_ns);
+        if (!ns->ipc_ns) goto fail;
+    }
+#endif
 
     // The last one, as it also changes the directories
     if (flags & CLONE_NEWNS) {
@@ -321,6 +388,11 @@ SYSCALL_DEFINE1(unshare, u64, flags) {
         put_user_ns(old);
     }
 
+#ifdef CONFIG_SYSVIPC
+    if (flags & (CLONE_SYSVSEM | CLONE_NEWIPC))
+        exit_sem(current);
+#endif
+
     if (ns)
         switch_task_namespaces(ns);
 
@@ -346,6 +418,8 @@ static cstr type_name(u32 type) {
     case CLONE_NEWNS:   return "mnt";
     case CLONE_NEWUTS:  return "uts";
     case CLONE_NEWPID:  return "pid";
+    case CLONE_NEWNET:  return "net";
+    case CLONE_NEWIPC:  return "ipc";
     default:            return "?";
     }
 }
@@ -487,6 +561,17 @@ static int enter_ns(struct ns_common* ns) {
         ns_put(&proxy->pid_ns->ns);
         proxy->pid_ns = (struct pid_namespace*)ns;
         break;
+    case CLONE_NEWNET:
+        put_net(proxy->net_ns);
+        proxy->net_ns = (struct net*)ns;
+        break;
+#ifdef CONFIG_SYSVIPC
+    case CLONE_NEWIPC:
+        exit_sem(current);
+        put_ipc_ns(proxy->ipc_ns);
+        proxy->ipc_ns = (struct ipc_namespace*)ns;
+        break;
+#endif
     }
 
     switch_task_namespaces(proxy);

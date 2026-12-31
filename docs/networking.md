@@ -173,8 +173,9 @@ It needs `unshare`, `ip` and `tc`, and access to `/dev/net/tun`. Run it with a b
 - Cards use one queue in each direction, and there is no segmentation offload. `virtio-net` needs virtio 1.0.
 - `r8169` does not know the RTL8125D, RTL8126 and RTL8127, and does not load the corrections that Realtek has for the programs inside its chips. The RTL8139 without a C+, and cards with a plug for glass fibre, do not work.
 - There is no WiFi. It needs firmware from the manufacturer, the protocols of 802.11 and WPA encryption, and none of this exists yet.
+- [Network namespaces](namespaces.md#network) have only `lo`: interfaces cannot move between them.
 - Cards are switched off with the computer: there is no wake on LAN.
-- There are no packet filters (`iptables`, `nft`), bridges, VLANs, tunnels, network namespaces, routing rules or routes with several gateways.
+- There are no packet filters (`iptables`, `nft`), bridges, VLANs, tunnels, routing rules or routes with several gateways.
 - Routes are found in a list, which is slow with thousands of them.
 - TCP has no urgent data, SYN cookies, Fast Open or congestion control other than CUBIC.
 - IPv6 has no temporary addresses, and does not tell programs about DNS servers that a router announces. Extension headers other than fragments are skipped.

@@ -29,7 +29,7 @@ static bool comes_before(const struct fib_info* a, const struct fib_info* b) {
 }
 
 static bool same_target(const struct fib_info* a, const struct fib_info* b) {
-    return a->family == b->family && a->table == b->table && a->dst_len == b->dst_len && a->tos == b->tos &&
+    return a->net == b->net && a->family == b->family && a->table == b->table && a->dst_len == b->dst_len && a->tos == b->tos &&
            ipv6_addr_equal(&a->dst, &b->dst);
 }
 
@@ -57,7 +57,7 @@ static int lookup(u32 table, const struct flowi* fl, struct fib_info** out) {
 
     list_for_each_entry_rcu(f, &fib_list, node) {
         // Tables with other numbers are only used by rules, and there are none
-        if (f->family != family || (table ? f->table != table : f->table < RT_TABLE_DEFAULT || f->table > RT_TABLE_LOCAL))
+        if (f->net != fl->net || f->family != family || (table ? f->table != table : f->table < RT_TABLE_DEFAULT || f->table > RT_TABLE_LOCAL))
             continue;
 
         if (ipv6_prefix_equal(&f->dst, &fl->daddr, full_length(f)) && usable(f, fl)) {
@@ -77,8 +77,8 @@ int fib_table_lookup(u32 table, const struct flowi* fl, struct fib_info** out) {
     return lookup(table, fl, out);
 }
 
-u8 inet_addr_type(const struct in6_addr* address, struct net_device* dev) {
-    struct flowi fl = { .daddr = *address, .oif = dev ? dev->ifindex : 0 };
+u8 inet_addr_type(struct net* net, const struct in6_addr* address, struct net_device* dev) {
+    struct flowi fl = { .net = net, .daddr = *address, .oif = dev ? dev->ifindex : 0 };
     struct fib_info* f;
 
     if (inet_addr_is_multicast(address)) return RTN_MULTICAST;
@@ -106,13 +106,13 @@ static void remove(struct fib_info* f, bool tell) {
 
 // Whether the next machine is reachable, and through which interface
 static int check_gateway(struct fib_info* f) {
-    struct flowi fl = { .daddr = f->gateway, .oif = f->dev ? f->dev->ifindex : 0 };
+    struct flowi fl = { .net = f->net, .daddr = f->gateway, .oif = f->dev ? f->dev->ifindex : 0 };
     struct fib_info* found;
 
     if (f->family == AF_INET6 && ipv6_addr_is_linklocal(&f->gateway)) return f->dev ? 0 : -EINVAL;
     if ((f->flags & RTNH_F_ONLINK) && f->dev) return 0;
 
-    if (inet_addr_type(&f->gateway, NULL) != RTN_UNICAST) return -EINVAL;
+    if (inet_addr_type(f->net, &f->gateway, NULL) != RTN_UNICAST) return -EINVAL;
 
     int error = fib_table_lookup(RT_TABLE_MAIN, &fl, &found);
 
@@ -144,6 +144,8 @@ int fib_add(const struct fib_info* config, u16 nlflags) {
     *new = *config;
     INIT_LIST_HEAD(&new->node);
 
+    if (!new->net)
+        new->net = new->dev->net;
     if (!new->table)
         new->table = RT_TABLE_MAIN;
     if (new->family == AF_INET6 && !new->metric)
@@ -213,6 +215,8 @@ int fib_del(const struct fib_info* c) {
     struct fib_info key = *c;
     struct fib_info* f;
 
+    if (!key.net)
+        key.net = key.dev->net;
     if (!key.table)
         key.table = RT_TABLE_MAIN;
 
@@ -232,6 +236,16 @@ int fib_del(const struct fib_info* c) {
     }
 
     return -ESRCH;
+}
+
+void fib_flush_net(const struct net* net) {
+    struct fib_info* f;
+    struct fib_info* tmp;
+
+    list_for_each_entry_safe(f, tmp, &fib_list, node) {
+        if (f->net == net)
+            remove(f, false);
+    }
 }
 
 // `all`: otherwise only those of IPv6
@@ -325,12 +339,12 @@ static int change_route(u64 cmd, struct fib_info* f) {
     return error;
 }
 
-int ip_rt_ioctl(u64 cmd, void* arg) {
+int ip_rt_ioctl(struct net* net, u64 cmd, void* arg) {
     struct rtentry rt;
-    struct fib_info f = { .family = AF_INET, .protocol = RTPROT_BOOT, .type = RTN_UNICAST };
+    struct fib_info f = { .net = net, .family = AF_INET, .protocol = RTPROT_BOOT, .type = RTN_UNICAST };
 
     if (cmd != SIOCADDRT && cmd != SIOCDELRT) return -ENOIOCTLCMD;
-    if (!capable(CAP_NET_ADMIN)) return -EPERM;
+    if (!net_capable(net, CAP_NET_ADMIN)) return -EPERM;
     if (copy_from_user(&rt, arg, sizeof(rt))) return -EFAULT;
     if (rt.rt_dst.sa_family != AF_INET) return -EAFNOSUPPORT;
 
@@ -358,7 +372,7 @@ int ip_rt_ioctl(u64 cmd, void* arg) {
 
         if (strncpy_from_user(name, rt.rt_dev, sizeof(name) - 1) < 0) return -EFAULT;
 
-        f.dev = __dev_get_by_name(name);
+        f.dev = __dev_get_by_name(net, name);
 
         if (!f.dev) return -ENODEV;
     }
@@ -371,14 +385,15 @@ int ip_rt_ioctl(u64 cmd, void* arg) {
     return change_route(cmd, &f);
 }
 
-int inet6_rt_ioctl(u64 cmd, void* arg) {
+int inet6_rt_ioctl(struct net* net, u64 cmd, void* arg) {
     struct in6_rtmsg rt;
 
-    if (!capable(CAP_NET_ADMIN)) return -EPERM;
+    if (!net_capable(net, CAP_NET_ADMIN)) return -EPERM;
     if (copy_from_user(&rt, arg, sizeof(rt))) return -EFAULT;
     if (rt.dst_len > 128) return -EINVAL;
 
     struct fib_info f = {
+        .net = net,
         .family = AF_INET6, .protocol = cmd == SIOCADDRT ? RTPROT_BOOT : 0,
         .type = cmd != SIOCADDRT ? 0 : rt.flags & RTF_REJECT ? RTN_UNREACHABLE : RTN_UNICAST,
         .dst = rt.dst, .dst_len = rt.dst_len, .metric = rt.metric,
@@ -388,7 +403,7 @@ int inet6_rt_ioctl(u64 cmd, void* arg) {
         f.gateway = rt.gateway;
 
     if (rt.ifindex) {
-        f.dev = __dev_get_by_index(rt.ifindex);
+        f.dev = __dev_get_by_index(net, rt.ifindex);
 
         if (!f.dev) return -ENODEV;
     }
@@ -405,7 +420,7 @@ void route_seq_show(struct seq_file* m) {
     rtnl_lock();
 
     list_for_each_entry(f, &fib_list, node) {
-        if (f->family != AF_INET || f->table != RT_TABLE_MAIN) continue;
+        if (f->net != current_net() || f->family != AF_INET || f->table != RT_TABLE_MAIN) continue;
 
         be32_t gateway = in6_to_v4(&f->gateway);
         u32 flags = RTF_UP | (gateway ? RTF_GATEWAY : 0) | (f->dst_len == 32 ? RTF_HOST : 0) | (f->dev ? 0 : RTF_REJECT);
@@ -430,7 +445,7 @@ void ipv6_route_seq_show(struct seq_file* m) {
     rtnl_lock();
 
     list_for_each_entry(f, &fib_list, node) {
-        if (f->family != AF_INET6 || f->table < RT_TABLE_MAIN) continue;
+        if (f->net != current_net() || f->family != AF_INET6 || f->table < RT_TABLE_MAIN) continue;
 
         bool gateway = !inet_addr_any(&f->gateway);
         u32 flags = RTF_UP | (gateway ? RTF_GATEWAY : 0) | (f->dst_len == 128 ? RTF_HOST : 0) |

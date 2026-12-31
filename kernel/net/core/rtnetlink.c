@@ -129,6 +129,7 @@ struct fib_rule_hdr {
 
 struct rt_message {
     struct list_head node;
+    struct net* net;
     u32 group;
     usize length;
     u8 data[MESSAGE_SIZE];
@@ -155,17 +156,25 @@ static void send_messages(struct work_struct* work) {
 
         if (!m) return;
 
-        netlink_broadcast(NETLINK_ROUTE, m->group, m->data, m->length);
+        netlink_broadcast(m->net, NETLINK_ROUTE, m->group, m->data, m->length);
+        put_net(m->net);
         kfree(m);
     }
 }
 
-static struct rt_message* new_message(struct nl_buffer* buf, u32 group) {
+static struct rt_message* new_message(struct nl_buffer* buf, struct net* net, u32 group) {
+    // Nobody listens any more when it is going away
+    if (!maybe_get_net(net)) return NULL;
+
     struct rt_message* m = kmalloc(sizeof(*m));
 
-    if (!m) return NULL;
+    if (!m) {
+        put_net(net);
+        return NULL;
+    }
 
     INIT_LIST_HEAD(&m->node);
+    m->net = net;
     m->group = group;
     *buf = (struct nl_buffer) { .data = m->data, .size = sizeof(m->data) };
 
@@ -174,6 +183,7 @@ static struct rt_message* new_message(struct nl_buffer* buf, u32 group) {
 
 static void queue_message(struct rt_message* m, const struct nl_buffer* buf) {
     if (buf->overflow) {
+        put_net(m->net);
         kfree(m);
         return;
     }
@@ -298,7 +308,7 @@ static void put_link(struct nl_buffer* buf, const struct nlmsghdr* request, u16 
 
 void rtmsg_ifinfo(u16 type, struct net_device* dev, u32 change) {
     struct nl_buffer buf;
-    struct rt_message* m = new_message(&buf, RTNLGRP_LINK);
+    struct rt_message* m = new_message(&buf, dev->net, RTNLGRP_LINK);
 
     if (!m) return;
 
@@ -312,10 +322,10 @@ static struct net_device* find_link(const struct nl_request* request, int* error
     struct net_device* dev;
 
     if (info->ifi_index > 0) {
-        dev = __dev_get_by_index(info->ifi_index);
+        dev = __dev_get_by_index(request->net, info->ifi_index);
     } else if (get_name(request, sizeof(*info), IFLA_IFNAME, name) ||
                get_name(request, sizeof(*info), IFLA_ALT_IFNAME, name)) {
-        dev = __dev_get_by_name(name);
+        dev = __dev_get_by_name(request->net, name);
     } else {
         *error = -EINVAL;
         return NULL;
@@ -332,7 +342,7 @@ static int get_link(struct nl_request* request) {
     int error = 0;
 
     if (is_dump(request)) {
-        for_each_netdev(dev)
+        for_each_netdev(request->net, dev)
             put_link(request->reply, request->header, RTM_NEWLINK, NLM_F_MULTI, dev, 0);
         return 0;
     }
@@ -466,7 +476,7 @@ static void put_ifaddr(struct nl_buffer* buf, const struct nlmsghdr* request, u1
 
 void rtmsg_ifa(u16 type, struct inet_ifaddr* ifa) {
     struct nl_buffer buf;
-    struct rt_message* m = new_message(&buf, ifa->family == AF_INET ? RTNLGRP_IPV4_IFADDR : RTNLGRP_IPV6_IFADDR);
+    struct rt_message* m = new_message(&buf, ifa->dev->net, ifa->family == AF_INET ? RTNLGRP_IPV4_IFADDR : RTNLGRP_IPV6_IFADDR);
 
     if (!m) return;
 
@@ -478,7 +488,7 @@ static void dump_addrs(struct nl_request* request, int family, u32 ifindex) {
     struct net_device* dev;
     struct inet_ifaddr* ifa;
 
-    for_each_netdev(dev) {
+    for_each_netdev(request->net, dev) {
         if (!dev->ip_ptr || (ifindex && (u32)dev->ifindex != ifindex)) continue;
 
         list_for_each_entry(ifa, &dev->ip_ptr->addrs, node) {
@@ -509,7 +519,7 @@ static int get_addrs(struct nl_request* request) {
 
     struct net_device* dev;
 
-    for_each_netdev(dev) {
+    for_each_netdev(request->net, dev) {
         struct inet_ifaddr* ifa = ifindex && (u32)dev->ifindex != ifindex ? NULL : inet_find_ifaddr(dev, &address, -1);
 
         if (ifa) {
@@ -529,7 +539,7 @@ static int read_ifaddr(struct nl_request* request, struct net_device** dev, stru
     if (msg->ifa_family != AF_INET && msg->ifa_family != AF_INET6) return -EOPNOTSUPP;
     if (msg->ifa_prefixlen > addr_size(msg->ifa_family) * 8) return -EINVAL;
 
-    *dev = __dev_get_by_index(msg->ifa_index);
+    *dev = __dev_get_by_index(request->net, msg->ifa_index);
 
     if (!*dev) return -ENODEV;
 
@@ -689,8 +699,8 @@ static void put_route(struct nl_buffer* buf, const struct nlmsghdr* request, u16
         put_addr(buf, RTA_GATEWAY, &f->gateway, f->family);
     if (f->dev)
         nl_put_u32(buf, RTA_OIF, f->dev->ifindex);
-    else if (f->family == AF_INET6 && loopback_dev)
-        nl_put_u32(buf, RTA_OIF, loopback_dev->ifindex);
+    else if (f->family == AF_INET6 && f->net->loopback_dev)
+        nl_put_u32(buf, RTA_OIF, f->net->loopback_dev->ifindex);
 
     put_metrics(buf, f);
 
@@ -709,7 +719,7 @@ static void put_route(struct nl_buffer* buf, const struct nlmsghdr* request, u16
 
 void rtmsg_fib(u16 type, struct fib_info* f) {
     struct nl_buffer buf;
-    struct rt_message* m = new_message(&buf, f->family == AF_INET ? RTNLGRP_IPV4_ROUTE : RTNLGRP_IPV6_ROUTE);
+    struct rt_message* m = new_message(&buf, f->net, f->family == AF_INET ? RTNLGRP_IPV4_ROUTE : RTNLGRP_IPV6_ROUTE);
 
     if (!m) return;
 
@@ -721,7 +731,7 @@ static void dump_routes(struct nl_request* request, int family, u32 table) {
     struct fib_info* f;
 
     list_for_each_entry(f, &fib_list, node) {
-        if (f->family == family && (!table || f->table == table))
+        if (f->net == request->net && f->family == family && (!table || f->table == table))
             put_route(request->reply, request->header, RTM_NEWROUTE, NLM_F_MULTI, f);
     }
 }
@@ -731,7 +741,7 @@ static int find_route(struct nl_request* request) {
     const struct rtmsg* msg = request->data;
     usize header = sizeof(*msg);
     int family = msg->rtm_family;
-    struct flowi fl = { .tos = msg->rtm_tos };
+    struct flowi fl = { .net = request->net, .tos = msg->rtm_tos };
     struct dst_entry* dst;
 
     if (family != AF_INET && family != AF_INET6) return -EOPNOTSUPP;
@@ -742,7 +752,7 @@ static int find_route(struct nl_request* request) {
     fl.oif = get_u32(request, header, RTA_OIF, 0);
     fl.mark = get_u32(request, header, RTA_MARK, 0);
 
-    if (fl.oif && !__dev_get_by_index(fl.oif)) return -ENODEV;
+    if (fl.oif && !__dev_get_by_index(request->net, fl.oif)) return -ENODEV;
 
     int error = route_output(&fl, &dst);
 
@@ -814,7 +824,7 @@ static int change_route(struct nl_request* request) {
     if (msg->rtm_src_len) return -EOPNOTSUPP;
 
     struct fib_info f = {
-        .family = family, .dst_len = msg->rtm_dst_len, .tos = msg->rtm_tos, .protocol = msg->rtm_protocol,
+        .net = request->net, .family = family, .dst_len = msg->rtm_dst_len, .tos = msg->rtm_tos, .protocol = msg->rtm_protocol,
         .scope = msg->rtm_scope, .type = msg->rtm_type, .flags = msg->rtm_flags & RTNH_F_ONLINK,
         .dst = family == AF_INET ? v4_to_in6(0) : in6addr_any,
     };
@@ -834,7 +844,7 @@ static int change_route(struct nl_request* request) {
         if (hop->len < sizeof(*hop) || hop->len > size) return -EINVAL;
         if (NLMSG_ALIGN(hop->len) < size) return -EOPNOTSUPP;
 
-        struct nl_request inner = { request->header, hop, hop->len, NULL };
+        struct nl_request inner = { request->net, request->header, hop, hop->len, NULL };
 
         get_addr(&inner, sizeof(*hop), RTA_GATEWAY, family, &f.gateway);
         oif = hop->ifindex;
@@ -844,7 +854,7 @@ static int change_route(struct nl_request* request) {
     const struct nlattr* metrics = nl_find(request, header, RTA_METRICS, 0);
 
     if (metrics) {
-        struct nl_request inner = { request->header, metrics, (metrics - 1)->nla_len - sizeof(*metrics), NULL };
+        struct nl_request inner = { request->net, request->header, metrics, (metrics - 1)->nla_len - sizeof(*metrics), NULL };
 
         f.mtu = get_u32(&inner, 0, RTAX_MTU, 0);
         f.advmss = get_u32(&inner, 0, RTAX_ADVMSS, 0);
@@ -852,7 +862,7 @@ static int change_route(struct nl_request* request) {
     }
 
     if (oif) {
-        f.dev = __dev_get_by_index(oif);
+        f.dev = __dev_get_by_index(request->net, oif);
 
         if (!f.dev) return -ENODEV;
     }
@@ -899,7 +909,7 @@ static void put_neigh(struct nl_buffer* buf, const struct nlmsghdr* request, u16
 
 void rtmsg_neigh(u16 type, struct neighbour* n) {
     struct nl_buffer buf;
-    struct rt_message* m = new_message(&buf, RTNLGRP_NEIGH);
+    struct rt_message* m = new_message(&buf, n->dev->net, RTNLGRP_NEIGH);
 
     if (!m) return;
 
@@ -916,6 +926,7 @@ static void dump_neigh(struct neighbour* n, void* arg) {
     struct neigh_dump* dump = arg;
 
     if (dump->family && dump->family != (ipv6_addr_v4mapped(&n->key) ? AF_INET : AF_INET6)) return;
+    if (dump->request->net != n->dev->net) return;
     if (dump->ifindex && dump->ifindex != n->dev->ifindex) return;
 
     put_neigh(dump->request->reply, dump->request->header, RTM_NEWNEIGH, NLM_F_MULTI, n);
@@ -929,7 +940,7 @@ static int change_neigh(struct nl_request* request) {
     if (request->length < sizeof(*msg)) return -EINVAL;
 
     int family = msg->ndm_family;
-    struct net_device* dev = __dev_get_by_index(msg->ndm_ifindex);
+    struct net_device* dev = __dev_get_by_index(request->net, msg->ndm_ifindex);
 
     if (family != AF_INET && family != AF_INET6) return -EOPNOTSUPP;
     if (!dev) return msg->ndm_ifindex ? -ENODEV : -EINVAL;
@@ -1040,7 +1051,7 @@ static int rtnetlink_request(struct nl_request* request) {
     if (type > RTM_MAX) return -EOPNOTSUPP;
 
     // The two lowest bits tell NEW, DEL, GET and SET apart
-    if ((type & 3) != 2 && !capable(CAP_NET_ADMIN)) return -EPERM;
+    if ((type & 3) != 2 && !net_capable(request->net, CAP_NET_ADMIN)) return -EPERM;
 
     rtnl_lock();
 

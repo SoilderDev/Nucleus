@@ -1,6 +1,7 @@
 #include <nucleus/kernel.h>
 #include <nucleus/stdio.h>
 #include <nucleus/string.h>
+#include <nucleus/ipc.h>
 #include <nucleus/mem/slab.h>
 #include <nucleus/mem/vmalloc.h>
 #include <nucleus/proc/ptrace.h>
@@ -187,6 +188,7 @@ static struct task_struct* dup_task_struct(void) {
     task->set_child_tid = NULL;
     task->clear_child_tid = NULL;
     task->robust_list = NULL;
+    task->sem_undo = NULL;
     task->vfork_done = NULL;
     task->pagefault_disabled = 0;
     task->sum_exec_runtime = 0;
@@ -266,7 +268,8 @@ static struct signal_struct* copy_signal(u64 flags) {
 u64 total_forks = 0;                // protected by tasklist_lock
 
 static int check_clone_flags(u64 flags) {
-    if (flags & (CLONE_NEWCGROUP | CLONE_NEWIPC | CLONE_NEWNET | CLONE_PIDFD)) return -EINVAL;
+    if (flags & (CLONE_NEWCGROUP | CLONE_PIDFD)) return -EINVAL;
+    if ((flags & CLONE_NEWIPC) && (flags & CLONE_SYSVSEM)) return -EINVAL;
     if ((flags & (CLONE_NEWNS | CLONE_NEWUSER)) && (flags & CLONE_FS)) return -EINVAL;
     if ((flags & (CLONE_NEWUSER | CLONE_NEWPID)) && (flags & (CLONE_THREAD | CLONE_PARENT))) return -EINVAL;
     if ((flags & (CLONE_THREAD | CLONE_VM)) == (CLONE_THREAD | CLONE_VM) && current->nsproxy->pid_ns != current->pid_ns)
@@ -464,6 +467,10 @@ static struct task_struct* copy_process(struct kernel_clone_args* args) {
 
     if (!task->files || !task->fs || !task->sighand || !task->signal) goto fail;
 
+#ifdef CONFIG_SYSVIPC
+    if ((flags & CLONE_SYSVSEM) && !args->fn && !(task->sem_undo = share_sem_undo())) goto fail;
+#endif
+
     task->nsproxy = old_ns;
     result = copy_namespaces(flags, task);
     if (result < 0) goto fail;
@@ -525,6 +532,9 @@ static struct task_struct* copy_process(struct kernel_clone_args* args) {
     if (!result) return task;
 
 fail:
+#ifdef CONFIG_SYSVIPC
+    exit_sem(task);
+#endif
     mmput(task->mm);
     put_files(task->files);
     put_fs(task->fs);

@@ -2,6 +2,7 @@
 #include <nucleus/fs/seq_file.h>
 #include <nucleus/mem/slab.h>
 #include <nucleus/net/inet_sock.h>
+#include <nucleus/net/net_namespace.h>
 #include <nucleus/net/socket.h>
 #include <nucleus/proc/sched.h>
 #include <nucleus/string.h>
@@ -57,13 +58,15 @@ static void sock_destroy(struct socket* sock) {
         sock->ops->release(sock);
 
     __atomic_sub_fetch(&sockets_used, 1, __ATOMIC_RELAXED);
+    put_net(sock->net);
     kfree(sock);
 }
 
-static struct socket* sock_new(int family, int type, int protocol) {
+static struct socket* sock_new(struct net* net, int family, int type, int protocol) {
     struct socket* sock = kzalloc(sizeof(*sock));
     if (!sock) return NULL;
 
+    sock->net = get_net(net);
     sock->family = family;
     sock->type = type;
     sock->protocol = protocol;
@@ -83,7 +86,7 @@ static int sock_alloc(int domain, int type, int protocol, struct socket** out) {
 
     if (!family) return -EAFNOSUPPORT;
 
-    struct socket* sock = sock_new(domain, type, protocol);
+    struct socket* sock = sock_new(current_net(), domain, type, protocol);
     if (!sock) return -ENOMEM;
 
     int result = family->create(sock, protocol);
@@ -157,7 +160,7 @@ static int sock_ioctl(struct file* file, u64 cmd, void* arg) {
 #ifdef CONFIG_INET
     // Questions about network interfaces can go to any socket
     if (result == -ENOTTY) {
-        result = dev_ioctl(cmd, arg);
+        result = dev_ioctl(sock->net, cmd, arg);
 
         if (result == -ENOIOCTLCMD)
             result = -ENOTTY;
@@ -610,7 +613,7 @@ int vfs_accept4(int fd, struct sockaddr* addr, socklen_t* len, int flags) {
     struct socket* child = NULL;
 
     if (sock->ops->accept) {
-        child = sock_new(sock->family, sock->type, sock->protocol);
+        child = sock_new(sock->net, sock->family, sock->type, sock->protocol);
         result = child ? 0 : -ENOMEM;
     }
 

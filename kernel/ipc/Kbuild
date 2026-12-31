@@ -1,0 +1,1 @@
+obj-$(CONFIG_SYSVIPC) += ipc.o shm.o sem.o msg.o

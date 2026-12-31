@@ -5,6 +5,7 @@
 #include <nucleus/fs/seq_file.h>
 #include <nucleus/mem/slab.h>
 #include <nucleus/mem/vmalloc.h>
+#include <nucleus/net/net_namespace.h>
 #include <nucleus/net/netlink.h>
 #include <nucleus/net/sock.h>
 #include <nucleus/proc/sched.h>
@@ -211,13 +212,13 @@ static usize wanted_length(const struct netlink_sock* nl, const void* data, usiz
 }
 
 // The caller holds netlink_mutex. Returns whether anybody listens.
-static bool broadcast_locked(struct netlink_protocol* protocol, u32 group, const void* data, usize length,
+static bool broadcast_locked(const struct net* net, struct netlink_protocol* protocol, u32 group, const void* data, usize length,
                              const struct ucred* creds, u32 portid) {
     struct netlink_sock* nl;
     bool found = false;
 
     list_for_each_entry(nl, &netlink_socks, node) {
-        if (nl->protocol != protocol || !(nl->groups & (1ULL << (group - 1))) || (portid && nl->portid == portid))
+        if (nl->sock->net != net || nl->protocol != protocol || !(nl->groups & (1ULL << (group - 1))) || (portid && nl->portid == portid))
             continue;
 
         usize keep = wanted_length(nl, data, length);
@@ -241,7 +242,7 @@ static bool broadcast_locked(struct netlink_protocol* protocol, u32 group, const
     return found;
 }
 
-void netlink_broadcast(int number, u32 group, const void* data, usize length) {
+void netlink_broadcast(const struct net* net, int number, u32 group, const void* data, usize length) {
     struct ucred creds = { 0, 0, 0 };
 
     mutex_lock(&netlink_mutex);
@@ -249,16 +250,16 @@ void netlink_broadcast(int number, u32 group, const void* data, usize length) {
     struct netlink_protocol* protocol = find_protocol(number);
 
     if (protocol)
-        broadcast_locked(protocol, group, data, length, &creds, 0);
+        broadcast_locked(net, protocol, group, data, length, &creds, 0);
 
     mutex_unlock(&netlink_mutex);
 }
 
-static struct netlink_sock* find_port(struct netlink_protocol* protocol, u32 portid) {
+static struct netlink_sock* find_port(const struct net* net, struct netlink_protocol* protocol, u32 portid) {
     struct netlink_sock* nl;
 
     list_for_each_entry(nl, &netlink_socks, node) {
-        if (nl->protocol == protocol && nl->bound && nl->portid == portid)
+        if (nl->sock->net == net && nl->protocol == protocol && nl->bound && nl->portid == portid)
             return nl;
     }
 
@@ -290,7 +291,7 @@ static struct nl_msg* handle_request(struct netlink_sock* nl, const struct nlmsg
         INIT_LIST_HEAD(&reply->node);
 
         struct nl_buffer buf = { .data = reply->data, .size = size };
-        struct nl_request request = { header, NLMSG_DATA(header), header->nlmsg_len - sizeof(*header), &buf };
+        struct nl_request request = { nl->sock->net, header, NLMSG_DATA(header), header->nlmsg_len - sizeof(*header), &buf };
         int error = protocol->request ? protocol->request(&request) : -ECONNREFUSED;
 
         if (!error && dump) {
@@ -424,12 +425,12 @@ static int bind_port(struct netlink_sock* nl, u32 portid) {
         result = portid && portid != nl->portid ? -EINVAL : 0;
     } else {
         if (!portid) {
-            portid = current->tgid;
+            portid = pid_vnr(current->tgid);
 
             // Further sockets of a process get numbers that no process has
-            while (find_port(nl->protocol, portid))
+            while (find_port(nl->sock->net, nl->protocol, portid))
                 portid = (u32)get_random_u64() | 0x80000000U;
-        } else if (find_port(nl->protocol, portid)) {
+        } else if (find_port(nl->sock->net, nl->protocol, portid)) {
             result = -EADDRINUSE;
         }
 
@@ -445,7 +446,7 @@ static int bind_port(struct netlink_sock* nl, u32 portid) {
 }
 
 static bool may_multicast(struct netlink_sock* nl) {
-    return nl->protocol->user_multicast || capable(CAP_NET_ADMIN);
+    return nl->protocol->user_multicast || net_capable(nl->sock->net, CAP_NET_ADMIN);
 }
 
 static int netlink_bind(struct socket* sock, const struct sockaddr* name, socklen_t len) {
@@ -480,7 +481,7 @@ static int netlink_connect(struct socket* sock, const struct sockaddr* name, soc
     }
 
     if (len < sizeof(*addr) || addr->nl_family != AF_NETLINK) return -EINVAL;
-    if ((addr->nl_groups || addr->nl_pid) && !nl->protocol->user_send && !capable(CAP_NET_ADMIN)) return -EPERM;
+    if ((addr->nl_groups || addr->nl_pid) && !nl->protocol->user_send && !net_capable(sock->net, CAP_NET_ADMIN)) return -EPERM;
 
     int result = nl->bound ? 0 : bind_port(nl, 0);
 
@@ -520,7 +521,7 @@ static ssize_t netlink_sendmsg(struct socket* sock, struct socket_msg* msg) {
         portid = addr->nl_pid;
         group = addr->nl_groups ? __builtin_ctz(addr->nl_groups) + 1 : 0;
 
-        if ((group || portid) && !nl->protocol->user_send && !capable(CAP_NET_ADMIN)) return -EPERM;
+        if ((group || portid) && !nl->protocol->user_send && !net_capable(sock->net, CAP_NET_ADMIN)) return -EPERM;
     }
 
     if (!nl->bound) {
@@ -540,7 +541,7 @@ static ssize_t netlink_sendmsg(struct socket* sock, struct socket_msg* msg) {
     if (group) {
         mutex_lock(&netlink_mutex);
         bool found = group <= nl->protocol->groups &&
-                     broadcast_locked(nl->protocol, group, msg->data, msg->len, &msg->scm.creds, nl->portid);
+                     broadcast_locked(sock->net, nl->protocol, group, msg->data, msg->len, &msg->scm.creds, nl->portid);
         mutex_unlock(&netlink_mutex);
 
         // As in Linux, only an explicit unicast address makes this an error
@@ -558,7 +559,7 @@ static ssize_t netlink_sendmsg(struct socket* sock, struct socket_msg* msg) {
     for (;;) {
         mutex_lock(&netlink_mutex);
 
-        struct netlink_sock* to = find_port(nl->protocol, portid);
+        struct netlink_sock* to = find_port(nl->sock->net, nl->protocol, portid);
         bool room = to && has_room(to);
 
         if (room) {
@@ -839,6 +840,8 @@ void netlink_seq_show(struct seq_file* m) {
 
     list_for_each_entry(nl, &netlink_socks, node) {
         struct file* file = nl->sock->file;
+
+        if (nl->sock->net != current_net()) continue;
 
         seq_printf(m, "%016llx %-3d %-10u %08x %-8llu %-8d %-5d %-8d %-8u %-8llu\n", (u64)nl, nl->protocol->protocol,
                    nl->portid, (u32)nl->groups, (u64)nl->queued, 0, 0, 2, nl->drops, file ? file->inode->ino : 0);

@@ -96,9 +96,9 @@ int inet_send_cmsg(struct sock* sk, const struct socket_msg* msg, struct inet_co
     // Only own addresses
     if (!inet_addr_any(&cookie->saddr) && !inet_sk(sk)->freebind) {
         struct net_device* dev = cookie->oif && ipv6_addr_is_linklocal(&cookie->saddr) ?
-                                 __dev_get_by_index(cookie->oif) : NULL;
+                                 __dev_get_by_index(sk->net, cookie->oif) : NULL;
 
-        if (inet_addr_type(&cookie->saddr, dev) != RTN_LOCAL) return -EINVAL;
+        if (inet_addr_type(sk->net, &cookie->saddr, dev) != RTN_LOCAL) return -EINVAL;
     }
 
     return 0;
@@ -118,11 +118,11 @@ int inet_msg_route(struct sock* sk, const struct socket_msg* msg, struct inet_co
 
         if (error) return error;
 
-        *fl = (struct flowi) { .daddr = address, .dport = port };
+        *fl = (struct flowi) { .net = sk->net, .daddr = address, .dport = port };
     } else {
         if (sk->state != TCP_ESTABLISHED) return -EDESTADDRREQ;
 
-        *fl = (struct flowi) { .daddr = inet->daddr, .dport = inet->dport };
+        *fl = (struct flowi) { .net = sk->net, .daddr = inet->daddr, .dport = inet->dport };
     }
 
     bool v4 = ipv6_addr_v4mapped(&fl->daddr);
@@ -212,10 +212,10 @@ void inet_recv_cmsg(struct sock* sk, struct socket_msg* msg, const struct sk_buf
         put_cmsg(msg, IPPROTO_IPV6, IPV6_PKTINFO, &info, sizeof(info));
     } else if (inet->cmsg & INET_CMSG_PKTINFO) {
         struct in_pktinfo info = { .ifindex = parm->iif, .addr = in6_to_v4(&parm->daddr) };
-        struct net_device* dev = __dev_get_by_index(parm->iif);
+        struct net_device* dev = __dev_get_by_index(sk->net, parm->iif);
 
         // The address with which to answer
-        info.spec_dst = inet_addr_type(&parm->daddr, NULL) == RTN_LOCAL || !dev ? info.addr :
+        info.spec_dst = inet_addr_type(sk->net, &parm->daddr, NULL) == RTN_LOCAL || !dev ? info.addr :
                         inet_select_addr(dev, in6_to_v4(&parm->saddr), RT_SCOPE_LINK);
         put_cmsg(msg, IPPROTO_IP, IP_PKTINFO, &info, sizeof(info));
     }

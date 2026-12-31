@@ -1,5 +1,6 @@
 #include <nucleus/kernel.h>
 #include <nucleus/errno.h>
+#include <nucleus/ipc.h>
 #include <nucleus/string.h>
 #include <nucleus/mem/slab.h>
 #include <nucleus/proc/ptrace.h>
@@ -332,6 +333,10 @@ void do_exit(int code) {
         arch_use_mm(NULL);
         mmput(mm);
     }
+
+#ifdef CONFIG_SYSVIPC
+    exit_sem(current);
+#endif
 
     task_set_files(NULL);
     task_set_fs(NULL);

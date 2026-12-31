@@ -3,6 +3,7 @@
 #include <nucleus/boot/limine_req.h>
 #include <nucleus/dev/device.h>
 #include <nucleus/input/input.h>
+#include <nucleus/ipc.h>
 #include <nucleus/irq/irq.h>
 #include <nucleus/mem/pmm.h>
 #include <nucleus/smp/smp.h>
@@ -189,6 +190,15 @@ static const struct proc_entry bus_table[] = {
     { 0 },
 };
 
+#ifdef CONFIG_SYSVIPC
+static const struct proc_entry sysvipc_table[] = {
+    PROC_FILE("msg", msg_seq_show),
+    PROC_FILE("sem", sem_seq_show),
+    PROC_FILE("shm", shm_seq_show),
+    { 0 },
+};
+#endif
+
 static const struct proc_entry tty_table[] = {
     PROC_FILE("drivers", tty_drivers_show),
     { 0 },
@@ -215,6 +225,9 @@ const struct proc_entry proc_root_table[] = {
     PROC_FILE("stat", show_stat),
     PROC_TEXT("swaps", "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"),
     PROC_DIR("sys", proc_sys_table),
+#ifdef CONFIG_SYSVIPC
+    PROC_DIR("sysvipc", sysvipc_table),
+#endif
     { .name = "thread-self", .mode = S_IFLNK | 0777, .readlink = thread_self_readlink },
     PROC_DIR("tty", tty_table),
     PROC_FILE("uptime", show_uptime),

@@ -1,0 +1,7 @@
+config SYSVIPC
+	bool "System V IPC"
+	default y
+	help
+	  Shared memory, semaphores and message queues of System V. The X
+	  server and many of its programs share pictures with it, and Steam
+	  and Wine use the semaphores.

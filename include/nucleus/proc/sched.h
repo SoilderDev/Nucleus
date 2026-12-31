@@ -141,6 +141,7 @@ struct restart_block {
 };
 
 struct robust_list_head;
+struct sem_undo_list;
 struct tty_struct;
 
 // A thread. A process is a group of threads with the same tgid.
@@ -225,6 +226,7 @@ struct task_struct {
 
     int* set_child_tid;
     int* clear_child_tid;
+    struct sem_undo_list* sem_undo; // NULL, or shared after CLONE_SYSVSEM
     struct robust_list_head* robust_list;
     struct task_struct** vfork_done;
 

@@ -189,7 +189,7 @@ struct sock* tcp_create_child(struct sock* sk, const struct tcp_in* in) {
 
     if (full) return NULL;
 
-    struct sock* child = sk_alloc(NULL, sk->prot, sizeof(struct tcp_sock));
+    struct sock* child = sk_alloc(sk->net, NULL, sk->prot, sizeof(struct tcp_sock));
 
     if (!child) return NULL;
 
@@ -1232,7 +1232,7 @@ static void show_sockets(struct seq_file* m, bool v6, bool listening, u32* slot)
             struct tcp_sock* tp = tcp_sk(sk);
 
             // Those with only a port are not shown
-            if (sk_is_v6(sk) != v6 || sk->state == TCP_CLOSE) continue;
+            if (sk->net != current_net() || sk_is_v6(sk) != v6 || sk->state == TCP_CLOSE) continue;
             if ((sk->state == TCP_LISTEN) != listening) continue;
 
             u64 when = tp->rtx_timer.deadline ? tp->rtx_timer.deadline : tp->ka_timer.deadline;
@@ -1283,7 +1283,7 @@ void tcp_count(bool v6, u32* used, u32* waiting) {
         spin_lock_bh(&tcp_table.bind[i].lock);
 
         list_for_each_entry(inet, &tcp_table.bind[i].list, bind_node) {
-            if (sk_is_v6(&inet->sk) != v6) continue;
+            if (inet->sk.net != current_net() || sk_is_v6(&inet->sk) != v6) continue;
 
             if (inet->sk.state == TCP_TIME_WAIT)
                 ++*waiting;

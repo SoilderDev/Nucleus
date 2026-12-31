@@ -13,6 +13,7 @@ static u32 genid = 1;
 
 struct path_mtu {
     struct list_head node;
+    u64 net;                        // number of the namespace, which can be gone
     struct in6_addr daddr;
     u32 mtu;
     u64 expires;
@@ -67,7 +68,7 @@ static struct list_head* path_bucket(const struct in6_addr* daddr) {
     return bucket;
 }
 
-static struct path_mtu* find_path(const struct in6_addr* daddr) {
+static struct path_mtu* find_path(const struct net* net, const struct in6_addr* daddr) {
     struct list_head* bucket = path_bucket(daddr);
     struct path_mtu* p;
     struct path_mtu* tmp;
@@ -77,7 +78,7 @@ static struct path_mtu* find_path(const struct in6_addr* daddr) {
             list_del(&p->node);
             nr_paths--;
             kfree(p);
-        } else if (ipv6_addr_equal(&p->daddr, daddr)) {
+        } else if (p->net == net->ns.id && ipv6_addr_equal(&p->daddr, daddr)) {
             return p;
         }
     }
@@ -85,7 +86,7 @@ static struct path_mtu* find_path(const struct in6_addr* daddr) {
     return NULL;
 }
 
-void ip_update_pmtu(const struct in6_addr* daddr, u32 mtu) {
+void ip_update_pmtu(const struct net* net, const struct in6_addr* daddr, u32 mtu) {
     u32 min = ipv6_addr_v4mapped(daddr) ? 552 : IPV6_MIN_MTU;
 
     if (mtu < min)
@@ -93,9 +94,10 @@ void ip_update_pmtu(const struct in6_addr* daddr, u32 mtu) {
 
     spin_lock_bh(&paths_lock);
 
-    struct path_mtu* p = find_path(daddr);
+    struct path_mtu* p = find_path(net, daddr);
 
     if (!p && nr_paths < PMTU_MAX && (p = kzalloc(sizeof(*p)))) {
+        p->net = net->ns.id;
         p->daddr = *daddr;
         list_add(&p->node, path_bucket(daddr));
         nr_paths++;
@@ -113,6 +115,7 @@ void ip_update_pmtu(const struct in6_addr* daddr, u32 mtu) {
 
 static void set_mtu(struct dst_entry* dst, const struct in6_addr* daddr, const struct fib_info* f) {
     struct in_device* in_dev = in_dev_get_rcu(dst->dev);
+    const struct net* net = dst->dev->net;
 
     dst->mtu = f ? f->mtu : 0;
     dst->advmss = f ? f->advmss : 0;
@@ -125,7 +128,7 @@ static void set_mtu(struct dst_entry* dst, const struct in6_addr* daddr, const s
 
     spin_lock_bh(&paths_lock);
 
-    struct path_mtu* p = find_path(daddr);
+    struct path_mtu* p = find_path(net, daddr);
 
     if (p && (!dst->mtu || p->mtu < dst->mtu)) {
         dst->mtu = p->mtu;
@@ -137,31 +140,31 @@ static void set_mtu(struct dst_entry* dst, const struct in6_addr* daddr, const s
 
 // Routes -------------------------------------------------------------------------------------
 
-static struct net_device* any_multicast_dev(void) {
+static struct net_device* any_multicast_dev(const struct net* net) {
     struct net_device* dev;
 
-    for_each_netdev_rcu(dev) {
+    for_each_netdev_rcu(net, dev) {
         if (netif_running(dev) && (dev->flags & IFF_MULTICAST) && !(dev->flags & IFF_LOOPBACK)) return dev;
     }
 
-    return netif_running(loopback_dev) ? loopback_dev : NULL;
+    return netif_running(net->loopback_dev) ? net->loopback_dev : NULL;
 }
 
 // The interface for packets to a group or to everybody
 static struct net_device* choose_dev(const struct flowi* fl, bool multicast) {
     struct fib_info* f;
 
-    if (fl->oif) return __dev_get_by_index(fl->oif);
+    if (fl->oif) return __dev_get_by_index(fl->net, fl->oif);
 
     if (!inet_addr_any(&fl->saddr)) {
-        struct net_device* dev = inet_addr_dev(&fl->saddr, NULL);
+        struct net_device* dev = inet_addr_dev(fl->net, &fl->saddr, NULL);
 
         if (dev) return dev;
     }
 
     if (!fib_table_lookup(RT_TABLE_MAIN, fl, &f) && f->dev) return f->dev;
 
-    return multicast && flow_family(fl) == AF_INET6 ? any_multicast_dev() : NULL;
+    return multicast && flow_family(fl) == AF_INET6 ? any_multicast_dev(fl->net) : NULL;
 }
 
 static int choose_source(struct flowi* fl, struct net_device* dev, const struct in6_addr* next, u8 scope) {
@@ -202,7 +205,7 @@ int route_output(struct flowi* fl, struct dst_entry** out) {
         // With an interface, everybody is assumed to be there
         if (error == -ENETUNREACH && v4 && fl->oif) {
             f = NULL;
-            dev = __dev_get_by_index(fl->oif);
+            dev = __dev_get_by_index(fl->net, fl->oif);
 
             if (!dev) return -ENODEV;
             if (!netif_running(dev)) return -ENETDOWN;
@@ -229,7 +232,7 @@ int route_output(struct flowi* fl, struct dst_entry** out) {
         if (error) return error;
     }
 
-    struct dst_entry* dst = dst_alloc(type == RTN_LOCAL ? loopback_dev : dev, type);
+    struct dst_entry* dst = dst_alloc(type == RTN_LOCAL ? fl->net->loopback_dev : dev, type);
 
     if (!dst) return -ENOMEM;
 
@@ -257,7 +260,7 @@ static bool is_martian(const struct sk_buff* skb, const struct in6_addr* saddr) 
 
 int route_input(struct sk_buff* skb, const struct in6_addr* saddr, const struct in6_addr* daddr, u8 tos,
                 struct dst_entry** out) {
-    struct flowi fl = { .saddr = *saddr, .daddr = *daddr, .tos = tos };
+    struct flowi fl = { .net = skb->dev->net, .saddr = *saddr, .daddr = *daddr, .tos = tos };
     struct net_device* dev = skb->dev;
     struct fib_info* f = NULL;
     bool v4 = ipv6_addr_v4mapped(daddr);

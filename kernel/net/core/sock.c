@@ -9,7 +9,7 @@
 
 // What the sockets of all network protocols have in common
 
-struct sock* sk_alloc(struct socket* sock, const struct proto* prot, usize size) {
+struct sock* sk_alloc(struct net* net, struct socket* sock, const struct proto* prot, usize size) {
     static u64 last_cookie = 0;
     struct sock* sk = kzalloc(size);
 
@@ -20,6 +20,7 @@ struct sock* sk_alloc(struct socket* sock, const struct proto* prot, usize size)
     sk->refs = 1;
     sk->state = 7;                  // TCP_CLOSE
     sk->cookie = __atomic_add_fetch(&last_cookie, 1, __ATOMIC_RELAXED);
+    sk->net = get_net(net);
     init_waitqueue_head(&sk->wait);
     skb_queue_head_init(&sk->receive_queue);
     skb_queue_head_init(&sk->error_queue);
@@ -48,6 +49,7 @@ void sock_put(struct sock* sk) {
     if (sk->destruct)
         sk->destruct(sk);
 
+    put_net(sk->net);
     kfree(sk->filter);
     kfree(sk);
 }
@@ -90,9 +92,9 @@ int sock_put_option(void* value, socklen_t* len, const void* data, socklen_t siz
 
 static int bind_to_device(struct sock* sk, int ifindex) {
     // Only a privileged program can change what is set already
-    if (sk->bound_dev_if && !capable(CAP_NET_RAW)) return -EPERM;
+    if (sk->bound_dev_if && !net_capable(sk->net, CAP_NET_RAW)) return -EPERM;
     if (ifindex < 0) return -EINVAL;
-    if (ifindex && !__dev_get_by_index(ifindex)) return -ENODEV;
+    if (ifindex && !__dev_get_by_index(sk->net, ifindex)) return -ENODEV;
 
     sk->bound_dev_if = ifindex;
     rt_cache_flush();
@@ -108,7 +110,7 @@ int sock_common_setsockopt(struct sock* sk, int name, const void* value, socklen
 
         memcpy(text, value, len < IFNAMSIZ - 1 ? len : IFNAMSIZ - 1);
 
-        struct net_device* dev = text[0] ? __dev_get_by_name(text) : NULL;
+        struct net_device* dev = text[0] ? __dev_get_by_name(sk->net, text) : NULL;
 
         return text[0] && !dev ? -ENODEV : bind_to_device(sk, dev ? dev->ifindex : 0);
     }
@@ -132,7 +134,7 @@ int sock_common_setsockopt(struct sock* sk, int name, const void* value, socklen
         sk->timestamp_ns = number;
         return 0;
     case SO_MARK:
-        if (!capable(CAP_NET_ADMIN)) return -EPERM;
+        if (!net_capable(sk->net, CAP_NET_ADMIN)) return -EPERM;
         sk->mark = number;
         return 0;
     case SO_NO_CHECK:
@@ -154,7 +156,7 @@ int sock_common_getsockopt(struct sock* sk, int name, void* value, socklen_t* le
             number = __atomic_exchange_n(&sk->err_soft, 0, __ATOMIC_ACQ_REL);
         break;
     case SO_BINDTODEVICE: {
-        struct net_device* dev = sk->bound_dev_if ? __dev_get_by_index(sk->bound_dev_if) : NULL;
+        struct net_device* dev = sk->bound_dev_if ? __dev_get_by_index(sk->net, sk->bound_dev_if) : NULL;
 
         if (!sk->bound_dev_if) {
             *len = 0;
@@ -411,7 +413,7 @@ int sock_net_ioctl(struct sock* sk, u64 cmd, void* arg) {
         if (result != -ENOIOCTLCMD) return result ? result : put_user(value, (int*)arg);
     }
 
-    int result = dev_ioctl(cmd, arg);
+    int result = dev_ioctl(sk->net, cmd, arg);
 
     return result == -ENOIOCTLCMD ? -ENOTTY : result;
 }

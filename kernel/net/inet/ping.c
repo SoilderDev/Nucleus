@@ -86,7 +86,7 @@ static ssize_t ping_sendmsg(struct sock* sk, struct socket_msg* msg) {
 bool ping_rcv(struct sk_buff* skb) {
     const struct inet_skb_parm* parm = IPCB(skb);
     be16_t id = ((const struct icmphdr*)skb->data)->un.echo.id;
-    struct sock* sk = inet_lookup(&ping_table[parm->family == 6], &parm->saddr, 0, &parm->daddr, id, parm->iif, 0);
+    struct sock* sk = inet_lookup(&ping_table[parm->family == 6], skb->dev->net, &parm->saddr, 0, &parm->daddr, id, parm->iif, 0);
 
     if (!sk) return false;
 
@@ -107,7 +107,7 @@ void ping_err(struct sk_buff* skb, const struct in6_addr* saddr, const struct in
 
     if (skb->len < sizeof(*icmp) || icmp->type != (v6 ? ICMPV6_ECHO_REQUEST : ICMP_ECHO)) return;
 
-    struct sock* sk = inet_lookup(&ping_table[v6], daddr, 0, saddr, icmp->un.echo.id, IPCB(skb)->iif, 0);
+    struct sock* sk = inet_lookup(&ping_table[v6], skb->dev->net, daddr, 0, saddr, icmp->un.echo.id, IPCB(skb)->iif, 0);
 
     if (!sk) return;
 
@@ -166,6 +166,8 @@ static void show(struct seq_file* m, bool v6) {
         spin_lock_bh(&bucket->lock);
 
         list_for_each_entry(inet, &bucket->list, bind_node) {
+            if (inet->sk.net != current_net()) continue;
+
             inet_seq_sock(m, &inet->sk, slot++, inet->sk.wmem_alloc, inet->sk.rmem_alloc, 0, 0, 0, 0);
             seq_printf(m, " %d %p %d\n", inet->sk.refs + 1, NULL, inet->sk.drops);
         }

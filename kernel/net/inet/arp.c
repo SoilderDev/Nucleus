@@ -71,7 +71,7 @@ static int arp_rcv(struct sk_buff* skb, struct net_device* dev, struct packet_ty
     if (ipv4_is_multicast(arp.tip) || ipv4_is_loopback(arp.tip)) goto out;
 
     struct in6_addr sender = v4_to_in6(arp.sip), target = v4_to_in6(arp.tip);
-    bool ours = arp.tip && inet_addr_type(&target, NULL) == RTN_LOCAL;
+    bool ours = arp.tip && inet_addr_type(dev->net, &target, NULL) == RTN_LOCAL;
     bool request = arp.op == htons(ARPOP_REQUEST);
 
     // Somebody asks whether an address is free
@@ -82,7 +82,7 @@ static int arp_rcv(struct sk_buff* skb, struct net_device* dev, struct packet_ty
     }
 
     // Our own request, that came back
-    if (inet_addr_type(&sender, dev) == RTN_LOCAL) goto out;
+    if (inet_addr_type(dev->net, &sender, dev) == RTN_LOCAL) goto out;
 
     // Who asks for us will soon hear from us, so remember it
     struct neighbour* n = neigh_lookup(&sender, dev, request && ours);

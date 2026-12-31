@@ -58,7 +58,7 @@ void icmp_send(struct sk_buff* skb, u8 type, u8 code, u32 info) {
 
     // Not about parts of packets, or packets to or from many
     if ((ip->frag_off & htons(IP_OFFSET)) || (skb->pkt_type != PACKET_HOST && skb->pkt_type != PACKET_OUTGOING) ||
-        inet_addr_type(&daddr, NULL) == RTN_MULTICAST || inet_addr_type(&daddr, NULL) == RTN_BROADCAST || !ip->saddr ||
+        inet_addr_type(skb->dev->net, &daddr, NULL) == RTN_MULTICAST || inet_addr_type(skb->dev->net, &daddr, NULL) == RTN_BROADCAST || !ip->saddr ||
         ipv4_is_multicast(ip->saddr) || ip->saddr == INADDR_BROADCAST) return;
 
     // And never about errors
@@ -85,10 +85,10 @@ void icmp_send(struct sk_buff* skb, u8 type, u8 code, u32 info) {
     icmp->un.info = htonl(info);
     skb_put_data(reply, ip, quoted);
 
-    struct flowi fl = { .daddr = v4_to_in6(ip->saddr), .proto = IPPROTO_ICMP };
+    struct flowi fl = { .net = skb->dev->net, .daddr = v4_to_in6(ip->saddr), .proto = IPPROTO_ICMP };
 
     // The sender knows us by the address it has used
-    if (inet_addr_type(&daddr, NULL) == RTN_LOCAL)
+    if (inet_addr_type(skb->dev->net, &daddr, NULL) == RTN_LOCAL)
         fl.saddr = daddr;
 
     send_reply(reply, &fl, (ip->tos & 0x1E) | 0xC0);
@@ -170,7 +170,7 @@ static void echo(struct sk_buff* skb) {
     skb_put_data(reply, skb->data, skb->len);
     ((struct icmphdr*)reply->data)->type = ICMP_ECHOREPLY;
 
-    struct flowi fl = { .daddr = parm->saddr, .proto = IPPROTO_ICMP };
+    struct flowi fl = { .net = skb->dev->net, .daddr = parm->saddr, .proto = IPPROTO_ICMP };
 
     if (!many)
         fl.saddr = parm->daddr;
@@ -188,7 +188,7 @@ static void handle_error(struct sk_buff* skb, const struct icmphdr* icmp) {
     u8 proto = inner->protocol;
 
     // It has to be about something that we have sent
-    if (inet_addr_type(&saddr, NULL) != RTN_LOCAL) return;
+    if (inet_addr_type(skb->dev->net, &saddr, NULL) != RTN_LOCAL) return;
 
     if (icmp->type == ICMP_DEST_UNREACH && icmp->code == ICMP_FRAG_NEEDED) {
         info = ntohs(icmp->un.frag.mtu);
@@ -198,7 +198,7 @@ static void handle_error(struct sk_buff* skb, const struct icmphdr* icmp) {
             info = ntohs(inner->tot_len) > 1500 ? 1492 : 576;
 
         if (inner->frag_off & htons(IP_DF))
-            ip_update_pmtu(&daddr, info);
+            ip_update_pmtu(skb->dev->net, &daddr, info);
     } else if (icmp->type == ICMP_PARAMETERPROB) {
         info = ntohl(icmp->un.info) >> 24;
     }

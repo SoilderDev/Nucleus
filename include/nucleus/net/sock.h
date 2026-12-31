@@ -1,6 +1,7 @@
 #ifndef _SOCK_H
 #define _SOCK_H
 
+#include <nucleus/net/net_namespace.h>
 #include <nucleus/net/netdevice.h>
 #include <nucleus/net/skbuff.h>
 #include <nucleus/net/socket.h>
@@ -43,6 +44,7 @@ struct proto {
 };
 
 struct sock {
+    struct net* net;                // with a reference
     struct socket* socket;          // NULL once it is closed
     const struct proto* prot;
     u32 refs;
@@ -76,7 +78,7 @@ struct sock {
     void (*destruct)(struct sock* sk);
 };
 
-struct sock* sk_alloc(struct socket* sock, const struct proto* prot, usize size);
+struct sock* sk_alloc(struct net* net, struct socket* sock, const struct proto* prot, usize size);
 void sock_put(struct sock* sk);
 // Takes over an option of the struct socket, which the generic code changes. 0: all of them
 void sock_sync_options(struct sock* sk, struct socket* sock, int name);
