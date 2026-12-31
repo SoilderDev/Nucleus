@@ -8,6 +8,7 @@
 | `unix.c` | `AF_UNIX`: stream, datagram and seqpacket |
 | `netlink.c` | `AF_NETLINK`: delivery, multicast groups, dumps, attributes |
 | `genetlink.c` | `NETLINK_GENERIC`: only the controller, which lists the families |
+| `diag.c` | `NETLINK_SOCK_DIAG`: the lists of sockets that `ss` shows. TCP and UDP register themselves in `inet/diag.c` |
 | `uevent.c` | `NETLINK_KOBJECT_UEVENT`: a message for every [device](sysfs.md#messages-about-devices) that comes or goes |
 
 `AF_INET`, `AF_INET6`, `AF_PACKET` and `NETLINK_ROUTE` belong to the [network](networking.md).

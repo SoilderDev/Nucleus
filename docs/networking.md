@@ -181,5 +181,5 @@ It needs `unshare`, `ip` and `tc`, and access to `/dev/net/tun`. Run it with a b
 - IPv6 has no temporary addresses, and does not tell programs about DNS servers that a router announces. Extension headers other than fragments are skipped.
 - Redirects from routers are ignored, and so are IPv4 options.
 - Multicast groups cannot be limited to certain senders.
-- `sock_diag` is missing. `ss` reads `/proc/net` instead.
+- `NETLINK_SOCK_DIAG` only has lists of TCP, UDP and UNIX sockets. For others, `ss` reads `/proc/net`.
 - `/proc/sys/net/ipv6/conf` has no directories for single interfaces, and the counters in `/proc/net/snmp` include IPv6.
