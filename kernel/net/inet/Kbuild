@@ -1,4 +1,4 @@
 obj-$(CONFIG_INET) += utils.o fib.o route.o devinet.o neighbour.o arp.o ip.o frag.o icmp.o igmp.o
-obj-$(CONFIG_INET) += hashtable.o af_inet.o datagram.o sockopt.o udp.o raw.o ping.o proc.o
+obj-$(CONFIG_INET) += hashtable.o af_inet.o datagram.o sockopt.o udp.o raw.o ping.o proc.o diag.o
 obj-$(CONFIG_INET) += tcp.o tcp_input.o tcp_output.o tcp_timer.o tcp_cong.o
 obj-$(CONFIG_IPV6) += ip6.o icmpv6.o ndisc.o addrconf.o

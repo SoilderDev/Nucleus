@@ -1,6 +1,7 @@
 #include <nucleus/init.h>
 #include <nucleus/random.h>
 #include <nucleus/fs/seq_file.h>
+#include <nucleus/net/sock_diag.h>
 #include <nucleus/proc/sched.h>
 #include "tcp.h"
 
@@ -1041,7 +1042,8 @@ struct tcp_info {
     u32 segs_out, segs_in, notsent_bytes, min_rtt;
 };
 
-static void get_info(struct sock* sk, struct tcp_info* info) {
+// The route can only be looked at with the lock of the socket
+static void get_info(struct sock* sk, struct tcp_info* info, bool locked) {
     struct tcp_sock* tp = tcp_sk(sk);
     u32 idle = (timer_ticks() - tp->last_recv) * 1000 / TIMER_HZ;
 
@@ -1052,7 +1054,7 @@ static void get_info(struct sock* sk, struct tcp_info* info) {
         .rcv_wscale = tp->rcv_wscale, .rto = tp->rto * (1000000 / TIMER_HZ), .ato = TCP_DELACK * (1000000 / TIMER_HZ),
         .snd_mss = tp->mss, .rcv_mss = tp->rcv_mss, .unacked = tp->packets_out, .sacked = tp->sacked_out,
         .lost = tp->lost_out, .retrans = tp->retrans_out, .last_data_recv = idle, .last_ack_recv = idle,
-        .pmtu = tp->inet.dst ? dst_mtu(tp->inet.dst) : 0, .rtt = tp->srtt_us >> 3, .rttvar = tp->rttvar_us,
+        .pmtu = locked && tp->inet.dst ? dst_mtu(tp->inet.dst) : 0, .rtt = tp->srtt_us >> 3, .rttvar = tp->rttvar_us,
         .snd_ssthresh = tp->ssthresh, .snd_cwnd = tp->cwnd, .advmss = tp->mss_clamp, .reordering = TCP_DUPTHRESH,
         .rcv_space = tp->space, .total_retrans = tp->total_retrans, .pacing_rate = ~0ULL, .max_pacing_rate = ~0ULL,
         .bytes_acked = tp->bytes_sent, .bytes_received = tp->bytes_received,
@@ -1190,7 +1192,7 @@ static int tcp_getsockopt(struct sock* sk, int level, int name, void* value, soc
     }
     case TCP_INFO:
         lock_sock(sk);
-        get_info(sk, &info);
+        get_info(sk, &info, true);
         release_sock(sk);
         return sock_put_option(value, len, &info, sizeof(info));
     default:
@@ -1221,6 +1223,40 @@ static const struct proto tcp_prot = {
 
 // /proc/net/tcp -----------------------------------------------------------------------------------------------------
 
+// For /proc and NETLINK_SOCK_DIAG: which timer runs, and when it ends
+static u32 timer_kind(const struct sock* sk, const struct tcp_sock* tp, u32 unit, u32* expires) {
+    u64 when = tp->rtx_timer.deadline ? tp->rtx_timer.deadline : tp->ka_timer.deadline;
+    u64 now = timer_ticks();
+
+    *expires = when > now ? (when - now) * unit / TIMER_HZ : 0;
+
+    if (tp->rtx_timer.deadline) return tp->packets_out ? 1 : 4;
+    if (sk->state == TCP_TIME_WAIT) return 3;
+
+    return tp->ka_timer.deadline ? 2 : 0;
+}
+
+static void diag_fill(struct sock* sk, struct inet_diag_msg* msg) {
+    struct tcp_sock* tp = tcp_sk(sk);
+    bool listening = sk->state == TCP_LISTEN;
+
+    msg->timer = timer_kind(sk, tp, 1000, &msg->expires);
+    msg->retrans = msg->timer == 1 ? tp->retransmits : tp->probes_out;
+    msg->rqueue = listening ? tp->accept_len : sk->state == TCP_TIME_WAIT ? 0 : tp->rcv_nxt - tp->copied_seq;
+    msg->wqueue = listening ? tp->backlog : tp->write_seq - tp->snd_una;
+}
+
+static void diag_info(struct sock* sk, struct nl_buffer* buf, u16 type) {
+    struct tcp_info info;
+
+    get_info(sk, &info, false);
+    nl_put(buf, type, &info, sizeof(info));
+}
+
+static struct inet_diag_handler tcp_diag = {
+    .protocol = IPPROTO_TCP, .table = &tcp_table, .fill = diag_fill, .put_info = diag_info,
+};
+
 static void show_sockets(struct seq_file* m, bool v6, bool listening, u32* slot) {
     for (u32 i = 0; i < INET_HASH_SIZE; i++) {
         struct inet_sock* inet;
@@ -1235,14 +1271,11 @@ static void show_sockets(struct seq_file* m, bool v6, bool listening, u32* slot)
             if (sk->net != current_net() || sk_is_v6(sk) != v6 || sk->state == TCP_CLOSE) continue;
             if ((sk->state == TCP_LISTEN) != listening) continue;
 
-            u64 when = tp->rtx_timer.deadline ? tp->rtx_timer.deadline : tp->ka_timer.deadline;
-            u64 now = timer_ticks();
-            u32 kind = tp->rtx_timer.deadline ? (tp->packets_out ? 1 : 4) : sk->state == TCP_TIME_WAIT ? 3 :
-                       tp->ka_timer.deadline ? 2 : 0;
+            u32 expires, kind = timer_kind(sk, tp, 100, &expires);
 
             inet_seq_sock(m, sk, (*slot)++, listening ? 0 : tp->write_seq - tp->snd_una,
                           listening ? tp->accept_len : sk->state == TCP_TIME_WAIT ? 0 : tp->rcv_nxt - tp->copied_seq, kind,
-                          when > now ? (when - now) * 100 / TIMER_HZ : 0, tp->retransmits, tp->probes_out);
+                          expires, tp->retransmits, tp->probes_out);
             seq_printf(m, " %d %p %u %u %u %u %d\n", sk->refs, NULL, tp->rto / 10, 4, tp->quickacks, tp->cwnd,
                        tp->ssthresh == 0x7FFFFFFF ? -1 : (int)tp->ssthresh);
         }
@@ -1302,6 +1335,7 @@ static int tcp_init(void) {
     inet_add_protocol(&tcp_protocol, IPPROTO_TCP);
     inet6_add_protocol(&tcp_protocol, IPPROTO_TCP);
     inet_register_protosw(&tcp_sw);
+    inet_diag_register(&tcp_diag);
 
     return 0;
 }

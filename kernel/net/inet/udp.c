@@ -1,6 +1,7 @@
 #include <nucleus/init.h>
 #include <nucleus/fs/seq_file.h>
 #include <nucleus/net/inet_sock.h>
+#include <nucleus/net/sock_diag.h>
 #include <nucleus/proc/sched.h>
 
 // UDP [RFC 768]
@@ -377,6 +378,13 @@ u32 udp_count(bool v6) {
     return count;
 }
 
+static void diag_fill(struct sock* sk, struct inet_diag_msg* msg) {
+    msg->rqueue = sk->rmem_alloc;
+    msg->wqueue = sk->wmem_alloc;
+}
+
+static struct inet_diag_handler udp_diag = { .protocol = IPPROTO_UDP, .table = &udp_table, .fill = diag_fill };
+
 static const struct net_protocol udp_protocol = { .handler = udp_rcv, .err_handler = udp_err };
 static struct inet_protosw udp_sw = { .type = SOCK_DGRAM, .protocol = IPPROTO_UDP, .prot = &udp_prot };
 
@@ -385,6 +393,7 @@ static int udp_init(void) {
     inet_add_protocol(&udp_protocol, IPPROTO_UDP);
     inet6_add_protocol(&udp_protocol, IPPROTO_UDP);
     inet_register_protosw(&udp_sw);
+    inet_diag_register(&udp_diag);
 
     return 0;
 }

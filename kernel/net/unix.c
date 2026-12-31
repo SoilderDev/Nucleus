@@ -6,6 +6,7 @@
 #include <nucleus/mem/slab.h>
 #include <nucleus/mem/vmalloc.h>
 #include <nucleus/net/net_namespace.h>
+#include <nucleus/net/sock_diag.h>
 #include <nucleus/net/un.h>
 #include <nucleus/proc/sched.h>
 #include <nucleus/uaccess.h>
@@ -1373,6 +1374,88 @@ void unix_seq_show(struct seq_file* m) {
 
     mutex_unlock(&unix_mutex);
 }
+
+#ifdef CONFIG_NETLINK
+// The list for NETLINK_SOCK_DIAG
+struct unix_diag_req {
+    u8 family, protocol;
+    u16 pad;
+    u32 states, inode;
+    u32 show;                       // UDIAG_SHOW_*
+    u32 cookie[2];
+};
+
+struct unix_diag_msg {
+    u8 family, type, state, pad;
+    u32 inode;
+    u32 cookie[2];
+};
+
+#define UDIAG_SHOW_NAME  0x01
+#define UDIAG_SHOW_PEER  0x04
+#define UDIAG_SHOW_RQLEN 0x10
+
+#define UNIX_DIAG_NAME     0
+#define UNIX_DIAG_PEER     2
+#define UNIX_DIAG_RQLEN    4
+#define UNIX_DIAG_SHUTDOWN 6
+
+static u64 sock_number(const struct unix_sock* u) {
+    return u->sock && u->sock->file ? u->sock->file->inode->ino : 0;
+}
+
+int unix_diag_dump(struct nl_request* request) {
+    const struct unix_diag_req* req = request->data;
+    struct nl_buffer* buf = request->reply;
+    struct unix_sock* u;
+
+    if (request->length < sizeof(*req)) return -EINVAL;
+
+    mutex_lock(&unix_mutex);
+
+    list_for_each_entry(u, &unix_socks, node) {
+        // The numbers that TCP has for them
+        u8 state = u->state == UNIX_LISTENING ? 10 : u->state == UNIX_CONNECTED ? 1 : 7;
+
+        if (!u->sock || u->sock->net != request->net || !(req->states & 1U << state)) continue;
+
+        struct unix_diag_msg* msg = nl_start(buf, request->header, SOCK_DIAG_BY_FAMILY, NLM_F_MULTI, sizeof(*msg));
+
+        msg->family = AF_UNIX;
+        msg->type = u->type;
+        msg->state = state;
+        msg->inode = sock_number(u);
+        msg->cookie[0] = (u64)u;
+        msg->cookie[1] = (u64)u >> 32;
+
+        if ((req->show & UDIAG_SHOW_NAME) && u->addr) {
+            usize length = u->addr->len - sizeof(sa_family_t);
+
+            // Without the zero at the end
+            if (!is_abstract(u->addr))
+                length = strnlen(u->addr->name.sun_path, length);
+
+            nl_put(buf, UNIX_DIAG_NAME, u->addr->name.sun_path, length);
+        }
+
+        if ((req->show & UDIAG_SHOW_PEER) && u->peer && sock_number(u->peer))
+            nl_put_u32(buf, UNIX_DIAG_PEER, sock_number(u->peer));
+
+        if (req->show & UDIAG_SHOW_RQLEN) {
+            u32 queues[2] = { state == 10 ? u->embryo_count : u->queue_bytes, state == 10 ? u->backlog : u->wmem };
+
+            nl_put(buf, UNIX_DIAG_RQLEN, queues, sizeof(queues));
+        }
+
+        nl_put_u8(buf, UNIX_DIAG_SHUTDOWN, u->shutdown);
+        nl_end(buf);
+    }
+
+    mutex_unlock(&unix_mutex);
+
+    return 0;
+}
+#endif
 
 static struct net_proto_family unix_family = { .family = AF_UNIX, .create = unix_create };
 

@@ -10,6 +10,7 @@
 #define IP_OPTIONS         4
 #define IP_PKTINFO         8
 #define IP_MTU_DISCOVER    10
+#define IP_RETOPTS         7
 #define IP_RECVERR         11
 #define IP_RECVTTL         12
 #define IP_RECVTOS         13
@@ -229,6 +230,9 @@ static int set_ip(struct sock* sk, int name, const void* value, socklen_t len) {
         return 0;
     case IP_OPTIONS:
         return len ? -EOPNOTSUPP : 0;
+    case IP_RETOPTS:
+        // Packets with options have none that programs could see
+        return 0;
     case IP_PKTINFO:
         set_cmsg(inet, INET_CMSG_PKTINFO, number);
         return 0;

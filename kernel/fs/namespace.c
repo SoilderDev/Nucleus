@@ -852,6 +852,13 @@ int vfs_mount_root(cstr source, cstr fstype, u32 flags, void* data) {
 // Where a mount begins in its file system
 static void show_root(struct seq_file* m, struct mount* mnt, char* name) {
     struct dentry* dentry = mnt->root;
+
+    // A namespace: programs find out here which one is mounted
+    if (dentry->inode && ns_can_mount(dentry->inode)) {
+        seq_printf(m, "%s:[%llu]", dentry->name, dentry->inode->ino);
+        return;
+    }
+
     usize pos = VFS_PATH_MAX - 1;
 
     name[pos] = '\0';

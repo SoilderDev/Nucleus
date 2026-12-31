@@ -14,7 +14,8 @@ config NETLINK
 	help
 	  Messages between the kernel and programs. Includes the protocols for
 	  network configuration (NETLINK_ROUTE), device events
-	  (NETLINK_KOBJECT_UEVENT) and generic netlink.
+	  (NETLINK_KOBJECT_UEVENT), lists of sockets (NETLINK_SOCK_DIAG)
+	  and generic netlink.
 
 config INET
 	bool "Network interfaces and TCP/IP"

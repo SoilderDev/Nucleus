@@ -5,6 +5,7 @@
 
 #define NETLINK_ROUTE          0
 #define NETLINK_USERSOCK       2
+#define NETLINK_SOCK_DIAG      4
 #define NETLINK_KOBJECT_UEVENT 15
 #define NETLINK_GENERIC        16
 #define MAX_LINKS              32

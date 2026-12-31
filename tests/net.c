@@ -8,8 +8,11 @@
 #include <ifaddrs.h>
 #include <linux/filter.h>
 #include <linux/if_packet.h>
+#include <linux/inet_diag.h>
 #include <linux/neighbour.h>
 #include <linux/rtnetlink.h>
+#include <linux/sock_diag.h>
+#include <linux/unix_diag.h>
 #include <net/ethernet.h>
 #include <net/if.h>
 #include <net/if_arp.h>
@@ -25,6 +28,7 @@
 #include <sys/ioctl.h>
 #include <sys/random.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 
 #define SIOCOUTQ_ 0x5411
@@ -1168,6 +1172,80 @@ static void test_netlink(void) {
     close(fd); close(ev);
 }
 
+// Finds a socket by its inode in the lists that ss uses, and returns its state
+static int diag_state(int family, int protocol, ino_t inode, int* rqueue, char* name) {
+    int fd = socket(AF_NETLINK, SOCK_RAW, NETLINK_SOCK_DIAG), state = -1;
+    struct {
+        struct nlmsghdr h;
+        union { struct inet_diag_req_v2 inet; struct unix_diag_req un; };
+    } req = { { sizeof(req), SOCK_DIAG_BY_FAMILY, NLM_F_REQUEST | NLM_F_DUMP, 7 } };
+    static char buf[65536] __attribute__((aligned(8)));
+
+    if (family == AF_UNIX) req.un = (struct unix_diag_req) { family, 0, 0, -1, 0, UDIAG_SHOW_NAME | UDIAG_SHOW_PEER };
+    else req.inet = (struct inet_diag_req_v2) { family, protocol, 1 << (INET_DIAG_INFO - 1), 0, -1 };
+
+    CHECK(send(fd, &req, sizeof(req), 0) == sizeof(req));
+
+    for (int more = 1; more;) {
+        int n = recv(fd, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+
+        for (struct nlmsghdr* h = (void*)buf; NLMSG_OK(h, n); h = NLMSG_NEXT(h, n)) {
+            if (h->nlmsg_type == NLMSG_DONE || h->nlmsg_type == NLMSG_ERROR) { more = 0; break; }
+
+            if (family == AF_UNIX) {
+                struct unix_diag_msg* m = NLMSG_DATA(h);
+                struct rtattr* a = (void*)(m + 1);
+
+                if (m->udiag_ino != inode) continue;
+                state = m->udiag_state;
+                if (name && a->rta_type == UNIX_DIAG_NAME) memcpy(name, RTA_DATA(a), RTA_PAYLOAD(a));
+            } else {
+                struct inet_diag_msg* m = NLMSG_DATA(h);
+
+                if (m->idiag_inode != inode) continue;
+                state = m->idiag_state;
+                if (rqueue) *rqueue = m->idiag_rqueue;
+            }
+        }
+    }
+
+    close(fd);
+    return state;
+}
+
+static ino_t inode_of(int fd) { struct stat st; return fstat(fd, &st) ? 0 : st.st_ino; }
+
+static void test_diag(void) {
+    struct sockaddr_in at = { AF_INET, 0, { htonl(INADDR_LOOPBACK) } };
+    struct sockaddr_un un = { AF_UNIX, "\0diag" };
+    socklen_t len = sizeof(at);
+    int server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0), queue = -1;
+    int udp = socket(AF_INET, SOCK_DGRAM, 0), local = socket(AF_UNIX, SOCK_STREAM, 0), udp6 = socket(AF_INET6, SOCK_DGRAM, 0);
+    char name[108] = "";
+
+    CHECK(!bind(server, (void*)&at, len) && !listen(server, 5) && !getsockname(server, (void*)&at, &len));
+    CHECK(diag_state(AF_INET, IPPROTO_TCP, inode_of(server), &queue, NULL) == TCP_LISTEN && queue == 0);
+    CHECK(diag_state(AF_INET6, IPPROTO_TCP, inode_of(server), NULL, NULL) == -1);
+    CHECK(!connect(client, (void*)&at, len));
+    CHECK(diag_state(AF_INET, IPPROTO_TCP, inode_of(server), &queue, NULL) == TCP_LISTEN && queue == 1);
+
+    int conn = accept(server, NULL, NULL);
+    CHECK(write(client, "hello", 5) == 5 && recv(conn, name, 5, MSG_PEEK | MSG_WAITALL) == 5);
+    CHECK(diag_state(AF_INET, IPPROTO_TCP, inode_of(conn), &queue, NULL) == TCP_ESTABLISHED && queue == 5);
+
+    at.sin_port = 0;
+    CHECK(!bind(udp, (void*)&at, len) && diag_state(AF_INET, IPPROTO_UDP, inode_of(udp), NULL, NULL) == TCP_CLOSE);
+    struct sockaddr_in6 any6 = { AF_INET6 };
+    CHECK(!bind(udp6, (void*)&any6, sizeof(any6)) && diag_state(AF_INET6, IPPROTO_UDP, inode_of(udp6), NULL, NULL) == TCP_CLOSE);
+
+    CHECK(!bind(local, (void*)&un, 7) && !listen(local, 1));
+    memset(name, 0, sizeof(name));
+    CHECK(diag_state(AF_UNIX, 0, inode_of(local), NULL, name) == TCP_LISTEN && !memcmp(name, "\0diag", 5));
+
+    close(server); close(client); close(conn); close(udp); close(udp6); close(local);
+}
+
 static void test_proc(void) {
     static char buf[65536];
     int l = listener(AF_INET, "127.0.0.1", 1), l6 = listener(AF_INET6, "::1", 1), u = udp_socket(AF_INET, "127.0.0.1");
@@ -1257,7 +1335,7 @@ static const struct test tests[] = {
     { "tcp_self", test_tcp_simultaneous }, { "tcp_bulk", test_tcp_bulk }, { "tcp_many", test_tcp_many },
     { "udp4", test_udp4 }, { "udp6", test_udp6 }, { "udp_cmsg", test_udp_cmsg }, { "udp_errors", test_udp_errors },
     { "multicast", test_multicast }, { "ping", test_ping }, { "packet", test_packet }, { "netlink", test_netlink },
-    { "proc", test_proc }, { "down", test_down },
+    { "diag", test_diag }, { "proc", test_proc }, { "down", test_down },
 };
 
 int main(int argc, char** argv) {
