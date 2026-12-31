@@ -23,6 +23,7 @@ void put_dead_tasks(struct list_head* dead);
 
 // Signals and stops. With siglock held.
 bool take_part_in_stop(void);       // whether the whole process is stopped now
+bool has_pending(struct task_struct* task);
 void recalc_sigpending_locked(void);
 bool peek_signal(struct sigpending* pending, u64 index, siginfo_t* info);
 

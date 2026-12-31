@@ -58,7 +58,7 @@ void flush_signal_handlers(struct task_struct* task, bool force_default) {
     }
 }
 
-static bool has_pending(struct task_struct* task) {
+bool has_pending(struct task_struct* task) {
     return ((task->pending.signal | task->signal->shared_pending.signal) & ~task->blocked) ||
            task->stop_pending || task->trap_stop || task->trap_notify || (task->signal->flags & SIGNAL_GROUP_EXIT);
 }

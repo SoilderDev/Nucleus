@@ -533,6 +533,7 @@ static void test_restart(void) {
     CHECK(STOPPED(wait_for(pid), SIGTRAP | 0x80)); // restart_syscall()
     CHECK(!ptrace(PTRACE_SYSCALL, pid, 0, 0));
     wait_asleep(pid);
+    CHECK(waitpid(pid, NULL, WNOHANG) == 0); // it does wait
     CHECK(!ptrace(PTRACE_INTERRUPT, pid, 0, 0));
     CHECK(STOPPED(wait_for(pid), SIGTRAP | 0x80));
     CHECK(!ptrace(PTRACE_DETACH, pid, 0, 0));
