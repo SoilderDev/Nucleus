@@ -17,24 +17,13 @@
 #define CR0_NE (1ULL << 5)
 #define CR0_WP (1ULL << 16)
 
-#define CR4_OSFXSR     (1ULL << 9)
-#define CR4_OSXMMEXCPT (1ULL << 10)
-
-#define FPU_DEFAULT_CONTROL 0x037F
-#define MXCSR_DEFAULT       0x1F80
-#define FPU_CONTROL_OFFSET  0
-#define MXCSR_OFFSET        24
-#define MXCSR_MASK_OFFSET   28
-
 extern void syscall_entry(void);
 extern void ia32_no_syscall(void);
 extern void ret_from_fork(void);
 extern struct task_struct* __switch_to_asm(struct task_struct* prev, u64* prev_sp, u64 next_sp);
 
-static u32 mxcsr_mask = 0xFFBF;
-
 void arch_init_cpu(void) {
-    u64 cr0, cr4;
+    u64 cr0;
 
     __asm__ volatile("mov %%cr0, %0" : "=r"(cr0));
     cr0 &= ~(CR0_EM | CR0_TS);
@@ -43,20 +32,7 @@ void arch_init_cpu(void) {
     cr0 |= CR0_MP | CR0_NE | CR0_WP;
     __asm__ volatile("mov %0, %%cr0" :: "r"(cr0));
 
-    __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
-    cr4 |= CR4_OSFXSR | CR4_OSXMMEXCPT;
-    __asm__ volatile("mov %0, %%cr4" :: "r"(cr4));
-
-    u8 state[FPU_STATE_SIZE] __attribute__((aligned(16)));
-
-    memset(state, 0, sizeof(state));
-    fpu_save(state);
-
-    u32 mask = *(u32*)(state + MXCSR_MASK_OFFSET);
-
-    if (mask)
-        mxcsr_mask = mask;
-
+    fpu_init_cpu();
     cpu_wrmsr(MSR_EFER, cpu_rdmsr(MSR_EFER) | EFER_SCE | EFER_NXE);
 
     // SYSRET derives the user selectors from this base: SS = base + 8,
@@ -71,25 +47,6 @@ void arch_init_cpu(void) {
     cpu_wrmsr(MSR_SYSENTER_CS, 0);
 #endif
     cpu_wrmsr(MSR_FMASK, RFLAGS_TF | RFLAGS_IF | RFLAGS_DF | RFLAGS_NT | RFLAGS_RF | RFLAGS_AC);
-}
-
-void fpu_init_state(u8* state) {
-    memset(state, 0, FPU_STATE_SIZE);
-    *(u16*)(state + FPU_CONTROL_OFFSET) = FPU_DEFAULT_CONTROL;
-    *(u32*)(state + MXCSR_OFFSET) = MXCSR_DEFAULT;
-}
-
-void fpu_save(u8* state) {
-    __asm__ volatile("fxsave64 (%0)" :: "r"(state) : "memory");
-}
-
-void fpu_restore(const u8* state) {
-    __asm__ volatile("fxrstor64 (%0)" :: "r"(state) : "memory");
-}
-
-// Reserved MXCSR bits would make FXRSTOR fault
-bool fpu_state_valid(const u8* state) {
-    return !(*(const u32*)(state + MXCSR_OFFSET) & ~mxcsr_mask);
 }
 
 #ifdef CONFIG_IA32_EMULATION

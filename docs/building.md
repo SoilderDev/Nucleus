@@ -125,6 +125,7 @@ The `cmdline` entry in `iso/limine.conf` accepts:
 | `video=1280x720` | Resolution, if the driver can change it. `video=NAME:1280x720` is for one [connector](drm.md#trying-it) |
 | `font=NAME`, `fontsize=N` | [Font](graphics.md#fonts) of the console, and its line height in pixels if it is TrueType |
 | `nvidia.modeset=0` | Leave [NVIDIA cards](nvidia.md) in the mode of the BIOS |
+| `noxsave` | Do not use the AVX registers |
 | `norandmaps` | Do not randomise the addresses of programs |
 | `loglevel=N` | Show messages up to level N, from 0 (emergencies only) to 7 (everything, the default) |
 

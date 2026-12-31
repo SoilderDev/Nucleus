@@ -2,14 +2,13 @@
 #define _PROCESS_H
 
 #include <nucleus/kernel.h>
+#include <nucleus/arch/fpu.h>
 #include <nucleus/arch/gdt.h>
 #include <nucleus/arch/isr.h>
 
 // Vector number stored in the frame of a system call. The error field then
 // holds the system call number, like orig_rax in Linux.
 #define VECTOR_SYSCALL 256
-
-#define FPU_STATE_SIZE 512
 
 #define RFLAGS_CF   (1ULL << 0)
 #define RFLAGS_FIXED (1ULL << 1)
@@ -38,7 +37,7 @@ struct thread_struct {
     bool restart_time32;        // the same for one that restart_syscall() continues
     u64 scratch;                // user memory below the stack that it has used
 #endif
-    u8 fpu[FPU_STATE_SIZE] __attribute__((aligned(16)));
+    u8 fpu[FPU_STATE_SIZE] FPU_ALIGNED;
 };
 
 static inline bool user_mode(const interrupt_frame_t* frame) {
@@ -66,11 +65,6 @@ void arch_save_state(void);
 
 // CLONE_SETTLS. Returns 0 or an error.
 int arch_set_tls(struct task_struct* task, u64 tls);
-
-void fpu_init_state(u8* state);
-void fpu_save(u8* state);
-void fpu_restore(const u8* state);
-bool fpu_state_valid(const u8* state);
 
 void arch_set_fsbase(u64 base);
 void arch_set_gsbase(u64 base);

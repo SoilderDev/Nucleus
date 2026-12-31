@@ -31,8 +31,9 @@ static cstr const extended_ecx[32] = {
 
 static cstr const leaf7_ebx[32] = {
     "fsgsbase", "tsc_adjust", NULL, "bmi1", "hle", "avx2", NULL, "smep", "bmi2", "erms", "invpcid", "rtm",
-    [16] = "avx512f", [17] = "avx512dq", [18] = "rdseed", [19] = "adx", [20] = "smap", [23] = "clflushopt",
-    [24] = "clwb", [28] = "avx512cd", [29] = "sha_ni", [30] = "avx512bw", [31] = "avx512vl",
+    // AVX-512 stays off
+    [18] = "rdseed", [19] = "adx", [20] = "smap", [23] = "clflushopt",
+    [24] = "clwb", [29] = "sha_ni",
 };
 
 static void show_flags(struct seq_file* m, u32 bits, cstr const names[32]) {

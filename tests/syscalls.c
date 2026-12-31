@@ -23,6 +23,7 @@
 #include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/ptrace.h>
 #include <sys/prctl.h>
 #include <sys/random.h>
 #include <sys/resource.h>
@@ -1262,6 +1263,105 @@ static void write_file(const char* path, const char* text, mode_t mode) {
     chmod(path, mode);
 }
 
+// The upper halves of the AVX registers, which signals, other threads and fork() must keep
+static volatile int avx_signals;
+
+__attribute__((target("avx"), noinline)) static void avx_fill(const unsigned char* value) {
+    asm volatile("vbroadcastf128 (%0), %%ymm3\n vbroadcastf128 (%0), %%ymm12" :: "r"(value) : "xmm3", "xmm12");
+}
+
+__attribute__((target("avx"))) static void avx_handler(int sig, siginfo_t* info, void* context) {
+    static const unsigned char other[16] = { 0xEE };
+    ucontext_t* uc = context;
+    unsigned char* area = (void*)uc->uc_mcontext.fpregs;
+    unsigned char now[32];
+
+    asm volatile("vmovups %%ymm3, %0" : "=m"(now));
+    // It starts with clean registers, and finds the others in the frame
+    avx_signals += !now[0] && !now[16] && (uc->uc_flags & 1) && *(unsigned*)(area + 464) == 0x46505853;
+
+    if (sig == SIGUSR2)
+        area[576 + 3 * 16] ^= 0xFF;
+
+    avx_fill(other);
+}
+
+__attribute__((target("avx"))) static void* avx_thread(void* arg) {
+    unsigned char value[16], low[32], high[32];
+    long bad = 0;
+
+    memset(value, (long)arg, sizeof(value));
+
+    for (int i = 0; i < 2000; i++) {
+        avx_fill(value);
+
+        if (i % 100 == 0) syscall(SYS_tgkill, getpid(), gettid(), SIGUSR1);
+        else syscall(SYS_sched_yield);
+
+        asm volatile("vmovups %%ymm3, %0\n vmovups %%ymm12, %1" : "=m"(low), "=m"(high));
+        bad += memcmp(low, value, 16) || memcmp(low + 16, value, 16) || memcmp(high + 16, value, 16);
+    }
+
+    return (void*)bad;
+}
+
+__attribute__((target("avx"))) static void test_avx(void) {
+    struct sigaction action = { .sa_sigaction = avx_handler, .sa_flags = SA_SIGINFO }, old[2];
+    unsigned char value[16], now[32];
+    pthread_t threads[8];
+
+    if (!__builtin_cpu_supports("avx")) return;
+
+    sigaction(SIGUSR1, &action, &old[0]);
+    sigaction(SIGUSR2, &action, &old[1]);
+
+    for (long i = 0; i < 8; i++) pthread_create(&threads[i], NULL, avx_thread, (void*)(i + 1));
+    for (int i = 0; i < 8; i++) {
+        void* bad;
+
+        pthread_join(threads[i], &bad);
+        CHECK(!bad);
+    }
+    CHECK(avx_signals >= 8);
+
+    // What the handler changes in the frame counts
+    memset(value, 0x11, sizeof(value));
+    avx_fill(value);
+    syscall(SYS_tgkill, getpid(), gettid(), SIGUSR2);
+    asm volatile("vmovups %%ymm3, %0" : "=m"(now));
+    CHECK(now[0] == 0x11 && now[16] == 0xEE && now[17] == 0x11);
+
+    int st;
+    avx_fill(value);
+    long pid = syscall(SYS_fork);
+    asm volatile("vmovups %%ymm12, %0" : "=m"(now));
+    if (!pid) _exit(memcmp(now + 16, value, 16) ? 1 : 0);
+    CHECK(waitpid(pid, &st, 0) == pid && EXITED(st, 0));
+
+    // A debugger can read and change them
+    pid = fork();
+    if (!pid) {
+        ptrace(PTRACE_TRACEME, 0, 0, 0);
+        avx_fill(value);
+        syscall(SYS_tgkill, getpid(), gettid(), SIGSTOP);
+        asm volatile("vmovups %%ymm3, %0" : "=m"(now));
+        _exit(now[16] == 0x77 && now[0] == 0x11 ? 0 : 1);
+    }
+
+    unsigned char area[4096] __attribute__((aligned(64)));
+    struct iovec iov = { area, sizeof(area) };
+
+    waitpid(pid, &st, 0);
+    CHECK(!ptrace(PTRACE_GETREGSET, pid, 0x202, &iov) && iov.iov_len >= 832 && area[576 + 48] == 0x11);
+    area[576 + 48] = 0x77;
+    CHECK(!ptrace(PTRACE_SETREGSET, pid, 0x202, &iov));
+    ptrace(PTRACE_CONT, pid, 0, 0);
+    CHECK(waitpid(pid, &st, 0) == pid && EXITED(st, 0));
+
+    sigaction(SIGUSR1, &old[0], NULL);
+    sigaction(SIGUSR2, &old[1], NULL);
+}
+
 static void test_exec(void) {
     char line[256];
 
@@ -1493,7 +1593,7 @@ int main(int argc, char** argv) {
     static const struct test tests[] = {
         { "files", test_files }, { "dirs", test_dirs }, { "fds", test_fds }, { "locks", test_locks }, { "pipes", test_pipes },
         { "poll", test_poll }, { "memory", test_memory }, { "shared", test_shared_memory }, { "faults", test_faults }, { "signals", test_signals },
-        { "processes", test_processes }, { "threads", test_threads }, { "exec", test_exec },
+        { "processes", test_processes }, { "threads", test_threads }, { "avx", test_avx }, { "exec", test_exec },
         { "time", test_time }, { "system", test_system }, { "stress", test_stress },
     };
 

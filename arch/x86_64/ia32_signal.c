@@ -25,7 +25,7 @@ struct fpstate32 {
     u32 cw, sw, tag, ipoff, cssel, dataoff, datasel;
     u8 st[8][10];
     u16 status, magic;              // 0: the rest is there
-    u8 fxsave[FPU_STATE_SIZE];
+    u8 fxsave[FXSAVE_SIZE];         // more can follow, see fpu_to_user()
 };
 
 #define LEGACY_SIZE 112
@@ -177,13 +177,12 @@ static u32 expand_tag(const u8* fx) {
 }
 
 static bool save_fpu(u64 address) {
-    struct fpstate32 state __attribute__((aligned(16)));
-    u8 fx[FPU_STATE_SIZE] __attribute__((aligned(16)));
+    struct fpstate32 state;
+    u8 fx[FPU_STATE_SIZE] FPU_ALIGNED;
 
-    memset(fx, 0, sizeof(fx));
-    memset(&state, 0, sizeof(state));
+    fpu_init_state(fx);
+    memset(&state, 0, LEGACY_SIZE);
     fpu_save(fx);
-    memcpy(state.fxsave, fx, sizeof(fx));
     state.cw = *(u16*)(fx + FX_CW) | 0xFFFF0000;
     state.sw = *(u16*)(fx + FX_SW) | 0xFFFF0000;
     state.tag = expand_tag(fx);
@@ -196,7 +195,7 @@ static bool save_fpu(u64 address) {
     for (int i = 0; i < 8; i++)
         memcpy(state.st[i], fx + FX_ST(i), sizeof(state.st[i]));
 
-    return !copy_to_user((void*)address, &state, sizeof(state));
+    return !copy_to_user((void*)address, &state, LEGACY_SIZE) && fpu_to_user(address + LEGACY_SIZE, fx, LEGACY_SIZE);
 }
 
 static bool load_fpu(u64 address, u8* fx) {
@@ -207,10 +206,9 @@ static bool load_fpu(u64 address, u8* fx) {
         return true;
     }
 
-    if (copy_from_user(&state, (void*)address, sizeof(state))) return false;
+    if (copy_from_user(&state, (void*)address, LEGACY_SIZE) || !fpu_from_user(fx, address + LEGACY_SIZE)) return false;
 
     // Handlers may have changed either half. The old one wins for what is in both.
-    memcpy(fx, state.fxsave, sizeof(state.fxsave));
     *(u16*)(fx + FX_CW) = state.cw;
     *(u16*)(fx + FX_SW) = state.sw;
     fx[FX_TAG] = 0;
@@ -222,7 +220,9 @@ static bool load_fpu(u64 address, u8* fx) {
         memcpy(fx + FX_ST(i), state.st[i], sizeof(state.st[i]));
     }
 
-    return fpu_state_valid(fx);
+    fpu_state_use_legacy(fx);
+
+    return true;
 }
 
 static void save_context(struct sigcontext32* sc, const struct ksignal* ksig, const interrupt_frame_t* regs, u64 mask,
@@ -270,7 +270,7 @@ bool ia32_setup_signal_frame(struct ksignal* ksig, u64 saved_mask, interrupt_fra
     }
 
     // Both parts of the FPU state have their place, the second one aligned to 64
-    u64 fpu = ((sp - FPU_STATE_SIZE) & ~63ULL) - LEGACY_SIZE;
+    u64 fpu = ((sp - fpu_frame_size()) & ~63ULL) - LEGACY_SIZE;
     u64 address = ((fpu - size + 4) & ~15ULL) - 4;
 
     if (address >= 1ULL << 32 || (nested && !on_sig_stack(address)) || !save_fpu(fpu)) return false;
@@ -349,7 +349,7 @@ static u16 user_selector(u16 selector) {
 static bool restore_context(const struct sigcontext32* sc, u64 mask) {
     interrupt_frame_t* regs = task_pt_regs(current);
     struct thread_struct* t = &current->thread;
-    u8 fx[FPU_STATE_SIZE] __attribute__((aligned(16)));
+    u8 fx[FPU_STATE_SIZE] FPU_ALIGNED;
 
     if (!load_fpu(sc->fpstate, fx)) return false;
 

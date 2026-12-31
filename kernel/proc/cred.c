@@ -189,17 +189,15 @@ struct user_namespace* create_user_ns(const struct cred* creator) {
 
     if (parent->level >= MAX_LEVEL) return ERR_PTR(-ENOSPC);
 
-    // Who creates it has to exist, or it could never be mapped
-    if (from_kuid(parent, creator->euid) == INVALID_ID || from_kgid(parent, creator->egid) == INVALID_ID)
-        return ERR_PTR(-EPERM);
-
     if (!count_user_ns(parent)) return ERR_PTR(-ENOSPC);
 
-    struct user_namespace* ns = kzalloc(sizeof(*ns));
+    // Who creates it has to exist, or it could never be mapped
+    bool exists = from_kuid(parent, creator->euid) != INVALID_ID && from_kgid(parent, creator->egid) != INVALID_ID;
+    struct user_namespace* ns = exists ? kzalloc(sizeof(*ns)) : NULL;
 
     if (!ns) {
         uncount_user_ns(parent, NULL);
-        return ERR_PTR(-ENOMEM);
+        return ERR_PTR(exists ? -ENOMEM : -EPERM);
     }
 
     ns->max_inner = MAX_USER_NAMESPACES;

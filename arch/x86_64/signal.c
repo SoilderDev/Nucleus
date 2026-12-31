@@ -10,6 +10,7 @@
 #include <nucleus/unistd.h>
 #include "ia32.h"
 
+#define UC_FP_XSTATE      1
 #define UC_SIGCONTEXT_SS  2
 #define UC_STRICT_RESTORE_SS 4
 #define RED_ZONE 128
@@ -98,7 +99,7 @@ bool arch_setup_signal_frame(struct ksignal* ksig, u64 saved_mask, interrupt_fra
         nested = true;
     }
 
-    u64 fpu = (sp - FPU_STATE_SIZE) & ~63ULL;
+    u64 fpu = (sp - fpu_frame_size()) & ~63ULL;
     u64 frame_address = ((fpu - sizeof(struct rt_sigframe)) & ~15ULL) - 8;
 
     // Do not run off the end of the alternate stack
@@ -110,7 +111,7 @@ bool arch_setup_signal_frame(struct ksignal* ksig, u64 saved_mask, interrupt_fra
     memset(&frame, 0, sizeof(frame));
     frame.pretcode = ksig->ka.sa_restorer;
     frame.info = ksig->info;
-    frame.uc.uc_flags = UC_SIGCONTEXT_SS | UC_STRICT_RESTORE_SS;
+    frame.uc.uc_flags = UC_SIGCONTEXT_SS | UC_STRICT_RESTORE_SS | (fpu_state_size() > FXSAVE_SIZE ? UC_FP_XSTATE : 0);
     frame.uc.uc_stack.ss_sp = (void*)current->sas_ss_sp;
     frame.uc.uc_stack.ss_size = current->sas_ss_size;
     frame.uc.uc_stack.ss_flags = sas_flags(regs->rsp) | current->sas_ss_flags;
@@ -149,14 +150,12 @@ bool arch_setup_signal_frame(struct ksignal* ksig, u64 saved_mask, interrupt_fra
     if (ksig->sig == SIGSEGV || ksig->sig == SIGBUS)
         sc->cr2 = (u64)ksig->info.si_addr;
 
-    u8 state[FPU_STATE_SIZE] __attribute__((aligned(16)));
+    u8 state[FPU_STATE_SIZE] FPU_ALIGNED;
 
-    memset(state, 0, sizeof(state));
+    fpu_init_state(state);
     fpu_save(state);
 
-    if (copy_to_user((void*)fpu, state, sizeof(state)) ||
-        copy_to_user(user, &frame, sizeof(frame)))
-        return false;
+    if (!fpu_to_user(fpu, state, 0) || copy_to_user(user, &frame, sizeof(frame))) return false;
 
     if (current->sas_ss_flags & SS_AUTODISARM) {
         current->sas_ss_sp = 0;
@@ -189,14 +188,12 @@ static bool restore_frame(interrupt_frame_t* regs) {
     if (copy_from_user(&uc, &user->uc, sizeof(uc))) return false;
 
     struct sigcontext* sc = &uc.uc_mcontext;
-    u8 state[FPU_STATE_SIZE] __attribute__((aligned(16)));
+    u8 state[FPU_STATE_SIZE] FPU_ALIGNED;
 
-    if (sc->fpstate) {
-        if (copy_from_user(state, sc->fpstate, sizeof(state))) return false;
-        if (!fpu_state_valid(state)) return false;
-    } else {
+    if (!sc->fpstate)
         fpu_init_state(state);
-    }
+    else if (!fpu_from_user(state, (u64)sc->fpstate))
+        return false;
 
     set_current_blocked(uc.uc_sigmask);
 

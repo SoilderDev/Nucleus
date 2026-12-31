@@ -78,7 +78,7 @@ static void* stack_cache[STACK_CACHE_SIZE];
 static spinlock_t stack_lock = SPINLOCK_INIT;
 
 void fork_init(void) {
-    task_cache = kmem_cache_create("task_struct", sizeof(struct task_struct), 16, NULL);
+    task_cache = kmem_cache_create("task_struct", sizeof(struct task_struct), __alignof__(struct task_struct), NULL);
 
     if (!task_cache)
         pr_crit("fork: cannot create task cache\n");

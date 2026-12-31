@@ -20,6 +20,7 @@
 
 #define NT_PRSTATUS 1
 #define NT_PRFPREG  2
+#define NT_X86_XSTATE 0x202
 
 // Order of struct user_regs_struct
 enum user_reg {
@@ -222,15 +223,24 @@ static int poke_user(struct task_struct* child, u64 address, u64 value) {
     return -EIO;
 }
 
+// With more than FXSAVE_SIZE, the upper halves of the AVX registers are part of it
 static int access_fpu(struct task_struct* child, void* user, usize size, bool write) {
-    if (!write) return copy_to_user(user, child->thread.fpu, size) ? -EFAULT : 0;
-
-    u8 state[FPU_STATE_SIZE];
+    u8 state[FPU_STATE_SIZE] FPU_ALIGNED;
 
     memcpy(state, child->thread.fpu, sizeof(state));
 
+    if (!write) {
+        // Debuggers look here for what the others mean
+        if (size > FXSAVE_SIZE)
+            *(u64*)(state + XSTATE_FEATURES_OFFSET) = fpu_features();
+
+        return copy_to_user(user, state, size) ? -EFAULT : 0;
+    }
+
     if (copy_from_user(state, user, size)) return -EFAULT;
-    if (!fpu_state_valid(state)) return -EINVAL;
+    if (!fpu_state_fix(state, true)) return -EINVAL;
+    if (size <= FXSAVE_SIZE)
+        fpu_state_use_legacy(state);
 
     memcpy(child->thread.fpu, state, sizeof(state));
 
@@ -249,11 +259,13 @@ static int access_regs(struct task_struct* child, void* user, usize size, bool w
 
 static int access_regset(struct task_struct* child, u64 type, struct iovec* user, bool write) {
     struct iovec iov;
-    usize size = type == NT_PRSTATUS ? USER_REGS_SIZE : FPU_STATE_SIZE;
+    usize size = type == NT_PRSTATUS ? USER_REGS_SIZE : type == NT_PRFPREG ? FXSAVE_SIZE : fpu_state_size();
 
-    if (type != NT_PRSTATUS && type != NT_PRFPREG) return -EINVAL;
+    if (type != NT_PRSTATUS && type != NT_PRFPREG && type != NT_X86_XSTATE) return -EINVAL;
+    if (type == NT_X86_XSTATE && size == FXSAVE_SIZE) return -ENODEV;
     if (copy_from_user(&iov, user, sizeof(iov))) return -EFAULT;
-    if (iov.iov_len & (type == NT_PRSTATUS ? 7 : 3)) return -EINVAL;
+    if (iov.iov_len & (type == NT_PRFPREG ? 3 : 7)) return -EINVAL;
+    if (type == NT_X86_XSTATE && write && iov.iov_len < size) return -EFAULT;
 
     if (iov.iov_len > size)
         iov.iov_len = size;
@@ -275,7 +287,7 @@ int arch_ptrace(struct task_struct* child, u32 request, u64 address, u64 data) {
         return access_regs(child, (void*)data, USER_REGS_SIZE, request == PTRACE_SETREGS);
     case PTRACE_GETFPREGS:
     case PTRACE_SETFPREGS:
-        return access_fpu(child, (void*)data, FPU_STATE_SIZE, request == PTRACE_SETFPREGS);
+        return access_fpu(child, (void*)data, FXSAVE_SIZE, request == PTRACE_SETFPREGS);
     case PTRACE_GETREGSET:
     case PTRACE_SETREGSET:
         return access_regset(child, address, (void*)data, request == PTRACE_SETREGSET);
