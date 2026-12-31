@@ -309,6 +309,7 @@ static int check_creds(struct ucred* creds) {
     const struct cred* cred = &current->cred;
     struct task_struct* task;
 
+    creds->pid = vpid_to_pid(creds->pid);
     creds->uid = make_kuid(cred->user_ns, creds->uid);
     creds->gid = make_kgid(cred->user_ns, creds->gid);
 
@@ -520,6 +521,7 @@ static i64 do_recvmsg(int fd, struct msghdr* user, int flags) {
     vfs_getsockopt(fd, SOL_SOCKET, SO_PASSCRED, &passcred, &option_len);
 
     if (passcred && in.scm.has_creds) {
+        in.scm.creds.pid = pid_vnr(in.scm.creds.pid);
         in.scm.creds.uid = from_kuid_munged(current->cred.user_ns, in.scm.creds.uid);
         in.scm.creds.gid = from_kgid_munged(current->cred.user_ns, in.scm.creds.gid);
         error = put_control(&control, SOL_SOCKET, SCM_CREDENTIALS, &in.scm.creds, sizeof(in.scm.creds));

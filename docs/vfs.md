@@ -6,7 +6,8 @@ The VFS follows the Linux design, with similar names and numeric constants.
 
 | File | Contents |
 |---|---|
-| `super.c` | Filesystem registration, mounts, dentry lifetime, `vfs_init` |
+| `super.c` | Filesystem registration, dentry lifetime |
+| `namespace.c` | Mounts and their [namespaces](namespaces.md#mounts), `vfs_init` |
 | `inode.c` | Inodes: finding them by number, writing them back |
 | `generic.c` | What disk filesystems share: metadata blocks, regular files |
 | `namei.c` | Path lookup, permissions, create, remove, rename |

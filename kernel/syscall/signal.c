@@ -4,8 +4,8 @@ static void user_siginfo(siginfo_t* info, int sig, int code) {
     memset(info, 0, sizeof(*info));
     info->si_signo = sig;
     info->si_code = code;
-    info->si_pid = current->tgid;
-    info->si_uid = current->cred.uid;
+    info->si_pid = pid_vnr(current->tgid);
+    info->si_uid = from_kuid_munged(current->cred.user_ns, current->cred.uid);
 }
 
 static bool may_signal(struct task_struct* task, int sig) {
@@ -21,16 +21,27 @@ static bool may_signal(struct task_struct* task, int sig) {
 static int signal_task(struct task_struct* task, int sig, const siginfo_t* info, bool group) {
     if (!may_signal(task, sig)) return -EPERM;
 
-    return sig ? send_sig_info(sig, info, task, group) : 0;
+    if (!sig) return 0;
+
+    siginfo_t copy = *info;
+
+    // The receiver has to understand who it was
+    if (task->pid_ns != current->pid_ns)
+        copy.si_pid = pid_nr_ns(current->tgid, task->pid_ns);
+
+    if (task->cred.user_ns != current->cred.user_ns)
+        copy.si_uid = from_kuid_munged(task->cred.user_ns, current->cred.uid);
+
+    return send_sig_info(sig, &copy, task, group);
 }
 
 static i64 kill_many(pid_t pid, int sig, const siginfo_t* info) {
-    pid_t pgrp = pid ? -pid : current->signal->pgrp;
+    pid_t pgrp = pid ? vpid_to_pid(-pid) : current->signal->pgrp;
     struct task_struct* p;
     i64 result = -ESRCH;
 
     for_each_process(p) {
-        if (pid == -1 ? p->pid == 1 || p == current->group_leader : p->signal->pgrp != pgrp) continue;
+        if (pid == -1 ? pid_vnr(p->pid) <= 1 || p == current->group_leader : p->signal->pgrp != pgrp) continue;
         if (p->flags & PF_KTHREAD) continue;
 
         int error = signal_task(p, sig, info, true);
@@ -55,7 +66,7 @@ SYSCALL_DEFINE2(kill, pid_t, pid, int, sig) {
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
 
     if (pid > 0) {
-        struct task_struct* task = find_task_by_pid(pid);
+        struct task_struct* task = find_task_by_vpid(pid);
         result = task ? signal_task(task, sig, &info, true) : -ESRCH;
     } else {
         result = kill_many(pid, sig, &info);
@@ -71,8 +82,8 @@ static i64 signal_thread(pid_t tgid, pid_t pid, int sig, const siginfo_t* info) 
     if (sig < 0 || sig > NSIG) return -EINVAL;
 
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
-    struct task_struct* task = find_task_by_pid(pid);
-    i64 result = task && (!tgid || task->tgid == tgid) ? signal_task(task, sig, info, false) : -ESRCH;
+    struct task_struct* task = find_task_by_vpid(pid);
+    i64 result = task && (!tgid || task->tgid == vpid_to_pid(tgid)) ? signal_task(task, sig, info, false) : -ESRCH;
 
     lock_release_irqrestore(&tasklist_lock, flags);
 
@@ -102,7 +113,7 @@ SYSCALL_DEFINE2(tkill, pid_t, pid, int, sig) {
 // Programs must not pretend that a signal comes from the kernel or kill()
 static int get_siginfo(siginfo_t* info, const siginfo_t* user, int sig, pid_t pid) {
     if (copy_from_user(info, user, sizeof(*info))) return -EFAULT;
-    if ((info->si_code >= 0 || info->si_code == SI_TKILL) && pid != current->tgid) return -EPERM;
+    if ((info->si_code >= 0 || info->si_code == SI_TKILL) && pid != pid_vnr(current->tgid)) return -EPERM;
 
     info->si_signo = sig;
 
@@ -117,7 +128,7 @@ SYSCALL_DEFINE3(rt_sigqueueinfo, pid_t, pid, int, sig, const siginfo_t*, user) {
     if (sig < 0 || sig > NSIG) return -EINVAL;
 
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
-    struct task_struct* task = find_task_by_pid(pid);
+    struct task_struct* task = find_task_by_vpid(pid);
     i64 result = task ? signal_task(task, sig, &info, true) : -ESRCH;
 
     lock_release_irqrestore(&tasklist_lock, flags);

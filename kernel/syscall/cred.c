@@ -321,7 +321,7 @@ SYSCALL_DEFINE2(capget, struct cap_header*, user_header, struct cap_data*, user)
     if (pieces < 0) return pieces == -EINVAL && !user ? 0 : pieces;
     if (header.pid < 0) return -EINVAL;
 
-    struct task_struct* task = header.pid ? find_get_task(header.pid) : get_task_struct(current);
+    struct task_struct* task = header.pid ? find_get_task_by_vpid(header.pid) : get_task_struct(current);
     if (!task) return -ESRCH;
 
     struct cap_data data[2];
@@ -345,7 +345,7 @@ SYSCALL_DEFINE2(capset, struct cap_header*, user_header, const struct cap_data*,
     int pieces = check_version(&header, user_header);
 
     if (pieces < 0) return pieces;
-    if (header.pid && header.pid != current->pid) return -EPERM;
+    if (header.pid && header.pid != pid_vnr(current->pid)) return -EPERM;
     if (copy_from_user(data, user, pieces * sizeof(*data))) return -EFAULT;
 
     struct cred new = current->cred;

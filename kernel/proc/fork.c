@@ -50,6 +50,7 @@ struct task_struct init_task = {
     .files = &init_files,
     .fs = &init_fs,
     .nsproxy = &init_nsproxy,
+    .pid_ns = &init_pid_ns,
     .run_node = LIST_HEAD_INIT(init_task.run_node),
     .pid_node = LIST_HEAD_INIT(init_task.pid_node),
     .tasks = LIST_HEAD_INIT(init_task.tasks),
@@ -265,9 +266,11 @@ static struct signal_struct* copy_signal(u64 flags) {
 u64 total_forks = 0;                // protected by tasklist_lock
 
 static int check_clone_flags(u64 flags) {
-    if (flags & (CLONE_NEWCGROUP | CLONE_NEWIPC | CLONE_NEWPID | CLONE_NEWNET | CLONE_PIDFD)) return -EINVAL;
+    if (flags & (CLONE_NEWCGROUP | CLONE_NEWIPC | CLONE_NEWNET | CLONE_PIDFD)) return -EINVAL;
     if ((flags & (CLONE_NEWNS | CLONE_NEWUSER)) && (flags & CLONE_FS)) return -EINVAL;
     if ((flags & (CLONE_NEWUSER | CLONE_NEWPID)) && (flags & (CLONE_THREAD | CLONE_PARENT))) return -EINVAL;
+    if ((flags & (CLONE_THREAD | CLONE_VM)) == (CLONE_THREAD | CLONE_VM) && current->nsproxy->pid_ns != current->pid_ns)
+        return -EINVAL;
     if ((flags & CLONE_THREAD) && !(flags & CLONE_SIGHAND)) return -EINVAL;
     if ((flags & CLONE_SIGHAND) && !(flags & CLONE_VM)) return -EINVAL;
     if ((flags & CLONE_SIGHAND) && (flags & CLONE_CLEAR_SIGHAND)) return -EINVAL;
@@ -305,7 +308,7 @@ static int link_task(struct task_struct* task, struct kernel_clone_args* args) {
     else if (!capable(CAP_SYS_RESOURCE) && !capable(CAP_SYS_ADMIN) && count_processes(current->cred.uid) >= rlimit(RLIMIT_NPROC))
         result = -EAGAIN;
     else
-        result = task->pid = alloc_pid();
+        result = task->pid = alloc_pid(task->nsproxy->pid_ns);
 
     if (result < 0) {
         lock_release(&current->sighand->siglock);
@@ -314,6 +317,9 @@ static int link_task(struct task_struct* task, struct kernel_clone_args* args) {
     }
 
     struct signal_struct* signal = task->signal;
+
+    // Its number keeps the namespace
+    task->pid_ns = task->nsproxy->pid_ns;
 
     if (thread) {
         task->tgid = current->tgid;
@@ -342,6 +348,12 @@ static int link_task(struct task_struct* task, struct kernel_clone_args* args) {
 
         if (leader->signal->tty)
             signal->tty = tty_get(leader->signal->tty);
+
+        // The first one of a namespace looks after those whose parent is gone
+        if (task->pid_ns->level && !task->pid_ns->reaper) {
+            task->pid_ns->reaper = task;
+            signal->flags |= SIGNAL_UNKILLABLE;
+        }
 
         // Process 1 starts the first session and cannot be killed by accident
         if (task->pid == 1) {
@@ -375,7 +387,7 @@ static int child_return(void* data) {
     (void)data;
 
     if (current->set_child_tid)
-        put_user(current->pid, current->set_child_tid);
+        put_user(pid_vnr(current->pid), current->set_child_tid);
 
     return 0;
 }
@@ -586,7 +598,7 @@ pid_t kernel_clone(struct kernel_clone_args* args) {
     pid_t pid = task->pid;
 
     if (args->flags & CLONE_PARENT_SETTID)
-        put_user(pid, args->parent_tid);
+        put_user(pid_vnr(pid), args->parent_tid);
 
     if (args->flags & CLONE_VFORK)
         task->vfork_done = &waiting;
@@ -594,16 +606,16 @@ pid_t kernel_clone(struct kernel_clone_args* args) {
     wake_up_new_task(task);
 
     if (event)
-        ptrace_event(event, pid);
+        ptrace_event_pid(event, pid);
 
     if (args->flags & CLONE_VFORK) {
         wait_for_vfork_done(task, &waiting);
-        ptrace_event(PTRACE_EVENT_VFORK_DONE, pid);
+        ptrace_event_pid(PTRACE_EVENT_VFORK_DONE, pid);
     }
 
     put_task_struct(task);
 
-    return pid;
+    return pid_vnr(pid);
 }
 
 pid_t kernel_thread(int (*fn)(void*), void* arg, cstr name, int cpu) {

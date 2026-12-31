@@ -117,6 +117,7 @@ struct signal_struct {
     wait_queue_head_t wait_chldexit;
     struct list_head children;
 
+    bool child_subreaper;           // gets the orphans among those below it
     pid_t pgrp;
     pid_t session;
     struct tty_struct* tty;         // controlling terminal, with a reference
@@ -201,6 +202,7 @@ struct task_struct {
     struct journal* journal;        // it changes metadata right now, see ext4
     u32 journal_depth;
     struct files_struct* files;
+    struct pid_namespace* pid_ns;   // that it is in; stays the same
     struct nsproxy* nsproxy;        // NULL once it has exited
     struct cred cred;
     bool no_new_privs;
@@ -357,12 +359,44 @@ void put_sighand(struct sighand_struct* sighand);
 void set_task_comm(struct task_struct* task, cstr name);
 
 // Pids. The caller of the find functions holds tasklist_lock.
-pid_t alloc_pid(void);
+struct pid_namespace;
+pid_t alloc_pid(struct pid_namespace* ns);
+void release_pid(pid_t pid);         // it may not be used any more
 void attach_pid(struct task_struct* task);
 void detach_pid(struct task_struct* task);
 struct task_struct* find_task_by_pid(pid_t pid);
 struct task_struct* find_process(pid_t tgid);
 struct task_struct* find_get_task(pid_t pid);
+
+// PID namespaces. Everything in the kernel uses the numbers of the first one: turn them around
+// where they come from a program or go to one.
+
+#define MAX_PID_NS_LEVEL 15
+
+struct pid_namespace {
+    struct ns_common ns;
+    struct pid_namespace* parent;
+    struct user_namespace* user_ns;
+    int level;
+    struct task_struct* reaper;     // its first process, until that is dead
+    struct task_struct* zapping;    // the same, while it waits for the others to end
+    bool dead;                      // gets no new processes
+    pid_t last;
+    pid_t* map[PID_MAX / 1024];     // the numbers in the kernel
+};
+
+extern struct pid_namespace init_pid_ns;
+
+struct pid_namespace* create_pid_ns(struct pid_namespace* parent, struct user_namespace* user_ns);
+struct pid_namespace* get_pid_ns(struct pid_namespace* ns);
+void put_pid_ns(struct pid_namespace* ns);
+
+pid_t pid_nr_ns(pid_t pid, const struct pid_namespace* ns);     // 0 if it cannot be seen there
+pid_t pid_from_nr(pid_t nr, struct pid_namespace* ns);          // 0 if there is none
+pid_t pid_vnr(pid_t pid);           // for the current task
+pid_t vpid_to_pid(pid_t nr);        // and back
+struct task_struct* find_task_by_vpid(pid_t nr);
+struct task_struct* find_get_task_by_vpid(pid_t nr);
 
 // Whether nobody could continue a stopped process group. tasklist_lock is held.
 bool is_orphaned_pgrp(pid_t pgrp, struct task_struct* ignored);

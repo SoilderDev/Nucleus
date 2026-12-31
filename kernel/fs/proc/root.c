@@ -411,7 +411,7 @@ static int root_iterate(struct file* file, struct dirent* out) {
     if (file->pos < count)
         file->pos = count;
 
-    pid_t pid = proc_next_pid(file->pos - count);
+    pid_t pid = proc_next_pid(proc_pid_ns(file->inode), file->pos - count);
     char name[16];
 
     if (!pid) return 0;
@@ -440,9 +440,13 @@ static void proc_evict(struct inode* inode) {
     kfree(inode->private_data);
 }
 
-static const struct super_operations proc_super_ops = { .evict_inode = proc_evict };
+static void proc_put_super(struct super_block* sb) {
+    put_pid_ns(sb->private_data);
+}
 
-// All mounts show the same processes, but each has its own entries
+static const struct super_operations proc_super_ops = { .evict_inode = proc_evict, .put_super = proc_put_super };
+
+// Shows the processes of the namespace of the caller. Each mount has its own entries.
 static int proc_mount(struct file_system_type* type, u32 flags, cstr source, void* data,
                        struct super_block** out) {
     (void)flags;
@@ -462,6 +466,7 @@ static int proc_mount(struct file_system_type* type, u32 flags, cstr source, voi
     }
 
     sb->magic = PROC_SUPER_MAGIC;
+    sb->private_data = get_pid_ns(current->pid_ns);
     *out = sb;
 
     return 0;

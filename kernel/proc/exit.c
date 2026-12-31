@@ -116,6 +116,8 @@ static void unlink_task(struct task_struct* task) {
         list_del(&task->tasks);
         list_del(&task->sibling);
         flush_sigqueue(&signal->shared_pending);
+        release_pid(signal->pgrp);
+        release_pid(signal->session);
     } else {
         u64 user, system;
 
@@ -136,6 +138,12 @@ static void unlink_task(struct task_struct* task) {
 
     if (signal->group_exec_task)
         try_to_wake_up(signal->group_exec_task, TASK_NORMAL);
+
+    // The last use of the namespace pointer, which its number may have kept
+    pid_t pid = task->pid;
+
+    task->pid_ns = &init_pid_ns;
+    release_pid(pid);
 }
 
 void release_task(struct task_struct* task) {
@@ -210,9 +218,9 @@ static void kill_orphaned_pgrp(struct task_struct* task, struct task_struct* par
     kill_pgrp(task->signal->pgrp, SIGCONT, &info);
 }
 
-// Gives the children of a dead process to init
+// Gives the children of a dead process to init, or to a process above that wants them
 static void reparent_children(struct signal_struct* signal, struct list_head* dead) {
-    struct task_struct* init = find_process(1);
+    struct task_struct* init = list_empty(&signal->children) ? NULL : find_reaper(current->group_leader);
 
     while (!list_empty(&signal->children)) {
         struct task_struct* child = list_entry(signal->children.next, struct task_struct, sibling);
@@ -228,8 +236,9 @@ static void reparent_children(struct signal_struct* signal, struct list_head* de
         child->exit_signal = SIGCHLD;
         list_add_tail(&child->sibling, &init->signal->children);
 
+        // Nobody waits for what ended with its namespace
         if (child->exit_state == EXIT_ZOMBIE && child->signal->nr_threads == 1 && !child->tracer &&
-            do_notify_parent(child, child->exit_signal)) {
+            (child->pid_ns->dead || do_notify_parent(child, child->exit_signal))) {
             unlink_task(child);
             list_add_tail(&child->tasks, dead);
         }
@@ -244,6 +253,11 @@ static void exit_notify(bool group_dead) {
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
 
     if (group_dead) {
+        struct pid_namespace* ns = current->pid_ns;
+
+        if (ns->reaper == leader)
+            ns->reaper = NULL;
+
         reparent_children(signal, &dead);
         kill_orphaned_pgrp(leader, leader->real_parent, true);
     }
@@ -265,6 +279,12 @@ static void exit_notify(bool group_dead) {
                                              ? current->exit_signal : SIGCHLD);
     else if (current == leader)
         gone = alone && do_notify_parent(current, current->exit_signal);
+
+    // Somebody may wait for all processes of a namespace to be gone, or only this one
+    for (struct pid_namespace* ns = current->pid_ns; ns; ns = ns->parent) {
+        if (ns->zapping)
+            try_to_wake_up(ns->zapping, TASK_NORMAL);
+    }
 
     if (gone)
         release_task_locked(current, &dead);
@@ -291,6 +311,9 @@ void do_exit(int code) {
             int status = signal->group_exit_code ? signal->group_exit_code : code;
             kernel_panic("attempted to kill init! exitcode=0x%x", status);
         }
+
+        if (current->pid_ns->reaper == current->group_leader)
+            zap_pid_ns(current->group_leader);
 
         exit_itimers(signal);
     }
@@ -404,7 +427,7 @@ static bool wait_task(struct task_struct* p, int options, struct wait_result* ou
     if (p->tracer && !traced && !ptrace_reparented(p))
         traced = true;
 
-    out->pid = p->pid;
+    out->pid = pid_vnr(p->pid);
     out->uid = from_kuid_munged(current->cred.user_ns, p->cred.uid);
 
     if (p->exit_state == EXIT_ZOMBIE && !delayed && (traced || !p->tracer)) {

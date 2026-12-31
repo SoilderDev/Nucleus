@@ -53,7 +53,7 @@ static int drm_getclient(struct drm_device* dev, void* data, struct drm_file* fi
     if (client->idx) return -EINVAL;
 
     client->auth = file->authenticated;
-    client->pid = file->pid;
+    client->pid = pid_vnr(file->pid);
     client->uid = file->uid;
     client->magic = client->iocs = 0;
 

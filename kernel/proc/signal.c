@@ -203,6 +203,10 @@ static bool prepare_signal(int sig, struct task_struct* task) {
 
 // With tasklist_lock held, or for the current task
 static int send_locked(int sig, const siginfo_t* info, struct task_struct* task, bool group, bool* continued) {
+    // The first process of a namespace is safe from those inside, but not from us and those above
+    if (sig == SIGKILL && task->pid_ns->level && (!info || !pid_nr_ns(current->tgid, task->pid_ns)))
+        task->signal->flags &= ~SIGNAL_UNKILLABLE;
+
     *continued = prepare_signal(sig, task);
 
     if (task->signal->flags & SIGNAL_GROUP_EXIT) return 0;
@@ -422,7 +426,7 @@ void notify_stopped(struct task_struct* task, bool tracer, int why) {
     memset(&info, 0, sizeof(info));
     info.si_signo = SIGCHLD;
     info.si_code = why;
-    info.si_pid = task->pid;
+    info.si_pid = pid_nr_ns(task->pid, parent->pid_ns);
     info.si_uid = from_kuid_munged(parent->cred.user_ns, task->cred.uid);
     info.si_status = why == CLD_CONTINUED ? SIGCONT :
                      why == CLD_TRAPPED ? task->stop_report & 0x7F : task->signal->stop_code & 0x7F;
@@ -524,7 +528,7 @@ static void do_trap_stop(void) {
     memset(&info, 0, sizeof(info));
     info.si_signo = sig;
     info.si_code = sig | PTRACE_EVENT_STOP << 8;
-    info.si_pid = current->pid;
+    info.si_pid = pid_vnr(current->pid);
     info.si_uid = from_kuid_munged(current->cred.user_ns, current->cred.uid);
     ptrace_stop(info.si_code, CLD_STOPPED, 0, &info);
 }
@@ -543,7 +547,7 @@ static int trace_signal(int sig, siginfo_t* info) {
         info->si_code = SI_USER;
 
         if (current->real_parent) {
-            info->si_pid = current->real_parent->tgid;
+            info->si_pid = pid_vnr(current->real_parent->tgid);
             info->si_uid = from_kuid_munged(current->cred.user_ns, current->real_parent->cred.uid);
         }
     }
@@ -788,7 +792,7 @@ bool do_notify_parent(struct task_struct* task, int sig) {
 
     memset(&info, 0, sizeof(info));
     info.si_signo = sig;
-    info.si_pid = task->pid;
+    info.si_pid = pid_nr_ns(task->pid, parent->pid_ns);
     info.si_uid = from_kuid_munged(parent->cred.user_ns, task->cred.uid);
 
     if (task->exit_code & 0x7F) {

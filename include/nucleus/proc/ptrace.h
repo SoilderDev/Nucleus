@@ -73,6 +73,7 @@ int ptrace_stop(int code, int why, u64 message, siginfo_t* info);
 int ptrace_notify(int code, u64 message);
 bool ptrace_event_enabled(struct task_struct* task, int event);
 void ptrace_event(int event, u64 message);
+void ptrace_event_pid(int event, pid_t pid);
 
 // With tasklist_lock held
 void ptrace_link(struct task_struct* child, struct task_struct* tracer, bool seized, u32 options);

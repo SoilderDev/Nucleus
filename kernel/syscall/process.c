@@ -96,7 +96,7 @@ SYSCALL_DEFINE2(clone3, const struct clone_args*, user, usize, size) {
 SYSCALL_DEFINE1(set_tid_address, int*, address) {
     current->clear_child_tid = address;
 
-    return current->pid;
+    return pid_vnr(current->pid);
 }
 
 SYSCALL_DEFINE3(execve, const char*, path, char* const*, argv, char* const*, envp) {
@@ -125,7 +125,7 @@ SYSCALL_DEFINE4(wait4, pid_t, pid, int*, status, int, options, struct rusage*, u
     if (pid == INT_MIN) return -ESRCH;
 
     int type = pid == -1 ? P_ALL : pid > 0 ? P_PID : P_PGID;
-    pid_t id = pid > 0 ? pid : pid ? -pid : current->signal->pgrp;
+    pid_t id = pid > 0 ? vpid_to_pid(pid) : pid ? vpid_to_pid(-pid) : current->signal->pgrp;
     struct wait_result result;
     struct rusage usage;
     i64 found = do_wait(type, id, options | WEXITED, &result, user_usage ? &usage : NULL);
@@ -145,8 +145,7 @@ SYSCALL_DEFINE5(waitid, int, type, pid_t, id, siginfo_t*, user_info, int, option
     if ((type == P_PID && id <= 0) || (type == P_PGID && id < 0) || type < P_ALL || type > P_PGID)
         return -EINVAL;
 
-    if (type == P_PGID && !id)
-        id = current->signal->pgrp;
+    id = type == P_PGID && !id ? current->signal->pgrp : vpid_to_pid(id);
 
     struct wait_result result;
     struct rusage usage;
@@ -179,11 +178,11 @@ SYSCALL_DEFINE5(waitid, int, type, pid_t, id, siginfo_t*, user_info, int, option
 // Relations
 
 SYSCALL_DEFINE0(getpid) {
-    return current->tgid;
+    return pid_vnr(current->tgid);
 }
 
 SYSCALL_DEFINE0(gettid) {
-    return current->pid;
+    return pid_vnr(current->pid);
 }
 
 SYSCALL_DEFINE0(getppid) {
@@ -192,13 +191,13 @@ SYSCALL_DEFINE0(getppid) {
 
     lock_release_irqrestore(&tasklist_lock, flags);
 
-    return pid;
+    return pid_vnr(pid);
 }
 
 static i64 get_relation(pid_t pid, bool session) {
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
-    struct task_struct* task = pid ? find_task_by_pid(pid) : current;
-    i64 result = !task ? -ESRCH : session ? task->signal->session : task->signal->pgrp;
+    struct task_struct* task = pid ? find_task_by_vpid(pid) : current;
+    i64 result = !task ? -ESRCH : pid_vnr(session ? task->signal->session : task->signal->pgrp);
 
     lock_release_irqrestore(&tasklist_lock, flags);
 
@@ -228,9 +227,11 @@ static struct task_struct* find_group(pid_t pgrp, pid_t session) {
     return NULL;
 }
 
-static i64 set_group(pid_t pid, pid_t pgrp) {
+// The numbers of a program, not of the kernel
+static i64 set_group(pid_t nr, pid_t pgrp_nr) {
     struct task_struct* self = current->group_leader;
-    struct task_struct* task = find_task_by_pid(pid);
+    struct task_struct* task = find_task_by_vpid(nr);
+    pid_t pid = vpid_to_pid(nr), pgrp = vpid_to_pid(pgrp_nr);
 
     if (!task) return -ESRCH;
     if (!thread_group_leader(task)) return -EINVAL;
@@ -243,16 +244,19 @@ static i64 set_group(pid_t pid, pid_t pgrp) {
 
     // Leads a session, and so its first group
     if (task->signal->session == task->pid) return -EPERM;
-    if (pgrp != pid && !find_group(pgrp, self->signal->session)) return -EPERM;
+    if (pgrp != pid && (!pgrp || !find_group(pgrp, self->signal->session))) return -EPERM;
+
+    pid_t old = task->signal->pgrp;
 
     task->signal->pgrp = pgrp;
+    release_pid(old);
 
     return 0;
 }
 
 SYSCALL_DEFINE2(setpgid, pid_t, pid, pid_t, pgrp) {
     if (!pid)
-        pid = current->tgid;
+        pid = pid_vnr(current->tgid);
 
     if (!pgrp)
         pgrp = pid;
@@ -273,11 +277,15 @@ SYSCALL_DEFINE0(setsid) {
     i64 result = -EPERM;
 
     if (!find_group(pid, 0)) {
+        pid_t old_session = current->signal->session, old_group = current->signal->pgrp;
+
         current->signal->session = pid;
         current->signal->pgrp = pid;
         tty_put(current->signal->tty);
         current->signal->tty = NULL;
-        result = pid;
+        release_pid(old_session);
+        release_pid(old_group);
+        result = pid_vnr(pid);
     }
 
     lock_release_irqrestore(&tasklist_lock, flags);
@@ -303,7 +311,7 @@ SYSCALL_DEFINE3(getcpu, u32*, cpu, u32*, node, void*, unused) {
 }
 
 static struct task_struct* get_task(pid_t pid) {
-    return pid ? find_get_task(pid) : get_task_struct(current);
+    return pid ? find_get_task_by_vpid(pid) : get_task_struct(current);
 }
 
 static bool may_change(struct task_struct* task) {
@@ -412,13 +420,13 @@ SYSCALL_DEFINE1(sched_get_priority_min, int, policy) {
 }
 
 static bool selected(struct task_struct* p, int which, int who) {
-    return which == PRIO_PROCESS ? p->pid == who :
-           which == PRIO_PGRP ? p->signal->pgrp == who : p->cred.uid == make_kuid(current->cred.user_ns, who);
+    return which == PRIO_PROCESS ? p->pid == vpid_to_pid(who) :
+           which == PRIO_PGRP ? p->signal->pgrp == vpid_to_pid(who) : p->cred.uid == make_kuid(current->cred.user_ns, who);
 }
 
 static int default_who(int which) {
-    return which == PRIO_PROCESS ? current->pid :
-           which == PRIO_PGRP ? current->signal->pgrp : (int)from_kuid_munged(current->cred.user_ns, current->cred.uid);
+    return which == PRIO_PROCESS ? pid_vnr(current->pid) :
+           which == PRIO_PGRP ? pid_vnr(current->signal->pgrp) : (int)from_kuid_munged(current->cred.user_ns, current->cred.uid);
 }
 
 static i64 set_nice(struct task_struct* task, int nice, i64 result) {

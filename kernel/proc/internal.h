@@ -5,6 +5,10 @@
 
 struct task_struct* alloc_idle_task(u32 cpu);
 
+// With tasklist_lock held
+struct task_struct* find_reaper(struct task_struct* task);
+void zap_pid_ns(struct task_struct* init);
+
 // Charges a tick to the running task. Interrupt context.
 void account_tick(struct task_struct* task, bool user);
 

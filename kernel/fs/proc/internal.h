@@ -49,6 +49,11 @@ static inline struct proc_inode* PROC_I(struct inode* inode) {
     return inode->private_data;
 }
 
+// The numbers of processes in this /proc are those of the namespace it was mounted in
+static inline struct pid_namespace* proc_pid_ns(struct inode* inode) {
+    return inode->sb->private_data;
+}
+
 struct inode* proc_new_inode(struct super_block* sb, const struct proc_entry* entry, struct task_struct* task, int fd);
 struct task_struct* proc_get_task(struct inode* inode); // NULL if it is gone
 void proc_update_owner(struct inode* inode, struct task_struct* task);
@@ -69,7 +74,7 @@ int pde_dirent(struct file* file, struct dirent* out, u32 index);
 
 // base.c
 extern const struct proc_entry proc_pid_entry;
-pid_t proc_next_pid(pid_t from);
+pid_t proc_next_pid(struct pid_namespace* ns, pid_t from);
 struct inode* proc_pid_lookup(struct super_block* sb, cstr name);
 int proc_parse_number(cstr name);   // or -1
 

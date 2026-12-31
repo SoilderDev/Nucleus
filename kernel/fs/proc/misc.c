@@ -29,21 +29,24 @@ static ssize_t write_link(char* buf, usize size, cstr text) {
 }
 
 static ssize_t self_readlink(struct inode* inode, char* buf, usize size) {
-    (void)inode;
-
+    pid_t pid = pid_nr_ns(current->tgid, proc_pid_ns(inode));
     char text[16];
 
-    snprintf(text, sizeof(text), "%d", current->tgid);
+    if (!pid) return -ENOENT;
+
+    snprintf(text, sizeof(text), "%d", pid);
 
     return write_link(buf, size, text);
 }
 
 static ssize_t thread_self_readlink(struct inode* inode, char* buf, usize size) {
-    (void)inode;
-
+    struct pid_namespace* ns = proc_pid_ns(inode);
+    pid_t pid = pid_nr_ns(current->tgid, ns);
     char text[32];
 
-    snprintf(text, sizeof(text), "%d/task/%d", current->tgid, current->pid);
+    if (!pid) return -ENOENT;
+
+    snprintf(text, sizeof(text), "%d/task/%d", pid, pid_nr_ns(current->pid, ns));
 
     return write_link(buf, size, text);
 }
@@ -63,8 +66,8 @@ static void show_loadavg(struct seq_file* m) {
     for_each_process(p) {
         threads += p->signal->nr_threads;
 
-        if (p->pid > last)
-            last = p->pid;
+        if (pid_vnr(p->pid) > last)
+            last = pid_vnr(p->pid);
     }
 
     lock_release_irqrestore(&tasklist_lock, flags);

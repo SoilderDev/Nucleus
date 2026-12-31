@@ -344,6 +344,140 @@ static void test_pivot(void) {
     rmdir("root");
 }
 
+static int pid_child(void* arg) {
+    int* up = arg;
+    int status;
+    char byte, text[32] = "";
+    failures = 0;
+    CHECK(getpid() == 1 && syscall(SYS_gettid) == 1 && getppid() == 0);
+    CHECK(getpgrp() == 0 && getsid(0) == 0);
+    signal(SIGTERM, SIG_DFL);
+    CHECK(!kill(1, SIGTERM) && !kill(1, SIGKILL)); // it cannot be killed from inside
+    CHECK(!mkdir("proc", 0755) && !mount("proc", "proc", "proc", 0, NULL));
+    CHECK(readlink("proc/self", text, 31) == 1 && !strcmp(text, "1"));
+    CHECK(!strncmp(strstr(read_file("proc/self/status"), "NSpid:"), "NSpid:\t1\n", 9));
+    CHECK(!strncmp(read_file("proc/self/stat"), "1 (", 3));
+
+    // An orphan comes to us
+    int pipe_fds[2];
+    CHECK(!pipe(pipe_fds));
+    int pid = fork();
+    if (!pid) {
+        if (!fork()) {
+            while (getppid() != 1) sleep_ms(1);
+            int me = getpid();
+            write(pipe_fds[1], &me, sizeof(me));
+            _exit(7);
+        }
+        _exit(getpid() == 2 && getppid() == 1 ? 0 : 1);
+    }
+    int orphan;
+    CHECK(pid == 2 && waitpid(2, &status, 0) == 2 && EXITED(status, 0));
+    CHECK(read(pipe_fds[0], &orphan, sizeof(orphan)) == sizeof(orphan) && orphan == 3);
+    CHECK(waitpid(-1, &status, 0) == 3 && EXITED(status, 7));
+    FAILS(waitpid(-1, &status, 0), ECHILD);
+    FAILS(kill(3, 0), ESRCH);
+
+    // Sessions and groups have numbers of the namespace too
+    pid = fork();
+    if (!pid) {
+        CHECK(getpid() == 4 && setsid() == 4 && getsid(0) == 4 && getpgid(0) == 4);
+        if (!fork()) {
+            CHECK(!setpgid(0, 0) && getpgrp() == 5 && getsid(0) == 4);
+            _exit(failures);
+        }
+        wait(&status);
+        _exit(failures || !EXITED(status, 0));
+    }
+    CHECK(waitpid(pid, &status, 0) == 4 && EXITED(status, 0));
+    int count = 0;
+    DIR* d = opendir("proc");
+    for (struct dirent* e; (e = readdir(d));) count += atoi(e->d_name) > 0;
+    closedir(d);
+    CHECK(count == 1);
+    umount("proc");
+    rmdir("proc");
+
+    // A child that would never end by itself, and has a pipe open
+    if (!fork()) {
+        setsid();
+        signal(SIGTERM, SIG_IGN);
+        for (;;) pause();
+    }
+    write(up[1], "x", 1);
+    if (failures) _exit(99);
+    if (got[SIGUSR1]) _exit(5);
+    for (;;) { pause(); if (got[SIGUSR1]) _exit(5); }
+}
+
+static void test_pids(void) {
+    static char stack[65536] __attribute__((aligned(16)));
+    int up[2];
+    int status;
+    char byte;
+    char path[64];
+    CHECK(!pipe(up));
+    set_handler(SIGUSR1, handler, 0);
+    int flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWPID | SIGCHLD;
+
+    for (int round = 0; round < 2; round++) {
+        got[SIGUSR1] = 0;
+        int pid = clone(pid_child, stack + sizeof(stack), flags, up);
+        CHECK(pid > 1);
+        CHECK(read(up[0], &byte, 1) == 1);
+        snprintf(path, sizeof(path), "/proc/%d/status", pid);
+        char* numbers = strstr(read_file(path), "NSpid:");
+        int outer = 0;
+        int inner = 0;
+        CHECK(numbers && sscanf(numbers, "NSpid: %d %d", &outer, &inner) == 2 && outer == pid && inner == 1);
+        // From outside it is a process like others
+        CHECK(!kill(pid, round ? SIGKILL : SIGUSR1));
+        CHECK(waitpid(pid, &status, 0) == pid && (round ? KILLED(status, SIGKILL) : EXITED(status, 5)));
+        // Those inside are gone too, or the pipe would still be open
+        close(up[1]);
+        CHECK(read(up[0], &byte, 1) == 0);
+        close(up[0]);
+        CHECK(!pipe(up));
+        rmdir("proc");
+    }
+    close(up[0]); close(up[1]);
+
+    status = CHILD({
+        int s;
+        CHECK(!unshare(CLONE_NEWUSER | CLONE_NEWPID));
+        CHECK(getpid() != 1);
+        int first = fork();
+        if (!first) { if (getpid() != 1) _exit(1); sleep_ms(50); _exit(0); }
+        int second = fork();
+        if (!second) _exit(getpid() == 2 ? 0 : 1);
+        CHECK(second > 0 && waitpid(second, &s, 0) == second && EXITED(s, 0));
+        CHECK(waitpid(first, &s, 0) == first && EXITED(s, 0));
+        // The namespace ended with its first process
+        FAILS(fork(), ENOMEM);
+    });
+    CHECK(EXITED(status, 0));
+}
+
+static void test_subreaper(void) {
+    int status = CHILD({
+        int on = 0;
+        int s;
+        CHECK(!prctl(PR_SET_CHILD_SUBREAPER, 1) && !prctl(PR_GET_CHILD_SUBREAPER, &on) && on == 1);
+        int me = getpid();
+        int pid = fork();
+        if (!pid) {
+            if (!fork()) {
+                while (getppid() != me) sleep_ms(1);
+                _exit(3);
+            }
+            _exit(0);
+        }
+        CHECK(waitpid(pid, &s, 0) == pid && EXITED(s, 0));
+        CHECK(wait(&s) > 0 && EXITED(s, 3));
+    });
+    CHECK(EXITED(status, 0));
+}
+
 // In a namespace everybody can play user 0, so these work without being it
 static void test_set_caps(void) {
     int status = CHILD({
@@ -440,6 +574,7 @@ static void test_creds_across(void) {
 static const struct test tests[] = {
     { "capget", test_capget }, { "user_ns", test_user_ns }, { "uts", test_uts }, { "setns", test_setns },
     { "mounts", test_mounts }, { "locked", test_locked }, { "pivot", test_pivot },
+    { "pids", test_pids }, { "subreaper", test_subreaper },
     { "set_caps", test_set_caps }, { "become_user", test_become_user }, { "creds_across", test_creds_across },
 };
 

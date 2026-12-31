@@ -1,6 +1,6 @@
 # Users, capabilities and namespaces
 
-`kernel/proc/cred.c`, `kernel/proc/nsproxy.c`, `kernel/fs/namespace.c`, `kernel/syscall/cred.c`, `<nucleus/proc/cred.h>`, `<nucleus/proc/nsproxy.h>`
+`kernel/proc/cred.c`, `kernel/proc/nsproxy.c`, `kernel/proc/pid.c`, `kernel/fs/namespace.c`, `kernel/syscall/cred.c`, `<nucleus/proc/cred.h>`, `<nucleus/proc/nsproxy.h>`
 
 This is what programs like Bubblewrap and Flatpak build their containers from. The calls and files are those of Linux.
 
@@ -37,6 +37,7 @@ Do this once, where the number enters or leaves the kernel.
 | `user` | `CLONE_NEWUSER` | User and group ids, capabilities |
 | `mnt` | `CLONE_NEWNS` | What is mounted where |
 | `uts` | `CLONE_NEWUTS` | Name of the host and domain |
+| `pid` | `CLONE_NEWPID` | Numbers of processes |
 
 The links in `/proc/PID/ns` lead to files that keep a namespace alive, and that `setns` takes.
 
@@ -50,3 +51,16 @@ The links in `/proc/PID/ns` lead to files that keep a namespace alive, and that 
 - Each `devpts` in a container has its own terminals. Their numbers are counted together with those outside.
 - Mounts never spread between namespaces. Making them private, slave or unbindable changes nothing, and making them shared fails with `EINVAL`.
 - The calls for mounts that came after Linux 5.1, like `fsopen` and `move_mount`, do not exist. Programs use `mount` instead.
+
+### Processes
+
+The kernel has one number for each task, that of the first namespace, and uses it everywhere: `task->pid`, process groups, sessions, credentials of sockets. In a namespace below, a task has another one for each level.
+
+- `pid_vnr(pid)` turns a number of the kernel into what the current task calls it, or 0 if that is outside of its namespace. `pid_nr_ns(pid, ns)` does so for any namespace.
+- `vpid_to_pid(nr)`, `find_task_by_vpid(nr)` and `find_get_task_by_vpid(nr)` go the other way.
+
+As with ids, do this once where the number enters or leaves the kernel. A task never leaves its namespace: `unshare` and `setns` are about the children it will have.
+
+The first process of a namespace has the number 1. It gets the orphans, cannot be killed from inside, and takes all others with it when it ends. `prctl(PR_SET_CHILD_SUBREAPER)` lets any other process collect the orphans below it.
+
+A `/proc` shows the processes of the namespace in which it was mounted.

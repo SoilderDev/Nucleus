@@ -18,7 +18,7 @@
 #define NS_GET_NSTYPE    0xB703
 #define NS_GET_OWNER_UID 0xB704
 
-#define SUPPORTED (CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWUTS)
+#define SUPPORTED (CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWPID)
 
 struct uts_namespace init_uts_ns = {
     .ns = { 1, CLONE_NEWUTS, PROC_UTS_INIT_INO },
@@ -31,6 +31,7 @@ struct nsproxy init_nsproxy = {
     .count = 1,
     .mnt_ns = &init_mnt_ns,
     .uts_ns = &init_uts_ns,
+    .pid_ns = &init_pid_ns,
 };
 
 u64 alloc_ns_id(void) {
@@ -71,6 +72,11 @@ static void ns_put(struct ns_common* ns) {
         return;
     }
 
+    if (ns->type == CLONE_NEWPID) {
+        put_pid_ns((struct pid_namespace*)ns);
+        return;
+    }
+
     if (__atomic_sub_fetch(&ns->count, 1, __ATOMIC_ACQ_REL)) return;
 
     switch (ns->type) {
@@ -89,6 +95,8 @@ static struct user_namespace* ns_owner(struct ns_common* ns) {
         return ((struct mnt_namespace*)ns)->user_ns;
     case CLONE_NEWUTS:
         return ((struct uts_namespace*)ns)->user_ns;
+    case CLONE_NEWPID:
+        return ((struct pid_namespace*)ns)->user_ns;
     default:
         return NULL;
     }
@@ -110,6 +118,9 @@ static struct ns_common* task_ns(struct task_struct* task, u32 type) {
             break;
         case CLONE_NEWUTS:
             ns = &proxy->uts_ns->ns;
+            break;
+        case CLONE_NEWPID:
+            ns = &task->pid_ns->ns;
             break;
         }
     }
@@ -137,6 +148,9 @@ void put_nsproxy(struct nsproxy* ns) {
     if (ns->uts_ns)
         ns_put(&ns->uts_ns->ns);
 
+    if (ns->pid_ns)
+        ns_put(&ns->pid_ns->ns);
+
     kfree(ns);
 }
 
@@ -158,6 +172,7 @@ static struct nsproxy* clone_nsproxy(const struct nsproxy* old) {
     ns->count = 1;
     ns_get(&ns->mnt_ns->ns);
     ns_get(&ns->uts_ns->ns);
+    ns_get(&ns->pid_ns->ns);
 
     return ns;
 }
@@ -167,12 +182,26 @@ static struct nsproxy* clone_nsproxy(const struct nsproxy* old) {
 static struct nsproxy* create_namespaces(u64 flags, const struct nsproxy* old, struct user_namespace* user_ns,
                                          struct fs_struct* fs) {
     struct nsproxy* ns = clone_nsproxy(old);
-    if (!ns) return ERR_PTR(-ENOMEM);
+    int error = -ENOMEM;
+
+    if (!ns) return ERR_PTR(error);
 
     if (flags & CLONE_NEWUTS) {
         ns_put(&ns->uts_ns->ns);
         ns->uts_ns = copy_uts_ns(old->uts_ns, user_ns);
         if (!ns->uts_ns) goto fail;
+    }
+
+    if (flags & CLONE_NEWPID) {
+        struct pid_namespace* pid_ns = create_pid_ns(old->pid_ns, user_ns);
+
+        if (IS_ERR(pid_ns)) {
+            error = PTR_ERR(pid_ns);
+            goto fail;
+        }
+
+        ns_put(&ns->pid_ns->ns);
+        ns->pid_ns = pid_ns;
     }
 
     // The last one, as it also changes the directories
@@ -187,7 +216,7 @@ static struct nsproxy* create_namespaces(u64 flags, const struct nsproxy* old, s
 fail:
     put_nsproxy(ns);
 
-    return ERR_PTR(-ENOMEM);
+    return ERR_PTR(error);
 }
 
 int copy_namespaces(u64 flags, struct task_struct* task) {
@@ -316,6 +345,7 @@ static cstr type_name(u32 type) {
     case CLONE_NEWUSER: return "user";
     case CLONE_NEWNS:   return "mnt";
     case CLONE_NEWUTS:  return "uts";
+    case CLONE_NEWPID:  return "pid";
     default:            return "?";
     }
 }
@@ -371,6 +401,12 @@ static int ns_ioctl(struct file* file, u64 cmd, void* arg) {
     case NS_GET_PARENT: {
         struct user_namespace* owner = ns_owner(ns);
 
+        if (cmd == NS_GET_PARENT && ns->type == CLONE_NEWPID) {
+            struct pid_namespace* parent = ((struct pid_namespace*)ns)->parent;
+
+            return ns == &current->pid_ns->ns || !parent ? -EPERM : open_ns(&get_pid_ns(parent)->ns);
+        }
+
         if (cmd == NS_GET_PARENT && ns->type != CLONE_NEWUSER) return -EINVAL;
 
         // Only what is inside of the namespace of the caller can be seen
@@ -422,6 +458,16 @@ static int enter_ns(struct ns_common* ns) {
         if (__atomic_load_n(&current->fs->count, __ATOMIC_ACQUIRE) != 1) return -EINVAL;
     }
 
+    // Only down, or a task could leave the namespace it is in
+    if (ns->type == CLONE_NEWPID) {
+        struct pid_namespace* at = (struct pid_namespace*)ns;
+
+        while (at && at != current->pid_ns)
+            at = at->parent;
+
+        if (!at) return -EINVAL;
+    }
+
     struct nsproxy* proxy = clone_nsproxy(current->nsproxy);
     if (!proxy) return -ENOMEM;
 
@@ -436,6 +482,10 @@ static int enter_ns(struct ns_common* ns) {
     case CLONE_NEWUTS:
         ns_put(&proxy->uts_ns->ns);
         proxy->uts_ns = (struct uts_namespace*)ns;
+        break;
+    case CLONE_NEWPID:
+        ns_put(&proxy->pid_ns->ns);
+        proxy->pid_ns = (struct pid_namespace*)ns;
         break;
     }
 

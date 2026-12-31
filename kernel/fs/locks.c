@@ -285,7 +285,7 @@ static int get_lock(struct inode* inode, const struct file_lock* wanted, struct 
         user->l_whence = SEEK_SET;
         user->l_start = conflict->start;
         user->l_len = conflict->end == OFFSET_MAX ? 0 : conflict->end - conflict->start + 1;
-        user->l_pid = conflict->kind == LOCK_OFD ? -1 : conflict->pid;
+        user->l_pid = conflict->kind == LOCK_OFD ? -1 : pid_vnr(conflict->pid);
     } else {
         user->l_type = F_UNLCK;
     }

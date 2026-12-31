@@ -1251,6 +1251,7 @@ static int unix_getsockopt(struct socket* sock, int level, int name, void* value
         struct ucred creds = u->peer_creds.pid ? u->peer_creds : (struct ucred) { 0, -1, -1 };
 
         if (creds.pid) {
+            creds.pid = pid_vnr(creds.pid);
             creds.uid = from_kuid_munged(current->cred.user_ns, creds.uid);
             creds.gid = from_kgid_munged(current->cred.user_ns, creds.gid);
         }

@@ -27,14 +27,16 @@ int proc_parse_number(cstr name) {
     return value;
 }
 
-pid_t proc_next_pid(pid_t from) {
+pid_t proc_next_pid(struct pid_namespace* ns, pid_t from) {
     struct task_struct* p;
     pid_t next = 0;
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
 
     for_each_process(p) {
-        if (p->tgid >= from && (!next || p->tgid < next))
-            next = p->tgid;
+        pid_t nr = pid_nr_ns(p->tgid, ns);
+
+        if (nr && nr >= from && (!next || nr < next))
+            next = nr;
     }
 
     lock_release_irqrestore(&tasklist_lock, flags);
@@ -44,7 +46,7 @@ pid_t proc_next_pid(pid_t from) {
 
 // Threads can be found here too, but are not listed
 struct inode* proc_pid_lookup(struct super_block* sb, cstr name) {
-    struct task_struct* task = find_get_task(proc_parse_number(name));
+    struct task_struct* task = find_get_task(pid_from_nr(proc_parse_number(name), sb->private_data));
     if (!task) return NULL;
 
     struct inode* inode = proc_new_inode(sb, &proc_pid_entry, task, FD_NONE);
@@ -152,7 +154,29 @@ static void show_cpu_list(struct seq_file* m, u64 mask) {
     }
 }
 
+// One number for each namespace, from that of this /proc down to that of the process
+static void show_numbers(struct seq_file* m, cstr name, struct task_struct* task, struct pid_namespace* top, pid_t pid) {
+    seq_puts(m, name);
+
+    // It leaves its namespace when it is released
+    u64 flags = lock_acquire_irqsave(&tasklist_lock);
+
+    for (int level = top->level; level <= task->pid_ns->level; level++) {
+        struct pid_namespace* ns = task->pid_ns;
+
+        while (ns->level > level)
+            ns = ns->parent;
+
+        seq_printf(m, "\t%d", pid_nr_ns(pid, ns));
+    }
+
+    lock_release_irqrestore(&tasklist_lock, flags);
+
+    seq_putc(m, '\n');
+}
+
 static int show_status(struct seq_file* m, struct task_struct* task) {
+    struct pid_namespace* pid_ns = proc_pid_ns(m->file->inode);
     struct mm_struct* mm = get_task_mm(task);
     struct files_struct* files = get_task_files(task);
     struct fs_struct* fs = get_task_fs(task);
@@ -191,7 +215,8 @@ static int show_status(struct seq_file* m, struct task_struct* task) {
     }
 
     seq_printf(m, "State:\t%s\n", state_name(state_letter(task)));
-    seq_printf(m, "Tgid:\t%d\nNgid:\t0\nPid:\t%d\nPPid:\t%d\nTracerPid:\t%d\n", task->tgid, task->pid, parent, tracer);
+    seq_printf(m, "Tgid:\t%d\nNgid:\t0\nPid:\t%d\nPPid:\t%d\nTracerPid:\t%d\n", pid_nr_ns(task->tgid, pid_ns),
+               pid_nr_ns(task->pid, pid_ns), pid_nr_ns(parent, pid_ns), pid_nr_ns(tracer, pid_ns));
     seq_printf(m, "Uid:\t%u\t%u\t%u\t%u\n", from_kuid_munged(ns, cred.uid), from_kuid_munged(ns, cred.euid),
                from_kuid_munged(ns, cred.suid), from_kuid_munged(ns, cred.fsuid));
     seq_printf(m, "Gid:\t%u\t%u\t%u\t%u\n", from_kgid_munged(ns, cred.gid), from_kgid_munged(ns, cred.egid),
@@ -201,7 +226,11 @@ static int show_status(struct seq_file* m, struct task_struct* task) {
     for (u32 i = 0; i < cred.ngroups; i++)
         seq_printf(m, "%u ", from_kgid_munged(ns, cred.groups[i]));
 
-    seq_printf(m, "\nNStgid:\t%d\nNSpid:\t%d\nNSpgid:\t%d\nNSsid:\t%d\n", task->tgid, task->pid, pgrp, session);
+    seq_putc(m, '\n');
+    show_numbers(m, "NStgid:", task, pid_ns, task->tgid);
+    show_numbers(m, "NSpid:", task, pid_ns, task->pid);
+    show_numbers(m, "NSpgid:", task, pid_ns, pgrp);
+    show_numbers(m, "NSsid:", task, pid_ns, session);
     seq_printf(m, "Kthread:\t%d\n", task->flags & PF_KTHREAD ? 1 : 0);
 
     if (mm) {
@@ -327,7 +356,13 @@ static int write_stat(struct seq_file* m, struct task_struct* task, bool group) 
 
     lock_release_irqrestore(&tasklist_lock, flags);
 
-    seq_printf(m, "%d (", task->pid);
+    struct pid_namespace* ns = proc_pid_ns(m->file->inode);
+
+    parent = pid_nr_ns(parent, ns);
+    pgrp = pid_nr_ns(pgrp, ns);
+    session = pid_nr_ns(session, ns);
+    tty_pgrp = pid_nr_ns(tty_pgrp, ns);
+    seq_printf(m, "%d (", pid_nr_ns(task->pid, ns));
     show_name(m, task);
     seq_printf(m, ") %c %d %d %d %u %d %u", state_letter(task), parent, pgrp, session, tty, tty_pgrp, task->flags);
     seq_printf(m, " %llu %llu %llu %llu", min_flt, cmin_flt, maj_flt, cmaj_flt);
@@ -780,7 +815,14 @@ static int mnt_ns_link(struct task_struct* task, int fd, struct path* out) {
     return ns_get_path(task, CLONE_NEWNS, out);
 }
 
+static int pid_ns_link(struct task_struct* task, int fd, struct path* out) {
+    (void)fd;
+
+    return ns_get_path(task, CLONE_NEWPID, out);
+}
+
 static const struct proc_entry ns_table[] = {
+    { .name = "pid", .mode = S_IFLNK | 0777, .get_link = pid_ns_link },
     { .name = "mnt", .mode = S_IFLNK | 0777, .get_link = mnt_ns_link },
     { .name = "user", .mode = S_IFLNK | 0777, .get_link = user_ns_link },
     { .name = "uts", .mode = S_IFLNK | 0777, .get_link = uts_ns_link },
@@ -789,8 +831,8 @@ static const struct proc_entry ns_table[] = {
 
 // Threads
 
-static struct task_struct* get_thread(struct inode* dir, pid_t tid) {
-    struct task_struct* task = find_get_task(tid);
+static struct task_struct* get_thread(struct inode* dir, pid_t nr) {
+    struct task_struct* task = find_get_task(pid_from_nr(nr, proc_pid_ns(dir)));
 
     if (task && task->tgid != PROC_I(dir)->pid) {
         put_task_struct(task);
@@ -823,8 +865,10 @@ static int task_iterate(struct file* file, struct dirent* out) {
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
 
     for_each_thread(task, t) {
-        if (t->pid >= file->pos - 2 && (!next || t->pid < next))
-            next = t->pid;
+        pid_t nr = pid_nr_ns(t->pid, proc_pid_ns(file->inode));
+
+        if (nr >= file->pos - 2 && (!next || nr < next))
+            next = nr;
     }
 
     lock_release_irqrestore(&tasklist_lock, flags);

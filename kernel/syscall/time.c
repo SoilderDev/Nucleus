@@ -56,7 +56,7 @@ static i64 cpu_clock(int clock, u64* ns) {
     }
 
     u64 flags = lock_acquire_irqsave(&tasklist_lock);
-    struct task_struct* task = pid ? find_task_by_pid(pid) : current;
+    struct task_struct* task = pid ? find_task_by_vpid(pid) : current;
     struct task_struct* t;
     i64 result = 0;
 

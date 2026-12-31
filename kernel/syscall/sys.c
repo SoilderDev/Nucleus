@@ -17,6 +17,8 @@
 #define PR_SET_DUMPABLE     4
 #define PR_SET_NAME         15
 #define PR_GET_NAME         16
+#define PR_SET_CHILD_SUBREAPER 36
+#define PR_GET_CHILD_SUBREAPER 37
 #define PR_SET_NO_NEW_PRIVS 38
 #define PR_GET_NO_NEW_PRIVS 39
 
@@ -199,7 +201,7 @@ SYSCALL_DEFINE4(prlimit64, pid_t, pid, u32, resource, const struct rlimit*, user
 
     if (user && copy_from_user(&limit, user, sizeof(limit))) return -EFAULT;
 
-    struct task_struct* task = pid ? find_get_task(pid) : get_task_struct(current);
+    struct task_struct* task = pid ? find_get_task_by_vpid(pid) : get_task_struct(current);
     if (!task) return -ESRCH;
 
     struct cred* self = &current->cred;
@@ -317,6 +319,11 @@ SYSCALL_DEFINE5(prctl, int, option, u64, arg2, u64, arg3, u64, arg4, u64, arg5) 
     case PR_GET_NO_NEW_PRIVS:
         if (arg2 || arg3 || arg4 || arg5) return -EINVAL;
         return current->no_new_privs;
+    case PR_SET_CHILD_SUBREAPER:
+        current->signal->child_subreaper = arg2;
+        return 0;
+    case PR_GET_CHILD_SUBREAPER:
+        return put_user((int)current->signal->child_subreaper, (int*)arg2) ? -EFAULT : 0;
     default:
         return cred_prctl(option, arg2, arg3, arg4, arg5);
     }

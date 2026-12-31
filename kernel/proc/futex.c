@@ -360,7 +360,7 @@ static void robust_futex_death(u32* uaddr) {
 
     if ((u64)uaddr % sizeof(u32) || get_user(value, uaddr)) return;
 
-    while ((value & FUTEX_TID_MASK) == (u32)current->pid) {
+    while ((value & FUTEX_TID_MASK) == (u32)pid_vnr(current->pid)) {
         if (cmpxchg_user(uaddr, value, (value & FUTEX_WAITERS) | FUTEX_OWNER_DIED, &seen)) return;
 
         if (seen == value) {

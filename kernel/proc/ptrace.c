@@ -215,7 +215,7 @@ int ptrace_notify(int code, u64 message) {
     memset(&info, 0, sizeof(info));
     info.si_signo = SIGTRAP;
     info.si_code = code;
-    info.si_pid = current->pid;
+    info.si_pid = pid_vnr(current->pid);
     info.si_uid = from_kuid_munged(current->cred.user_ns, current->cred.uid);
 
     u64 flags = lock_acquire_irqsave(&current->sighand->siglock);
@@ -228,6 +228,15 @@ int ptrace_notify(int code, u64 message) {
 
 bool ptrace_event_enabled(struct task_struct* task, int event) {
     return task->tracer && (task->ptrace_options & (1U << event));
+}
+
+// The tracer gets the number of its own namespace
+void ptrace_event_pid(int event, pid_t pid) {
+    u64 flags = lock_acquire_irqsave(&tasklist_lock);
+    pid_t nr = current->tracer ? pid_nr_ns(pid, current->tracer->pid_ns) : 0;
+
+    lock_release_irqrestore(&tasklist_lock, flags);
+    ptrace_event(event, nr);
 }
 
 void ptrace_event(int event, u64 message) {
@@ -594,7 +603,7 @@ static i64 request_stopped(struct task_struct* child, u32 request, u64 address, 
 SYSCALL_DEFINE4(ptrace, u64, request, pid_t, pid, u64, address, u64, data) {
     if (request == PTRACE_TRACEME) return trace_me();
 
-    struct task_struct* child = find_get_task(pid);
+    struct task_struct* child = find_get_task_by_vpid(pid);
     if (!child) return -ESRCH;
 
     i64 result;

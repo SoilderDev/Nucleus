@@ -357,8 +357,15 @@ static int de_thread(void) {
         // The process keeps its number, so take over the place of the leader
         detach_pid(leader);
         detach_pid(current);
+
+        pid_t old_pid = current->pid;
+
         current->pid = leader->pid;
         attach_pid(current);
+        release_pid(old_pid);
+
+        if (current->pid_ns->reaper == leader)
+            current->pid_ns->reaper = current;
 
         list_add(&current->tasks, &leader->tasks);
         list_add(&current->sibling, &leader->sibling);
@@ -553,7 +560,7 @@ int do_execve(int dirfd, cstr path, char* const* argv, char* const* envp, bool n
 
     if (!result) {
         set_task_comm(current, base_name(name));
-        ptrace_event(PTRACE_EVENT_EXEC, old_pid);
+        ptrace_event_pid(PTRACE_EVENT_EXEC, old_pid);
     } else if (bprm->point_of_no_return && !fatal_signal_pending(current))
         force_sig(SIGKILL);
 

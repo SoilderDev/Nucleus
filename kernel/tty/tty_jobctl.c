@@ -127,7 +127,7 @@ static int set_foreground_group(struct tty_struct* tty, struct tty_struct* real,
     if (!signal->tty || (tty == real && signal->tty != real) || real->session != signal->session) {
         result = -ENOTTY;
     } else {
-        struct task_struct* p = find_in_group(pgrp);
+        struct task_struct* p = find_in_group(pgrp = vpid_to_pid(pgrp));
 
         if (!p)
             result = -ESRCH;
@@ -166,7 +166,7 @@ int tty_jobctl_ioctl(struct tty_struct* tty, struct tty_struct* real, struct fil
 
         if (!mine || (cmd == TIOCGSID && !value)) return -ENOTTY;
 
-        return put_user(value, (pid_t*)arg);
+        return put_user(pid_vnr(value), (pid_t*)arg);
     default:
         return -ENOIOCTLCMD;
     }

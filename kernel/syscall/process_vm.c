@@ -60,7 +60,7 @@ static i64 process_vm_rw(pid_t pid, const struct iovec* local, u64 nr_local, con
         return result;
     }
 
-    struct task_struct* task = find_get_task(pid);
+    struct task_struct* task = find_get_task_by_vpid(pid);
     struct mm_struct* mm = NULL;
 
     if (!task) {
