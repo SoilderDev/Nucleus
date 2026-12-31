@@ -82,6 +82,14 @@ An interruptible wait returns `-ERESTARTSYS` when a signal arrives. Pass it on u
 
 Debug registers are not implemented, so there are no hardware breakpoints or watchpoints. For watchpoints in GDB, use `set can-use-hw-watchpoints 0`.
 
+## Descriptors for processes
+
+A pidfd (`kernel/proc/pidfd.c`) stands for a process, also after its number belongs to another one. It has a reference to the `signal_struct`, whose `leader` is NULL once the process has been waited for. `poll` reports the end of the process, and `waitid(P_PIDFD)`, `pidfd_send_signal` and `CLONE_PIDFD` work.
+
+## Timers that send signals
+
+`kernel/proc/posix_timer.c` has the timers of `timer_create`. When a periodic one expires, it is not started again before its signal is taken: `dequeue_signal` calls `posix_timer_taken`, which counts the periods in between as the overrun. If the signal was ignored, the timer goes on by itself.
+
 ## Out of memory
 
 When a page fault finds no free memory, `out_of_memory` (`kernel/mem/oom.c`) kills the process with the most mapped pages, except init, and tries again. Allocations inside the kernel fail with `-ENOMEM` instead.
@@ -89,7 +97,7 @@ When a page fault finds no free memory, `out_of_memory` (`kernel/mem/oom.c`) kil
 ## Limitations
 
 - Only SSE state is saved. AVX is not enabled, and programs that use it without checking CPUID crash.
-- There are no core dumps, pidfds or cgroups. [Namespaces](namespaces.md) has what containers need.
+- There are no core dumps or cgroups. [Namespaces](namespaces.md) has what containers need.
 - Real-time scheduling policies are refused with `-EPERM`.
 - Priority-inheritance futexes are not implemented.
 - `RLIMIT_NOFILE`, `RLIMIT_NPROC` and `RLIMIT_STACK` are enforced. The other limits are only stored.

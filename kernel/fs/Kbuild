@@ -1,0 +1,3 @@
+obj-y := dostime.o eventfd.o eventpoll.o file.o generic.o inode.o locks.o namei.o namespace.o pipe.o ramfs.o select.o \
+	seq_file.o signalfd.o super.o timerfd.o
+obj-$(CONFIG_INOTIFY) += inotify.o

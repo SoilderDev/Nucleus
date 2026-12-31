@@ -10,29 +10,31 @@ System calls use the x86_64 Linux ABI: the same numbers, registers, structures, 
 
 | Area | Calls |
 |---|---|
-| Reading and writing | `read` `write` `pread64` `pwrite64` `readv` `writev` `preadv` `pwritev` `preadv2` `pwritev2` `lseek` `sendfile` |
+| Reading and writing | `read` `write` `pread64` `pwrite64` `readv` `writev` `preadv` `pwritev` `preadv2` `pwritev2` `lseek` `sendfile` `splice` `tee` `vmsplice` `copy_file_range` |
 | Descriptors | `open` `openat` `creat` `close` `close_range` `dup` `dup2` `dup3` `pipe` `pipe2` `fcntl` `flock` `ioctl` |
-| Waiting | `poll` `ppoll` `select` `pselect6` `epoll_create` `epoll_create1` `epoll_ctl` `epoll_wait` `epoll_pwait` `epoll_pwait2` `eventfd` `eventfd2` `signalfd` `signalfd4` `timerfd_create` `timerfd_settime` `timerfd_gettime` |
+| Waiting | `poll` `ppoll` `select` `pselect6` `epoll_create` `epoll_create1` `epoll_ctl` `epoll_wait` `epoll_pwait` `epoll_pwait2` `eventfd` `eventfd2` `signalfd` `signalfd4` `timerfd_create` `timerfd_settime` `timerfd_gettime` `inotify_init` `inotify_init1` `inotify_add_watch` `inotify_rm_watch` |
 | Files and directories | `access` `faccessat` `faccessat2` `mkdir` `mkdirat` `mknod` `mknodat` `unlink` `unlinkat` `rmdir` `symlink` `symlinkat` `link` `linkat` `rename` `renameat` `renameat2` `readlink` `readlinkat` `truncate` `ftruncate` `fallocate` `getdents` `getdents64` `chdir` `fchdir` `chroot` `getcwd` `umask` `mount` `umount2` `pivot_root` `fsync` `fdatasync` `sync` `syncfs` `fadvise64` `readahead` |
-| File attributes | `stat` `lstat` `fstat` `newfstatat` `statx` `statfs` `fstatfs` `chmod` `fchmod` `fchmodat` `chown` `lchown` `fchown` `fchownat` `utime` `utimes` `futimesat` `utimensat` |
+| File attributes | `stat` `lstat` `fstat` `newfstatat` `statx` `statfs` `fstatfs` `chmod` `fchmod` `fchmodat` `chown` `lchown` `fchown` `fchownat` `utime` `utimes` `futimesat` `utimensat`, and the `xattr` calls, which say that there are none |
 | Memory | `brk` `mmap` `munmap` `mprotect` `mremap` `madvise` `msync` `mlock` `mlock2` `munlock` `mlockall` `munlockall` `memfd_create` `membarrier` |
-| Processes | `fork` `vfork` `clone` `clone3` `execve` `execveat` `exit` `exit_group` `wait4` `waitid` `getpid` `gettid` `getppid` `getpgrp` `getpgid` `setpgid` `getsid` `setsid` `set_tid_address` `arch_prctl` `prctl` `personality` |
+| Processes | `fork` `vfork` `clone` `clone3` `execve` `execveat` `exit` `exit_group` `wait4` `waitid` `getpid` `gettid` `getppid` `getpgrp` `getpgid` `setpgid` `getsid` `setsid` `set_tid_address` `arch_prctl` `prctl` `personality` `pidfd_open` `pidfd_send_signal` `pidfd_getfd` |
 | Debugging | `ptrace` `process_vm_readv` `process_vm_writev` |
-| Scheduling | `sched_yield` `sched_setaffinity` `sched_getaffinity` `sched_setscheduler` `sched_getscheduler` `sched_setparam` `sched_getparam` `sched_get_priority_max` `sched_get_priority_min` `setpriority` `getpriority` `getcpu` |
+| Scheduling | `sched_yield` `sched_setaffinity` `sched_getaffinity` `sched_setscheduler` `sched_getscheduler` `sched_setparam` `sched_getparam` `sched_get_priority_max` `sched_get_priority_min` `sched_getattr` `sched_setattr` `sched_rr_get_interval` `setpriority` `getpriority` `getcpu` |
 | Threads | `futex` `set_robust_list` `get_robust_list` |
 | Signals | `kill` `tkill` `tgkill` `rt_sigaction` `rt_sigprocmask` `rt_sigpending` `rt_sigtimedwait` `rt_sigsuspend` `rt_sigqueueinfo` `rt_tgsigqueueinfo` `rt_sigreturn` `sigaltstack` `pause` `restart_syscall` |
 | Users | `getuid` `geteuid` `getgid` `getegid` `setuid` `setgid` `setreuid` `setregid` `setresuid` `getresuid` `setresgid` `getresgid` `getgroups` `setgroups` `setfsuid` `setfsgid` `capget` `capset` |
 | [Namespaces and filters](namespaces.md) | `unshare` `setns` `seccomp` |
 | [System V IPC](namespaces.md#system-v-ipc) | `shmget` `shmat` `shmdt` `shmctl` `semget` `semop` `semtimedop` `semctl` `msgget` `msgsnd` `msgrcv` `msgctl` |
-| Time | `clock_gettime` `clock_settime` `clock_getres` `clock_nanosleep` `nanosleep` `gettimeofday` `settimeofday` `time` `getitimer` `setitimer` `alarm` |
+| Time | `clock_gettime` `clock_settime` `clock_getres` `clock_nanosleep` `nanosleep` `gettimeofday` `settimeofday` `time` `getitimer` `setitimer` `alarm` `timer_create` `timer_settime` `timer_gettime` `timer_getoverrun` `timer_delete` |
 | Sockets | `socket` `socketpair` `bind` `connect` `listen` `accept` `accept4` `shutdown` `getsockname` `getpeername` `setsockopt` `getsockopt` `sendto` `recvfrom` `sendmsg` `recvmsg` `sendmmsg` `recvmmsg` |
 | System | `uname` `sethostname` `setdomainname` `sysinfo` `getrlimit` `setrlimit` `prlimit64` `getrusage` `times` `getrandom` `reboot` `syslog` `vhangup` |
 
 Any other number returns `-ENOSYS`, so programs can fall back. Notable gaps:
 
-- `inotify`, POSIX timers and message queues, `io_uring`.
+- POSIX message queues, `io_uring`, `fanotify`, `openat2`, and the calls for mounts since Linux 5.2.
+- Timers of `timer_create` that count CPU time.
+- No filesystem stores extended attributes.
 - Sockets other than internet, [packet](networking.md), [UNIX and netlink](sockets.md).
-- Unsupported options of implemented calls fail with an error rather than being ignored, for example pidfds in `clone`.
+- Unsupported options of implemented calls fail with an error rather than being ignored.
 - There is no vDSO.
 - `getrusage` always reports a `ru_maxrss` of 0.
 
@@ -72,6 +74,7 @@ tests/run.sh -enable-kvm -cpu host
 | `seccomp.c` | [Filters for system calls](namespaces.md#filters-for-system-calls) |
 | `net.c` | The [network](networking.md#testing) over `lo`. Runs in a network namespace of its own on your Linux |
 | `io.c` | UNIX and netlink sockets, `epoll`, `eventfd`, `signalfd`, `timerfd` |
+| `events.c` | `inotify`, POSIX timers, pidfds, `splice` |
 | `debug.c` | `ptrace` and access to other processes |
 | `block.c` | Disks and partitions. Overwrites `/dev/sda`, but only if it starts with the marker that `run.sh` writes, so it does nothing on your Linux |
 | `fs.c` | All disk filesystems except ISO 9660, on `/dev/sdb` if it has the marker of `run.sh`. The script checks the disk with `e2fsck`, `fsck.fat`, `fsck.exfat` and `ext1.c` afterwards |

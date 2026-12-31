@@ -104,6 +104,8 @@ static inline u32 encode_dev(dev_t dev) {
 #define F_OFD_SETLK     37
 #define F_OFD_SETLKW    38
 #define F_DUPFD_CLOEXEC 1030
+#define F_SETPIPE_SZ    1031
+#define F_GETPIPE_SZ    1032
 #define F_ADD_SEALS     1033
 #define F_GET_SEALS     1034
 
@@ -374,6 +376,7 @@ struct inode {
     const struct file_operations* i_fop;
     struct pipe* pipe;  // of a FIFO that has been opened
     struct file_lock* locks;        // see locks.c
+    struct inotify_watch* watches;  // see inotify.c
     void* private_data;
     void* shm;                  // the segment of shared memory (System V) that it is
 };
@@ -587,6 +590,12 @@ int vfs_bind_mount(cstr source, cstr target, bool recursive, bool move);
 int vfs_change_propagation(cstr target);
 int vfs_pivot_root(cstr new_root, cstr put_old);
 int vfs_pipe(int fds[2], u32 flags);
+
+#define PIPE_SIZE 65536
+bool is_pipe(const struct file* file);
+ssize_t pipe_peek(struct file* file, void* buf, usize count, bool nonblock);
+void pipe_consume(struct file* file, usize count);
+ssize_t pipe_room(struct file* file, bool nonblock);
 extern const struct file_operations fifo_fops;
 void pipe_free(struct inode* inode);
 

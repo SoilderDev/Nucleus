@@ -4,6 +4,7 @@
 #include <nucleus/string.h>
 #include <nucleus/mem/pmm.h>
 #include <nucleus/mem/slab.h>
+#include <nucleus/proc/posix_timer.h>
 #include <nucleus/proc/ptrace.h>
 #include <nucleus/proc/sched.h>
 #include <nucleus/uaccess.h>
@@ -468,6 +469,7 @@ int begin_new_exec(struct linux_binprm* bprm) {
 
     current->flags &= ~PF_KTHREAD;
     current->did_exec = true;
+    exit_posix_timers(current->signal);
     current->sas_ss_sp = 0;
     current->sas_ss_size = 0;
     current->sas_ss_flags = 0;

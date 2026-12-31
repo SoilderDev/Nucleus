@@ -1,3 +1,4 @@
+#include <nucleus/proc/posix_timer.h>
 #include "internal.h"
 
 #define CLOCK_REALTIME           0
@@ -241,6 +242,49 @@ SYSCALL_DEFINE4(clock_nanosleep, int, clock, int, flags, const struct timespec*,
 
         if (!sleep_until(ktime_get_ns() + step)) return -ERESTARTNOHAND;
     }
+}
+
+struct itimerspec {
+    struct timespec interval, value;
+};
+
+SYSCALL_DEFINE3(timer_create, int, clock, const struct sigevent*, user, int*, id) {
+    struct sigevent event;
+
+    if (user && copy_from_user(&event, user, sizeof(event))) return -EFAULT;
+
+    return posix_timer_create(clock, user ? &event : NULL, id);
+}
+
+static i64 put_itimerspec(struct itimerspec* user, u64 value, u64 interval) {
+    return put_timespec_ns(&user->interval, interval) ?: put_timespec_ns(&user->value, value);
+}
+
+SYSCALL_DEFINE4(timer_settime, int, id, int, flags, const struct itimerspec*, user, struct itimerspec*, old) {
+    u64 value, interval, old_value, old_interval;
+
+    if (!user) return -EINVAL;
+
+    i64 result = get_timespec_ns(&user->interval, &interval) ?: get_timespec_ns(&user->value, &value);
+
+    if (!result)
+        result = posix_timer_settime(id, flags & TIMER_ABSTIME, value, interval, &old_value, &old_interval);
+
+    return result ? result : old ? put_itimerspec(old, old_value, old_interval) : 0;
+}
+
+SYSCALL_DEFINE2(timer_gettime, int, id, struct itimerspec*, user) {
+    u64 value, interval;
+
+    return posix_timer_gettime(id, &value, &interval) ?: put_itimerspec(user, value, interval);
+}
+
+SYSCALL_DEFINE1(timer_getoverrun, int, id) {
+    return posix_timer_getoverrun(id);
+}
+
+SYSCALL_DEFINE1(timer_delete, int, id) {
+    return posix_timer_delete(id);
 }
 
 static u64 timeval_ns(const struct timeval* tv) {

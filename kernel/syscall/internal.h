@@ -53,6 +53,9 @@ int getname(const char* user, char** out);
         result_;                                    \
     })
 
+// readv() and writev(), at a position or that of the file
+ssize_t vector_rw(int fd, const struct iovec* user, usize nr, const off_t* pos, bool writing);
+
 // Options of prctl() that have to do with capabilities
 #define PR_GET_KEEPCAPS  7
 #define PR_SET_KEEPCAPS  8

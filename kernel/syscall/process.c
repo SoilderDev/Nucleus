@@ -1,4 +1,6 @@
 #include <nucleus/proc/futex.h>
+#include <nucleus/proc/pidfd.h>
+#include <nucleus/proc/ptrace.h>
 #include <nucleus/proc/wait.h>
 #include <nucleus/smp/smp.h>
 #include <nucleus/tty/tty.h>
@@ -38,8 +40,12 @@ SYSCALL_DEFINE5(clone, u64, flags, u64, stack, int*, parent_tid, int*, child_tid
         .tls = tls,
         .parent_tid = parent_tid,
         .child_tid = child_tid,
+        .pidfd = parent_tid,
         .cpu = -1,
     };
+
+    // Both would be written to the same place
+    if ((flags & CLONE_PIDFD) && (flags & CLONE_PARENT_SETTID)) return -EINVAL;
 
     return kernel_clone(&args);
 }
@@ -87,6 +93,7 @@ SYSCALL_DEFINE2(clone3, const struct clone_args*, user, usize, size) {
         .tls = in.tls,
         .parent_tid = (int*)in.parent_tid,
         .child_tid = (int*)in.child_tid,
+        .pidfd = (int*)in.pidfd,
         .cpu = -1,
     };
 
@@ -142,16 +149,33 @@ SYSCALL_DEFINE5(waitid, int, type, pid_t, id, siginfo_t*, user_info, int, option
         return -EINVAL;
     if (!(options & (WEXITED | WSTOPPED | WCONTINUED))) return -EINVAL;
 
-    if ((type == P_PID && id <= 0) || (type == P_PGID && id < 0) || type < P_ALL || type > P_PGID)
+    if ((type == P_PID && id <= 0) || (type == P_PGID && id < 0) || type < P_ALL || type > P_PIDFD)
         return -EINVAL;
 
-    id = type == P_PGID && !id ? current->signal->pgrp : vpid_to_pid(id);
+    bool nonblock = false;
+
+    if (type == P_PIDFD) {
+        id = pidfd_pid(id, &nonblock);
+
+        if (id <= 0) return id ? id : -ECHILD;
+
+        type = P_PID;
+    } else {
+        id = type == P_PGID && !id ? current->signal->pgrp : vpid_to_pid(id);
+    }
+
+    // Then nothing found is an error
+    nonblock = nonblock && !(options & WNOHANG);
+
+    if (nonblock)
+        options |= WNOHANG;
 
     struct wait_result result;
     struct rusage usage;
     i64 found = do_wait(type, id, options, &result, user_usage ? &usage : NULL);
 
     if (found < 0) return found;
+    if (!found && nonblock) return -EAGAIN;
 
     if (found && user_usage && copy_to_user(user_usage, &usage, sizeof(usage))) return -EFAULT;
 
@@ -173,6 +197,60 @@ SYSCALL_DEFINE5(waitid, int, type, pid_t, id, siginfo_t*, user_info, int, option
     }
 
     return 0;
+}
+
+// Descriptors for processes
+
+SYSCALL_DEFINE2(pidfd_open, pid_t, pid, u32, flags) {
+    if ((flags & ~O_NONBLOCK) || pid <= 0) return -EINVAL;
+
+    struct task_struct* task = find_get_task_by_vpid(pid);
+    if (!task) return -ESRCH;
+
+    i64 result = thread_group_leader(task) ? pidfd_open(task, flags) : -ENOENT;
+
+    put_task_struct(task);
+
+    return result;
+}
+
+// The descriptor of another process
+SYSCALL_DEFINE3(pidfd_getfd, int, pidfd, int, fd, u32, flags) {
+    bool nonblock;
+
+    if (flags) return -EINVAL;
+
+    pid_t pid = pidfd_pid(pidfd, &nonblock);
+    if (pid < 0) return pid;
+
+    u64 irq = lock_acquire_irqsave(&tasklist_lock);
+    struct task_struct* task = pid ? find_task_by_pid(pid) : NULL;
+
+    if (task)
+        get_task_struct(task);
+
+    lock_release_irqrestore(&tasklist_lock, irq);
+
+    if (!task) return -ESRCH;
+
+    struct file* file = NULL;
+    i64 result = -EPERM;
+
+    if (ptrace_may_access(task, PTRACE_MODE_ATTACH | PTRACE_MODE_REALCREDS)) {
+        struct files_struct* files = get_task_files(task);
+
+        file = files ? files_get(files, fd) : NULL;
+        result = file ? fd_install(file, 0, true) : -EBADF;
+
+        if (result < 0)
+            fput(file);
+        if (files)
+            put_files(files);
+    }
+
+    put_task_struct(task);
+
+    return result;
 }
 
 // Relations
@@ -395,6 +473,59 @@ SYSCALL_DEFINE2(sched_getparam, pid_t, pid, int*, param) {
     if (!param) return -EINVAL;
 
     return check_task(pid) ?: put_user(0, param);
+}
+
+struct sched_attr {
+    u32 size;
+    u32 policy;
+    u64 flags;
+    i32 nice;
+    u32 priority;
+    u64 runtime, deadline, period;
+};
+
+SYSCALL_DEFINE4(sched_getattr, pid_t, pid, struct sched_attr*, user, u32, size, u32, flags) {
+    if (!user || pid < 0 || size < sizeof(struct sched_attr) || size > 4096 || flags) return -EINVAL;
+
+    struct task_struct* task = get_task(pid);
+    if (!task) return -ESRCH;
+
+    struct sched_attr attr = { .size = sizeof(attr), .policy = SCHED_OTHER, .nice = task->nice };
+
+    put_task_struct(task);
+
+    return copy_to_user(user, &attr, sizeof(attr)) ? -EFAULT : 0;
+}
+
+SYSCALL_DEFINE3(sched_setattr, pid_t, pid, const struct sched_attr*, user, u32, flags) {
+    struct sched_attr attr = { 0 };
+    u32 size;
+
+    if (!user || pid < 0 || flags) return -EINVAL;
+    if (get_user(size, &user->size)) return -EFAULT;
+    if (size && size < sizeof(attr)) return -E2BIG;
+    if (copy_from_user(&attr, user, sizeof(attr))) return -EFAULT;
+    if (attr.policy == SCHED_FIFO || attr.policy == SCHED_RR) return attr.priority - 1 < 99 ? -EPERM : -EINVAL;
+    if ((attr.policy != SCHED_OTHER && attr.policy != SCHED_BATCH && attr.policy != SCHED_IDLE) || attr.priority)
+        return -EINVAL;
+
+    struct task_struct* task = get_task(pid);
+    if (!task) return -ESRCH;
+
+    i64 result = 0;
+
+    if (!may_change(task) || (attr.nice < task->nice && !capable(CAP_SYS_NICE)))
+        result = -EPERM;
+    else
+        set_user_nice(task, attr.nice < -20 ? -20 : attr.nice > 19 ? 19 : attr.nice);
+
+    put_task_struct(task);
+
+    return result;
+}
+
+SYSCALL_DEFINE2(sched_rr_get_interval, pid_t, pid, struct timespec*, user) {
+    return check_task(pid) ?: put_timespec_ns(user, SLICE_NS);
 }
 
 static i64 priority_limit(int policy, int realtime) {

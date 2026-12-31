@@ -2,6 +2,7 @@
 #include <nucleus/stdio.h>
 #include <nucleus/string.h>
 #include <nucleus/ipc.h>
+#include <nucleus/proc/pidfd.h>
 #include <nucleus/mem/slab.h>
 #include <nucleus/mem/vmalloc.h>
 #include <nucleus/proc/ptrace.h>
@@ -25,6 +26,8 @@ static struct signal_struct init_signal = {
     .children = LIST_HEAD_INIT(init_signal.children),
     .shared_pending = { LIST_HEAD_INIT(init_signal.shared_pending.queue), 0 },
     .wait_chldexit = { SPINLOCK_INIT, LIST_HEAD_INIT(init_signal.wait_chldexit.entries) },
+    .wait_exit = { SPINLOCK_INIT, LIST_HEAD_INIT(init_signal.wait_exit.entries) },
+    .timers = LIST_HEAD_INIT(init_signal.timers),
     .rlim = {
         [0 ... RLIM_NLIMITS - 1] = { RLIM_INFINITY, RLIM_INFINITY },
         [RLIMIT_STACK] = { DEFAULT_STACK_LIMIT, RLIM_INFINITY },
@@ -259,6 +262,8 @@ static struct signal_struct* copy_signal(u64 flags) {
     INIT_LIST_HEAD(&signal->children);
     init_sigpending(&signal->shared_pending);
     init_waitqueue_head(&signal->wait_chldexit);
+    init_waitqueue_head(&signal->wait_exit);
+    INIT_LIST_HEAD(&signal->timers);
     itimers_init(signal);
     signal->start_time = ktime_get_ns();
     memcpy(signal->rlim, old->rlim, sizeof(signal->rlim));
@@ -270,7 +275,8 @@ static struct signal_struct* copy_signal(u64 flags) {
 u64 total_forks = 0;                // protected by tasklist_lock
 
 static int check_clone_flags(u64 flags) {
-    if (flags & (CLONE_NEWCGROUP | CLONE_PIDFD)) return -EINVAL;
+    if (flags & CLONE_NEWCGROUP) return -EINVAL;
+    if ((flags & CLONE_PIDFD) && (flags & (CLONE_THREAD | CLONE_DETACHED))) return -EINVAL;
     if ((flags & CLONE_NEWIPC) && (flags & CLONE_SYSVSEM)) return -EINVAL;
     if ((flags & (CLONE_NEWNS | CLONE_NEWUSER)) && (flags & CLONE_FS)) return -EINVAL;
     if ((flags & (CLONE_NEWUSER | CLONE_NEWPID)) && (flags & (CLONE_THREAD | CLONE_PARENT))) return -EINVAL;
@@ -615,6 +621,18 @@ pid_t kernel_clone(struct kernel_clone_args* args) {
 
     if (args->flags & CLONE_PARENT_SETTID)
         put_user(pid_vnr(pid), args->parent_tid);
+
+    // It has not run yet, so nobody has to know if this fails
+    if (args->flags & CLONE_PIDFD) {
+        i64 fd = pidfd_open(task, 0);
+
+        if (fd < 0 || put_user((int)fd, args->pidfd)) {
+            if (fd >= 0)
+                vfs_close(fd);
+
+            send_sig(SIGKILL, task, true);
+        }
+    }
 
     if (args->flags & CLONE_VFORK)
         task->vfork_done = &waiting;

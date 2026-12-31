@@ -13,7 +13,6 @@
 // others wait. The kernel itself is not preemptible: a task gives up the CPU
 // only when it sleeps, calls cond_resched() or returns to user mode.
 
-#define SLICE_NS         4000000ULL
 #define WAKEUP_GRAN_NS   1000000ULL
 #define SLEEPER_BONUS_NS 6000000ULL
 #define NICE_0_WEIGHT    1024

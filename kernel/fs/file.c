@@ -2,6 +2,7 @@
 #include <nucleus/stdio.h>
 #include <nucleus/string.h>
 #include <nucleus/mem/slab.h>
+#include <nucleus/fs/fsnotify.h>
 #include <nucleus/fs/vfs.h>
 #include <nucleus/dev/device.h>
 #include <nucleus/mem/pagemap.h>
@@ -122,6 +123,7 @@ void fput(struct file* file) {
         eventpoll_release(file);
 
     locks_remove_file(file);
+    fsnotify_file(file, file->mode & FMODE_WRITE ? IN_CLOSE_WRITE : IN_CLOSE_NOWRITE);
 
     if (file->f_op && file->f_op->release)
         file->f_op->release(file->inode, file);
@@ -538,6 +540,10 @@ int filp_open(int dirfd, cstr name, u32 flags, mode_t mode, struct file** out) {
         }
     }
 
+    if ((flags & O_TRUNC) && !created && S_ISREG(inode->mode))
+        fsnotify_file(file, IN_MODIFY);
+
+    fsnotify_file(file, IN_OPEN);
     *out = file;
     return 0;
 }
@@ -597,14 +603,24 @@ ssize_t file_read(struct file* file, void* buf, usize count, off_t* pos) {
     if (S_ISDIR(file->inode->mode)) return -EISDIR;
     if (!file->f_op || !file->f_op->read) return -EINVAL;
 
-    return file->f_op->read(file, buf, count, pos);
+    ssize_t result = file->f_op->read(file, buf, count, pos);
+
+    if (result > 0)
+        fsnotify_file(file, IN_ACCESS);
+
+    return result;
 }
 
 ssize_t file_write(struct file* file, const void* buf, usize count, off_t* pos) {
     if (!(file->mode & FMODE_WRITE)) return -EBADF;
     if (!file->f_op || !file->f_op->write) return -EINVAL;
 
-    return file->f_op->write(file, buf, count, pos);
+    ssize_t result = file->f_op->write(file, buf, count, pos);
+
+    if (result > 0)
+        fsnotify_file(file, IN_MODIFY);
+
+    return result;
 }
 
 static ssize_t transfer(int fd, void* buf, usize count, bool writing) {
@@ -702,6 +718,9 @@ int file_readdir(struct file* file, struct dirent* out) {
     vfs_lock_acquire();
     int result = file->f_op->iterate(file, out);
     vfs_lock_release();
+
+    if (result >= 0)
+        fsnotify_file(file, IN_ACCESS);
 
     return result;
 }
@@ -853,6 +872,12 @@ int vfs_fcntl(int fd, int cmd, u64 arg) {
     case F_OFD_SETLKW:
         result = fcntl_lock(fd, file, cmd, (void*)arg);
         break;
+    case F_GETPIPE_SZ:
+    case F_SETPIPE_SZ:
+        // They cannot grow, and are never smaller than asked for
+        result = !is_pipe(file) ? -EBADF : cmd == F_GETPIPE_SZ || arg <= PIPE_SIZE ? PIPE_SIZE :
+                 arg > 0x7FFFFFFF ? -EINVAL : -EPERM;
+        break;
     case F_ADD_SEALS:
         result = memfd_add_seals(file, arg);
         break;
@@ -1002,13 +1027,18 @@ int vfs_truncate(cstr name, off_t size) {
     if (!result)
         result = mnt_want_write(&path);
 
-    struct inode* inode = result ? NULL : ihold(path.dentry->inode);
+    if (!result)
+        path_get(&path);
 
     vfs_lock_release();
 
-    if (inode) {
-        result = truncate_inode(inode, size);
-        iput(inode);
+    if (!result) {
+        result = truncate_inode(path.dentry->inode, size);
+
+        if (!result)
+            fsnotify_dentry(path.dentry, IN_MODIFY);
+
+        path_put(&path);
     }
 
     return result;
@@ -1021,6 +1051,9 @@ int vfs_ftruncate(int fd, off_t size) {
     // Linux reports a descriptor opened for reading as invalid argument here
     int result = file->flags & O_PATH ? -EBADF :
                  file->mode & FMODE_WRITE ? truncate_inode(file->inode, size) : -EINVAL;
+
+    if (!result)
+        fsnotify_file(file, IN_MODIFY);
 
     fput(file);
 
@@ -1051,6 +1084,9 @@ int vfs_fallocate(int fd, int mode, off_t offset, off_t length) {
         result = -EPERM;
     else
         result = file->f_op->fallocate ? file->f_op->fallocate(file, mode, offset, length) : -EOPNOTSUPP;
+
+    if (!result)
+        fsnotify_file(file, IN_MODIFY);
 
     fput(file);
 
@@ -1131,6 +1167,9 @@ static int change_path(int dirfd, cstr name, int flags, bool chmod, mode_t mode,
     if (!result)
         result = change_inode(path.dentry->inode, chmod, mode, uid, gid);
 
+    if (!result)
+        fsnotify_dentry(path.dentry, IN_ATTRIB);
+
     vfs_lock_release();
     fput(dir);
 
@@ -1148,6 +1187,9 @@ static int change_fd(int fd, bool chmod, mode_t mode, uid_t uid, gid_t gid) {
 
     if (!result)
         result = change_inode(file->inode, chmod, mode, uid, gid);
+
+    if (!result)
+        fsnotify_file(file, IN_ATTRIB);
 
     fput(file);
 
@@ -1197,6 +1239,7 @@ static int set_times(const struct path* path, i64 atime, i64 mtime, bool now) {
 
     inode->ctime = current_time();
     mark_inode_dirty(inode);
+    fsnotify_dentry(path->dentry, atime == TIME_OMIT ? IN_MODIFY : mtime == TIME_OMIT ? IN_ACCESS : IN_ATTRIB);
 
     return 0;
 }

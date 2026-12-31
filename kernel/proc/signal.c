@@ -3,6 +3,7 @@
 #include <nucleus/string.h>
 #include <nucleus/fs/signalfd.h>
 #include <nucleus/mem/slab.h>
+#include <nucleus/proc/posix_timer.h>
 #include <nucleus/proc/ptrace.h>
 #include <nucleus/proc/sched.h>
 #include "internal.h"
@@ -202,6 +203,7 @@ static bool prepare_signal(int sig, struct task_struct* task) {
 }
 
 // With tasklist_lock held, or for the current task
+// Returns 1 if there is nothing new to take.
 static int send_locked(int sig, const siginfo_t* info, struct task_struct* task, bool group, bool* continued) {
     // The first process of a namespace is safe from those inside, but not from us and those above
     if (sig == SIGKILL && task->pid_ns->level && (!info || !pid_nr_ns(current->tgid, task->pid_ns)))
@@ -209,13 +211,13 @@ static int send_locked(int sig, const siginfo_t* info, struct task_struct* task,
 
     *continued = prepare_signal(sig, task);
 
-    if (task->signal->flags & SIGNAL_GROUP_EXIT) return 0;
-    if (sig_ignored(task, sig)) return 0;
+    if (task->signal->flags & SIGNAL_GROUP_EXIT) return 1;
+    if (sig_ignored(task, sig)) return 1;
 
     struct sigpending* pending = group ? &task->signal->shared_pending : &task->pending;
 
     // Only real-time signals are queued more than once
-    if (sig < SIGRTMIN && (pending->signal & sigmask(sig))) return 0;
+    if (sig < SIGRTMIN && (pending->signal & sigmask(sig))) return 1;
 
     struct sigqueue* entry = kmalloc(sizeof(*entry));
 
@@ -239,11 +241,11 @@ static int send_locked(int sig, const siginfo_t* info, struct task_struct* task,
     return 0;
 }
 
-int send_sig_info(int sig, const siginfo_t* info, struct task_struct* task, bool group) {
+static int send_info(int sig, const siginfo_t* info, struct task_struct* task, bool group) {
     struct sighand_struct* sighand = task->sighand;
 
     // Exited, and only waiting to be reaped or freed
-    if (!sighand || (task->flags & PF_KTHREAD)) return 0;
+    if (!sighand || (task->flags & PF_KTHREAD)) return 1;
 
     bool continued;
     u64 flags = lock_acquire_irqsave(&sighand->siglock);
@@ -256,6 +258,16 @@ int send_sig_info(int sig, const siginfo_t* info, struct task_struct* task, bool
         notify_stopped(task->group_leader, false, CLD_CONTINUED);
 
     return result;
+}
+
+int send_sig_info(int sig, const siginfo_t* info, struct task_struct* task, bool group) {
+    int result = send_info(sig, info, task, group);
+
+    return result > 0 ? 0 : result;
+}
+
+bool queue_signal(int sig, const siginfo_t* info, struct task_struct* task, bool group) {
+    return !send_info(sig, info, task, group);
 }
 
 int send_sig(int sig, struct task_struct* task, bool group) {
@@ -385,6 +397,9 @@ static int dequeue_locked(sigset_t mask, siginfo_t* info) {
 
     if (!sig)
         sig = take_signal(&current->signal->shared_pending, mask, info);
+
+    if (sig && info->si_code == SI_TIMER)
+        posix_timer_taken(info);
 
     recalc_sigpending_locked();
 
@@ -786,6 +801,8 @@ bool do_notify_parent(struct task_struct* task, int sig) {
     struct task_struct* parent = task->tracer ? task->tracer : task->real_parent;
     siginfo_t info;
     bool autoreap = false;
+
+    wake_up_all(&task->signal->wait_exit);
 
     if (parent == &init_task) return true;
     if (!parent->sighand) return false;

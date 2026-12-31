@@ -14,6 +14,13 @@ config SYSFS
 	  Shows devices, drivers and their attributes as files. lsblk, lspci,
 	  lscpu and udev need it.
 
+config INOTIFY
+	bool "inotify"
+	default y
+	help
+	  Lets programs watch files and directories for changes. File managers,
+	  D-Bus and Flatpak use it.
+
 config EXT_FS
 	bool "Original ext file system (1992)"
 	default y

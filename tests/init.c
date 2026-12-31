@@ -3,17 +3,20 @@
 // disks or devices for a long time come last, as the others measure short times.
 
 #include <dirent.h>
+#include <net/if.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
 
-#define MAX_TESTS 16
+#define MAX_TESTS 32
 
 static int is_late(const char* name) {
     return !strcmp(name, "fs") || !strcmp(name, "sysfs") || !strcmp(name, "usb") ||
@@ -93,6 +96,12 @@ int main(void) {
     if (mount("proc", "/proc", "proc", 0, NULL)) perror("/proc");
     if (mount("sysfs", "/sys", "sysfs", 0, NULL)) perror("/sys");
     if (mount("devpts", "/dev/pts", "devpts", 0, "gid=5,mode=620,ptmxmode=666")) perror("/dev/pts");
+
+    struct ifreq lo = { .ifr_name = "lo", .ifr_flags = IFF_UP };
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+
+    if (ioctl(fd, SIOCSIFFLAGS, &lo)) perror("lo");
+    close(fd);
 
     read_cmdline();
 

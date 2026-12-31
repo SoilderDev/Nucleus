@@ -104,7 +104,7 @@ struct signal_struct {
     u32 nr_threads;
     u32 live;                       // threads that have not started exiting
     struct list_head thread_head;
-    struct task_struct* leader;
+    struct task_struct* leader;     // NULL once it has been waited for
 
     struct sigpending shared_pending;
     u32 flags;
@@ -116,6 +116,7 @@ struct signal_struct {
     struct task_struct* group_exec_task;
 
     wait_queue_head_t wait_chldexit;
+    wait_queue_head_t wait_exit;    // for pidfds: until this process has ended
     struct list_head children;
 
     bool child_subreaper;           // gets the orphans among those below it
@@ -128,6 +129,9 @@ struct signal_struct {
     struct timer_list real_timer;   // ITIMER_REAL
     u64 real_incr;
     struct cpu_itimer it[2];        // ITIMER_VIRTUAL, ITIMER_PROF
+    spinlock_t timers_lock;         // after siglock
+    struct list_head timers;        // see posix_timer.c
+    u32 next_timer;
 
     u64 start_time;
     u64 utime, stime;               // of exited threads
@@ -308,6 +312,7 @@ void schedule_tail(struct task_struct* prev);
 u64 schedule_timeout(u64 ticks);
 void cond_resched(void);
 void yield(void);
+#define SLICE_NS 4000000ULL         // a task runs at least so long if others wait
 void scheduler_tick(bool user);
 void sched_idle(void);
 bool need_resched(void);
@@ -340,6 +345,7 @@ struct kernel_clone_args {
     u64 tls;
     int* parent_tid;
     int* child_tid;
+    int* pidfd;
     int (*fn)(void*);
     void* fn_arg;
     cstr name;

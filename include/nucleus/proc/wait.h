@@ -15,5 +15,6 @@
 #define P_ALL  0
 #define P_PID  1
 #define P_PGID 2
+#define P_PIDFD 3
 
 #endif // _PROC_WAIT_H

@@ -1,3 +1,4 @@
+#include <nucleus/fs/fsnotify.h>
 #include <nucleus/ipc.h>
 #include <nucleus/net/inet_sock.h>
 #include <nucleus/net/socket.h>
@@ -151,7 +152,19 @@ static const struct proc_entry kernel_table[] = {
     { 0 },
 };
 
+#ifdef CONFIG_INOTIFY
+static const struct proc_entry inotify_table[] = {
+    PROC_TEXT("max_queued_events", STRING(INOTIFY_MAX_EVENTS) "\n"),
+    PROC_TEXT("max_user_instances", "1024\n"),
+    PROC_TEXT("max_user_watches", STRING(INOTIFY_MAX_WATCHES) "\n"),
+    { 0 },
+};
+#endif
+
 static const struct proc_entry fs_table[] = {
+#ifdef CONFIG_INOTIFY
+    PROC_DIR("inotify", inotify_table),
+#endif
     PROC_TEXT("nr_open", STRING(VFS_MAX_FDS) "\n"),
     PROC_TEXT("overflowgid", "65534\n"),
     PROC_TEXT("overflowuid", "65534\n"),

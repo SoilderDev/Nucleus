@@ -7,7 +7,6 @@
 #include <nucleus/uaccess.h>
 #include "internal.h"
 
-#define PIPE_SIZE 65536
 #define PIPE_BUF  4096
 
 #define FIONREAD 0x541B
@@ -24,6 +23,7 @@ struct pipe {
     u32 reader_opens, writer_opens; // counts all opens, for the FIFO handshake
 };
 
+static const struct file_operations pipe_fops;
 static struct super_block pipefs = { .next_ino = 1, .magic = PIPEFS_MAGIC, .dev = MKDEV(0, 0xFFFF0) };
 static mutex_t fifo_lock = MUTEX_INIT;
 
@@ -93,6 +93,79 @@ static u32 load(const u32* value) {
 
 static usize pipe_length(struct pipe* pipe) {
     return __atomic_load_n(&pipe->length, __ATOMIC_ACQUIRE);
+}
+
+// For splice(). What several programs read at the same time can be seen twice.
+
+bool is_pipe(const struct file* file) {
+    return file->f_op == &pipe_fops;
+}
+
+// Copies without taking anything out. Returns 0 at the end.
+ssize_t pipe_peek(struct file* file, void* buf, usize count, bool nonblock) {
+    struct pipe* pipe = file_pipe(file);
+
+    for (;;) {
+        mutex_lock(&pipe->lock);
+
+        if (pipe->length) {
+            usize start = pipe->start, length = pipe->length;
+
+            if (count > length)
+                count = length;
+
+            copy_out(pipe, buf, count);
+            pipe->start = start;
+            pipe->length = length;
+            mutex_unlock(&pipe->lock);
+
+            return count;
+        }
+
+        bool ended = !load(&pipe->writers);
+
+        mutex_unlock(&pipe->lock);
+
+        if (ended) return 0;
+        if (nonblock || (file->flags & O_NONBLOCK)) return -EAGAIN;
+
+        int error = wait_event_interruptible(pipe->wait, pipe_length(pipe) || !load(&pipe->writers));
+        if (error) return error;
+    }
+}
+
+void pipe_consume(struct file* file, usize count) {
+    struct pipe* pipe = file_pipe(file);
+
+    mutex_lock(&pipe->lock);
+
+    if (count > pipe->length)
+        count = pipe->length;
+
+    pipe->start = (pipe->start + count) % PIPE_SIZE;
+    pipe->length -= count;
+    mutex_unlock(&pipe->lock);
+    wake_up_poll(&pipe->wait, POLLOUT | POLLWRNORM);
+}
+
+// Waits until there is room, and returns how much
+ssize_t pipe_room(struct file* file, bool nonblock) {
+    struct pipe* pipe = file_pipe(file);
+
+    for (;;) {
+        if (!load(&pipe->readers)) {
+            send_sig(SIGPIPE, current, false);
+            return -EPIPE;
+        }
+
+        usize room = PIPE_SIZE - pipe_length(pipe);
+
+        if (room) return room;
+        if (nonblock || (file->flags & O_NONBLOCK)) return -EAGAIN;
+
+        int error = wait_event_interruptible(pipe->wait, pipe_length(pipe) < PIPE_SIZE || !load(&pipe->readers));
+        if (error) return error;
+    }
 }
 
 static ssize_t pipe_read(struct file* file, void* buf, usize count, off_t* pos) {

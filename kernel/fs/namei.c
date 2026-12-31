@@ -3,6 +3,7 @@
 #include <nucleus/mem/slab.h>
 #include <nucleus/fs/vfs.h>
 #include <nucleus/proc/sched.h>
+#include <nucleus/fs/fsnotify.h>
 #include "internal.h"
 
 #define MAX_LINK_DEPTH 8
@@ -355,6 +356,7 @@ int path_create(const struct path* base, cstr name, mode_t mode, dev_t rdev, cst
     }
 
     touch_dir(dir);
+    fsnotify(dir, IN_CREATE | (S_ISDIR(mode) ? IN_ISDIR : 0), dentry->name, 0);
 
     if (out) {
         out->mnt = parent.mnt;
@@ -460,7 +462,16 @@ static int remove_locked(const struct path* base, cstr name, bool directory) {
     if (!result) {
         touch_dir(dir);
         touch_inode(child->inode);
+
+        struct inode* inode = ihold(child->inode);
+
+        if (!directory)
+            fsnotify(inode, IN_ATTRIB, NULL, 0);
+
         d_drop(child);
+        fsnotify_deleted(inode);
+        iput(inode);
+        fsnotify(dir, IN_DELETE | (directory ? IN_ISDIR : 0), last, 0);
     }
 
     return result;
@@ -536,6 +547,7 @@ static int link_locked(const struct path* old_base, cstr old_path, const struct 
     result = dir->i_op->link(dir, last, inode);
     if (result < 0) return result;
 
+    fsnotify(inode, IN_ATTRIB, NULL, 0);
     ihold(inode);
 
     if (!d_alloc(parent.dentry, last, inode)) {
@@ -545,6 +557,7 @@ static int link_locked(const struct path* old_base, cstr old_path, const struct 
 
     touch_dir(dir);
     touch_inode(inode);
+    fsnotify(dir, IN_CREATE, last, 0);
 
     return 0;
 }
@@ -661,6 +674,8 @@ static int rename_locked(const struct path* old_base, cstr old_path, const struc
         return result;
     }
 
+    struct inode* replaced = target ? ihold(target->inode) : NULL;
+
     if (target) {
         touch_inode(target->inode);
         d_drop(target);
@@ -668,17 +683,35 @@ static int rename_locked(const struct path* old_base, cstr old_path, const struc
 
     list_del(&source->sibling);
     dget(new_parent.dentry);
-    dput(source->parent);
+
+    struct dentry* old_dentry = source->parent;
+    char* old = source->name;
+    u64 irq = fsnotify_rename_begin();
+
     source->parent = new_parent.dentry;
+    source->name = name;
+    fsnotify_rename_end(irq);
+    dput(old_dentry);
+    kfree(old);
     source->cookie = new_parent.dentry->next_cookie++;
     list_add_tail(&source->sibling, &new_parent.dentry->children);
-
-    kfree(source->name);
-    source->name = name;
 
     touch_dir(old_dir);
     touch_dir(new_dir);
     touch_inode(source->inode);
+
+    u32 cookie = fsnotify_cookie();
+    u32 kind = S_ISDIR(source->inode->mode) ? IN_ISDIR : 0;
+
+    fsnotify(old_dir, IN_MOVED_FROM | kind, old_name, cookie);
+    fsnotify(new_dir, IN_MOVED_TO | kind, source->name, cookie);
+    fsnotify(source->inode, IN_MOVE_SELF, NULL, 0);
+
+    if (replaced) {
+        fsnotify(replaced, IN_ATTRIB, NULL, 0);
+        fsnotify_deleted(replaced);
+        iput(replaced);
+    }
 
     return 0;
 }

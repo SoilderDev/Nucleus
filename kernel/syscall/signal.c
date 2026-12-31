@@ -1,3 +1,4 @@
+#include <nucleus/proc/pidfd.h>
 #include "internal.h"
 
 static void user_siginfo(siginfo_t* info, int sig, int code) {
@@ -118,6 +119,47 @@ static int get_siginfo(siginfo_t* info, const siginfo_t* user, int sig, pid_t pi
     info->si_signo = sig;
 
     return 0;
+}
+
+SYSCALL_DEFINE4(pidfd_send_signal, int, pidfd, int, sig, const siginfo_t*, user, u32, options) {
+    siginfo_t info;
+
+    if (options) return -EINVAL;
+
+    struct file* file = fget(pidfd);
+    struct signal_struct* signal = file ? pidfd_process(file) : NULL;
+    i64 result = signal ? 0 : -EBADF;
+
+    if (result) {
+        fput(file);
+        return result;
+    }
+
+    user_siginfo(&info, sig, SI_USER);
+
+    if (user) {
+        if (copy_from_user(&info, user, sizeof(info)))
+            result = -EFAULT;
+        else if (info.si_signo != sig)
+            result = -EINVAL;
+        else if ((info.si_code >= 0 || info.si_code == SI_TKILL) && signal != current->signal)
+            result = -EPERM;
+    }
+
+    if (!result && (sig < 0 || sig > NSIG))
+        result = -EINVAL;
+
+    if (!result) {
+        u64 flags = lock_acquire_irqsave(&tasklist_lock);
+        struct task_struct* task = signal->leader;
+
+        result = !task ? -ESRCH : !pid_vnr(task->pid) ? -EINVAL : signal_task(task, sig, &info, true);
+        lock_release_irqrestore(&tasklist_lock, flags);
+    }
+
+    fput(file);
+
+    return result;
 }
 
 SYSCALL_DEFINE3(rt_sigqueueinfo, pid_t, pid, int, sig, const siginfo_t*, user) {

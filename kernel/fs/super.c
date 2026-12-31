@@ -7,6 +7,7 @@
 #include <nucleus/fs/vfs.h>
 #include <nucleus/mem/pmm.h>
 #include <nucleus/proc/sched.h>
+#include <nucleus/fs/fsnotify.h>
 #include "internal.h"
 
 // Names on disks that stay in memory: one for this many bytes of it
@@ -291,6 +292,7 @@ void sb_put(struct super_block* sb) {
     if (sb->bdev)
         sync_filesystems();
 
+    fsnotify_unmount(sb);
     vfs_lock_acquire();
 
     if (sb->root) {

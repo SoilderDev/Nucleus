@@ -3,6 +3,7 @@
 #include <nucleus/ipc.h>
 #include <nucleus/string.h>
 #include <nucleus/mem/slab.h>
+#include <nucleus/proc/posix_timer.h>
 #include <nucleus/proc/ptrace.h>
 #include <nucleus/proc/sched.h>
 #include <nucleus/proc/wait.h>
@@ -114,6 +115,7 @@ static void unlink_task(struct task_struct* task) {
     signal->nr_threads--;
 
     if (thread_group_leader(task)) {
+        signal->leader = NULL;
         list_del(&task->tasks);
         list_del(&task->sibling);
         flush_sigqueue(&signal->shared_pending);
@@ -136,6 +138,7 @@ static void unlink_task(struct task_struct* task) {
     lock_release_irqrestore(&sighand->siglock, flags);
     put_sighand(sighand);
     task->exit_state = EXIT_DEAD;
+    wake_up_all(&signal->wait_exit);
 
     if (signal->group_exec_task)
         try_to_wake_up(signal->group_exec_task, TASK_NORMAL);
@@ -317,6 +320,7 @@ void do_exit(int code) {
             zap_pid_ns(current->group_leader);
 
         exit_itimers(signal);
+        exit_posix_timers(signal);
     }
 
     // The other threads that exit in a group exit all report the same status

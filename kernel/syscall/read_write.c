@@ -149,7 +149,7 @@ static ssize_t simple_rw(int fd, void* buf, usize count, const off_t* pos, bool 
     return pos ? do_at(fd, &iter, *pos, writing) : do_stream(fd, &iter, writing);
 }
 
-static ssize_t vector_rw(int fd, const struct iovec* user, usize nr, const off_t* pos, bool writing) {
+ssize_t vector_rw(int fd, const struct iovec* user, usize nr, const off_t* pos, bool writing) {
     struct iovec* iov;
     struct iov_iter iter;
     int error = import_iovec(user, nr, &iov, &iter);

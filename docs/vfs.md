@@ -121,3 +121,17 @@ An optional `mmap_check` is called before, when a program asks for the mapping. 
 A file that stands for many objects, such as the buffers of a [graphics card](drm.md), has `mmap_file`. It returns another file for the offset, often made with `anon_inode_getfile`, and that one is mapped. Its `release` is called when the last mapping is gone.
 
 Files that are cached also need `fsync`, which `msync` uses too.
+
+## Watching files
+
+`kernel/fs/inotify.c`, option `INOTIFY`, has the watches of `inotify`. Each belongs to an inode and holds it in memory. Whoever changes something calls one of these:
+
+| Function | For |
+|---|---|
+| `fsnotify_file(file, mask)` | An open file. Those who watch its directory learn it, too |
+| `fsnotify_dentry(dentry, mask)` | A path |
+| `fsnotify(dir, mask, name, cookie)` | An entry of a directory |
+
+`file_read`, `file_write` and the functions for paths do it already, so filesystems have nothing to do. Without watches it costs one comparison. `notify_lock` also protects the names and parents of entries, which only `rename` changes.
+
+`splice` and its relatives copy the data inside the kernel. Pages do not change their owner.

@@ -67,6 +67,7 @@
 #define SI_USER    0
 #define SI_KERNEL  0x80
 #define SI_QUEUE  (-1)
+#define SI_TIMER  (-2)
 #define SI_TKILL  (-6)
 
 #define ILL_ILLOPN  2
@@ -102,8 +103,15 @@ typedef struct {
 
     union {
         struct {
-            pid_t si_pid;
-            uid_t si_uid;
+            union {
+                pid_t si_pid;
+                int si_tid;         // SI_TIMER
+            };
+
+            union {
+                uid_t si_uid;
+                int si_overrun;     // SI_TIMER
+            };
 
             union {
                 sigval_t si_value;
@@ -170,6 +178,9 @@ void flush_signal_handlers(struct task_struct* task, bool force_default);
 
 // Generate a signal. The caller holds tasklist_lock, unless the task is current.
 int send_sig_info(int sig, const siginfo_t* info, struct task_struct* task, bool group);
+
+// As above. Returns whether it waits to be taken, and was not ignored.
+bool queue_signal(int sig, const siginfo_t* info, struct task_struct* task, bool group);
 
 // As above, for any context. info may be NULL for a signal from the kernel.
 int send_sig(int sig, struct task_struct* task, bool group);
