@@ -99,5 +99,5 @@ When a page fault finds no free memory, `out_of_memory` (`kernel/mem/oom.c`) kil
 - Only SSE state is saved. AVX is not enabled, and programs that use it without checking CPUID crash.
 - There are no core dumps or cgroups. [Namespaces](namespaces.md) has what containers need.
 - Real-time scheduling policies are refused with `-EPERM`.
-- Priority-inheritance futexes are not implemented.
+- Futexes with priority inheritance (`FUTEX_LOCK_PI`) work, but the owner does not get the priority of those who wait.
 - `RLIMIT_NOFILE`, `RLIMIT_NPROC` and `RLIMIT_STACK` are enforced. The other limits are only stored.
