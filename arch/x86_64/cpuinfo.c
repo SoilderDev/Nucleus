@@ -1,4 +1,5 @@
 #include <nucleus/kernel.h>
+#include <nucleus/stdio.h>
 #include <nucleus/string.h>
 #include <nucleus/arch/cpu.h>
 #include <nucleus/arch/cpuinfo.h>
@@ -43,7 +44,7 @@ static void show_flags(struct seq_file* m, u32 bits, cstr const names[32]) {
     }
 }
 
-static void show_name(struct seq_file* m) {
+void cpu_get_name(char* out, usize size) {
     u32 regs[13] = { 0 };
 
     for (u32 i = 0; i < 3; i++)
@@ -54,7 +55,14 @@ static void show_name(struct seq_file* m) {
     while (*name == ' ')
         name++;
 
-    seq_printf(m, "model name\t: %s\n", *name ? name : "unknown");
+    snprintf(out, size, "%s", *name ? name : "unknown");
+}
+
+static void show_name(struct seq_file* m) {
+    char name[CPU_NAME_SIZE];
+
+    cpu_get_name(name, sizeof(name));
+    seq_printf(m, "model name\t: %s\n", name);
 }
 
 // All CPUs are taken to be of the same kind as this one

@@ -38,6 +38,8 @@ void mount_root(void) {
 
     if (cmdline_get("root", which, sizeof(which)) <= 0 || !vfs_stat("/init", &st)) return;
 
+    pr_info("boot/root: looking for %s\n", which);
+
     if (!find(which, name, sizeof(name))) {
         pr_alert("boot/root: there is no %s, but these devices:\n", which);
         for_each_bdev(log_device, NULL);

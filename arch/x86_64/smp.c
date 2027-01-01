@@ -301,6 +301,8 @@ bool smp_start_cpu(usize id, smp_fn_t entry, void* arg) {
 
         if (!started)
             pr_err("smp: cpu %llu did not start\n", (u64)id);
+        else
+            pr_debug("smp: cpu %llu runs, apic id %u\n", (u64)id, cpu->lapic_id);
 
         cpu->started = started;
     }

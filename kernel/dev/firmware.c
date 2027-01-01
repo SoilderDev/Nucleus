@@ -74,6 +74,7 @@ int firmware_request_nowarn(const struct firmware** out, cstr name, struct devic
     }
 
     *out = firmware;
+    pr_info("%s: loaded firmware %s, %llu bytes\n", dev ? dev->name : "firmware", name, (u64)firmware->size);
 
     return 0;
 }

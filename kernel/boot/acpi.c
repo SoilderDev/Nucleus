@@ -218,8 +218,10 @@ int acpi_init(void) {
 
         acpi_header_t* table = phys ? map_table(phys) : NULL;
 
-        if (table)
+        if (table) {
             tables[table_count++] = table;
+            pr_debug("acpi: %.4s at 0x%llx, %u bytes\n", table->signature, phys, table->length);
+        }
     }
 
     iounmap(root);
@@ -228,6 +230,8 @@ int acpi_init(void) {
     parse_fadt();
 
     pr_notice("acpi: %llu tables, %llu cpus\n", (u64)table_count, (u64)madt_info.cpu_count);
+    pr_info("acpi: local apic at 0x%llx, %llu io apics, %llu irq overrides\n", (u64)madt_info.lapic_address,
+            (u64)madt_info.ioapic_count, (u64)madt_info.override_count);
     return 0;
 }
 

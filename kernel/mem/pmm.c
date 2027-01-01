@@ -64,6 +64,19 @@ static inline bool bitmap_test(u64 page) {
 }
 
 
+static cstr type_name(u64 type) {
+    switch (type) {
+    case LIMINE_MEMMAP_USABLE: return "usable";
+    case LIMINE_MEMMAP_ACPI_RECLAIMABLE: return "acpi tables";
+    case LIMINE_MEMMAP_ACPI_NVS: return "acpi nvs";
+    case LIMINE_MEMMAP_BAD_MEMORY: return "bad";
+    case LIMINE_MEMMAP_BOOTLOADER_RECLAIMABLE: return "bootloader";
+    case LIMINE_MEMMAP_EXECUTABLE_AND_MODULES: return "kernel and modules";
+    case LIMINE_MEMMAP_FRAMEBUFFER: return "framebuffer";
+    default: return "reserved";
+    }
+}
+
 int pmm_init(void) {
     if (!memmap) {
         pr_crit("pmm: no memory map available\n");
@@ -76,6 +89,8 @@ int pmm_init(void) {
     for (u64 i = 0; i < memmap->entry_count; i++) {
         struct limine_memmap_entry* entry = memmap->entries[i];
         u64 top = entry->base + entry->length;
+
+        pr_debug("pmm: 0x%012llx-0x%012llx %s\n", entry->base, top, type_name(entry->type));
 
         if (top > highest_addr) {
             highest_addr = top;

@@ -2,6 +2,7 @@
 
 #include <nucleus/arch/io.h>
 #include <nucleus/arch/serial.h>
+#include <nucleus/arch/cpuinfo.h>
 #include <nucleus/stdio.h>
 #include <nucleus/mem/pmm.h>
 #include <nucleus/arch/vmm.h>
@@ -25,6 +26,20 @@ static void set_log_level(void)
 
     if (cmdline_get("loglevel", value, sizeof(value)) == 1 && value[0] >= '0' && value[0] <= '7')
         log_set_level(value[0] - '0');
+}
+
+static void log_machine(void)
+{
+    char name[CPU_NAME_SIZE];
+    cstr cmdline = cmdline_get_all();
+
+    if (bootloader_info)
+    { pr_info("boot/arch: started by %s %s\n", bootloader_info->name, bootloader_info->version); }
+
+    pr_info("boot/arch: command line: %s\n", cmdline ? cmdline : "");
+
+    cpu_get_name(name, sizeof(name));
+    pr_info("boot/arch: cpu: %s\n", name);
 }
 
 // Bootloader memory holds its responses, its page tables, and the code that
@@ -53,6 +68,7 @@ void arch_main()
     limine_init();
     set_log_level();
     pr_notice("boot/arch: got limine bootloader info\n");
+    log_machine();
 
     smp_init_bsp();
     pr_notice("boot/arch: initalized smp bsp\n");

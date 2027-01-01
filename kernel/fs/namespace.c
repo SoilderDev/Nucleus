@@ -843,6 +843,8 @@ int vfs_mount_root(cstr source, cstr fstype, u32 flags, void* data) {
     vfs_lock_release();
     path_put(&old[0]);
     path_put(&old[1]);
+    pr_info("vfs: %s is mounted as %s, %s\n", source, root->sb->type->name,
+            root->sb->flags & SB_RDONLY ? "read-only" : "writable");
 
     return vfs_mount(NULL, "/dev", "devtmpfs", 0, NULL);
 }

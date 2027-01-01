@@ -206,6 +206,9 @@ static void probe_device(struct device* dev, struct device_driver* drv) {
 
     mutex_unlock(&dev->lock);
 
+    if (!result)
+        pr_info("dev: %s: uses the driver %s\n", dev->name, drv->name);
+
     // -ENODEV: the driver does not want this one after all
     if (result < 0 && result != -ENODEV)
         pr_warn("dev: %s: probe by %s failed (%d)\n", dev->name, drv->name, result);

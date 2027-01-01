@@ -144,6 +144,9 @@ int register_filesystem(struct file_system_type* type) {
 
     vfs_lock_release();
 
+    if (!result)
+        pr_debug("vfs: knows the file system %s\n", type->name);
+
     return result;
 }
 

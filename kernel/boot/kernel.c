@@ -9,6 +9,7 @@
 #include <nucleus/dev/device.h>
 #include <nucleus/proc/sched.h>
 #include <nucleus/stdio.h>
+#include <nucleus/time/timer.h>
 #include <generated/autoconf.h>
 
 #define INITRAMFS_NAME "initramfs.cpio"
@@ -18,13 +19,21 @@ extern const struct initcall __initcalls_end[];
 
 void do_initcalls(void)
 {
+    u64 start = timer_ticks();
+
     for (const struct initcall* call = __initcalls_start; call < __initcalls_end; call++) {
+        // Before the call, so that the last one in the log is the one that hangs
+        pr_debug("boot/init: calling %s\n", call->name);
+
         int result = call->fn();
 
         // Hardware that is not there is no error
         if (result < 0 && result != -ENODEV)
         { pr_err("boot/init: %s failed: %d\n", call->name, result); }
     }
+
+    pr_info("boot/init: %llu initcalls took %llu ms\n", (u64)(__initcalls_end - __initcalls_start),
+            timer_ticks() - start);
 }
 
 static int try_init(cstr path)
@@ -36,8 +45,12 @@ static int try_init(cstr path)
 
     // From now on people type on the consoles, so these show critical errors only. Not
     // before, so that everything about a boot that fails is on the screen.
-    if (result == 0 && log_get_console_level() > LOG_CRIT)
-        log_set_console_level(LOG_CRIT);
+    if (result == 0) {
+        pr_notice("boot/init: running %s, %llu ms after the start\n", path, timer_ticks());
+
+        if (log_get_console_level() > LOG_CRIT)
+            log_set_console_level(LOG_CRIT);
+    }
 
     return result;
 }

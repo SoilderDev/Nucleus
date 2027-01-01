@@ -1081,6 +1081,10 @@ static void fb_added(struct fb_info* info) {
             screen.fb = NULL;
         }
 
+        if (screen.fb)
+            pr_info("vt: %s shows %d columns and %d rows, cells of %dx%d pixels\n", info->fix.id, screen.cols,
+                    screen.rows, screen.cell_width, screen.cell_height);
+
         first = screen.fb && !vt_console.driver->ttys[0] && !foreground;
     }
 

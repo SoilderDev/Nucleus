@@ -415,6 +415,17 @@ static void add_function(struct device* parent, struct pci_address at) {
         return;
     }
 
+    pr_info("pci %s: %04x:%04x, class %06x, irq %u\n", pdev->dev.name, pdev->vendor, pdev->device, pdev->class,
+            pdev->irq);
+
+    for (int i = 0; i < PCI_BARS; i++) {
+        struct pci_area* area = &pdev->areas[i];
+
+        if (area->flags)
+            pr_debug("pci %s: bar %d: %s 0x%llx-0x%llx\n", pdev->dev.name, i,
+                     area->flags & IORESOURCE_IO ? "ports" : "memory", (u64)area->start, (u64)area->end);
+    }
+
     if (pdev->header == 1) {
         u8 below = pci_read32(at, PCI_BUSES) >> 8;
 
