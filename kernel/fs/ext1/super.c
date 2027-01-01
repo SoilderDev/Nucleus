@@ -14,7 +14,7 @@ void ext1_error(struct super_block* sb, cstr fmt, ...) {
 
     // The lists have no copies, so nothing should make it worse
     if (!(sb->flags & SB_RDONLY)) {
-        pr_err("ext: %s: now read-only\n", sb->bdev->dev.name);
+        pr_crit("ext: %s: now read-only\n", sb->bdev->dev.name);
         sb->flags |= SB_RDONLY;
     }
 }

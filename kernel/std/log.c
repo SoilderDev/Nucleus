@@ -18,7 +18,8 @@ static const char *log_prefix[LOG_LEVEL_COUNT] = {
     [LOG_DEBUG]  = "DEBUG "
 };
 
-static enum log_level max_level = LOG_DEBUG;
+static enum log_level max_level = LOG_DEBUG;        // of the debug port
+static enum log_level console_level = LOG_DEBUG;    // of the consoles
 bool panic_in_progress = false;
 void (*log_console_write)(const struct log_record* record, cstr text, usize length) = NULL;
 
@@ -108,8 +109,19 @@ u64 log_next_seq(void) {
 }
 
 void log_set_level(enum log_level level) {
+    if (level >= LOG_LEVEL_COUNT) return;
+
+    __atomic_store_n(&max_level, level, __ATOMIC_RELAXED);
+    log_set_console_level(level);
+}
+
+enum log_level log_get_console_level(void) {
+    return __atomic_load_n(&console_level, __ATOMIC_RELAXED);
+}
+
+void log_set_console_level(enum log_level level) {
     if (level < LOG_LEVEL_COUNT)
-        __atomic_store_n(&max_level, level, __ATOMIC_RELAXED);
+        __atomic_store_n(&console_level, level, __ATOMIC_RELAXED);
 }
 
 void log_add(enum log_level level, u32 facility, cstr text, usize length) {
@@ -118,17 +130,16 @@ void log_add(enum log_level level, u32 facility, cstr text, usize length) {
 
     struct log_record record = store(level, facility, text, length);
 
-    if (level > __atomic_load_n(&max_level, __ATOMIC_RELAXED))
-        return;
+    if (level <= __atomic_load_n(&max_level, __ATOMIC_RELAXED)) {
+        u64 ms = record.time / NSEC_PER_TICK;
+        char line[LINE_SIZE + 64];
+        int size = snprintf(line, sizeof(line), "[%9llu.%06llu] <%s> %.*s\n", ms / 1000, ms % 1000 * 1000,
+                            log_prefix[level], (int)record.length, text);
 
-    u64 ms = record.time / NSEC_PER_TICK;
-    char line[LINE_SIZE + 64];
-    int size = snprintf(line, sizeof(line), "[%9llu.%06llu] <%s> %.*s\n", ms / 1000, ms % 1000 * 1000,
-                        log_prefix[level], (int)record.length, text);
+        debug_write(line, size);
+    }
 
-    debug_write(line, size);
-
-    if (log_console_write)
+    if (log_console_write && level <= log_get_console_level())
         log_console_write(&record, text, record.length);
 }
 

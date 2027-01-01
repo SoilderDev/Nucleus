@@ -33,8 +33,12 @@ enum log_level {
     LOG_LEVEL_COUNT
 };
 
-// Messages less important than `level` are dropped
+// Messages less important than `level` are only kept in the log
 void log_set_level(enum log_level level);
+
+// The same for the consoles alone, and not for the debug port
+enum log_level log_get_console_level(void);
+void log_set_console_level(enum log_level level);
 
 // The kernel log keeps the last messages of all levels. `seq` numbers them.
 struct log_record {

@@ -34,6 +34,11 @@ static int try_init(cstr path)
     if (result != 0 && result != -ENOENT)
     { pr_err("boot/init: cannot run %s: %d\n", path, result); }
 
+    // From now on people type on the consoles, so these show critical errors only. Not
+    // before, so that everything about a boot that fails is on the screen.
+    if (result == 0 && log_get_console_level() > LOG_CRIT)
+        log_set_console_level(LOG_CRIT);
+
     return result;
 }
 

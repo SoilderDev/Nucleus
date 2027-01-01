@@ -564,7 +564,7 @@ static void reset_controller(struct nvme* nvme) {
     }
 
     if (error) {
-        pr_err("nvme nvme%d: the controller does not work, removing it\n", nvme->number);
+        pr_crit("nvme nvme%d: the controller does not work, removing it\n", nvme->number);
         stop_controller(nvme);
     }
 

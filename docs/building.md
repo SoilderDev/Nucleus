@@ -127,7 +127,7 @@ The `cmdline` entry in `iso/limine.conf` accepts:
 | `nvidia.modeset=0` | Leave [NVIDIA cards](nvidia.md) in the mode of the BIOS |
 | `noxsave` | Do not use the AVX registers |
 | `norandmaps` | Do not randomise the addresses of programs |
-| `loglevel=N` | Show messages up to level N, from 0 (emergencies only) to 7 (everything, the default) |
+| `loglevel=N` | Show messages up to level N during boot, from 0 (emergencies only) to 7 (everything, the default); see [Terminals](terminals.md#the-system-console) for what comes after it |
 
 ### Real hardware
 

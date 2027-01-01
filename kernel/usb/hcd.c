@@ -772,7 +772,7 @@ void usb_remove_hcd(struct usb_hcd* hcd) {
 }
 
 void usb_hc_died(struct usb_hcd* hcd) {
-    pr_err("%s %s: the controller does not work any more\n", hcd->driver->description, hcd->controller->name);
+    pr_crit("%s %s: the controller does not work any more\n", hcd->driver->description, hcd->controller->name);
     hcd->state = HC_STATE_DEAD;
 
     if (hcd->shared_hcd)

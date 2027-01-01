@@ -14,6 +14,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <sys/ioctl.h>
+#include <sys/klog.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/socket.h>
@@ -379,6 +380,7 @@ static const struct test tests[] = {
 int main(int argc, char** argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (argc > 1 && !strcmp(argv[1], "peer")) return peer();
+    klogctl(8, NULL, 8); // nic.sh looks for messages of the driver
     mkdir("/tmp", 0755);
     mkdir("/proc", 0755);
     mount("proc", "/proc", "proc", 0, NULL);

@@ -509,7 +509,7 @@ static void recover(struct ata_port* port) {
         struct ata_device* other = &port->devices[i];
 
         if (other->present && !other->offline && !wait_ready(other)) {
-            pr_err("ata%d.%02d: does not answer any more, disabled\n", port->id, i);
+            pr_crit("ata%d.%02d: does not answer any more, disabled\n", port->id, i);
             other->offline = true;
         } else if (other->present && !other->offline) {
             set_multiple(other);

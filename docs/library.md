@@ -24,7 +24,7 @@ There is no C library. `<stdint.h>`, `<stddef.h>`, `<stdbool.h>` and `<stdarg.h>
 pr_info("mydev: found %d ports\n", count);
 ```
 
-The levels are `pr_emerg`, `pr_alert`, `pr_crit`, `pr_err`, `pr_warn`, `pr_notice`, `pr_info` and `pr_debug`. `pr_emerg` also [panics](#panic), so use it only when the kernel cannot go on. Messages above the current level are dropped. The default prints everything; change it with `log_set_level(LOG_WARN)` or `loglevel=4` on the [kernel command line](building.md#kernel-command-line). Timestamps stay at zero until the timer starts. A line, with its prefix, is cut at 1151 characters.
+The levels are `pr_emerg`, `pr_alert`, `pr_crit`, `pr_err`, `pr_warn`, `pr_notice`, `pr_info` and `pr_debug`. `pr_emerg` also [panics](#panic), so use it only when the kernel cannot go on. Messages above the current level are only kept in the log. The default prints everything; change it with `log_set_level(LOG_WARN)` or `loglevel=4` on the [kernel command line](building.md#kernel-command-line). Once the first program runs, the consoles show `pr_crit` and worse only, so use these when data or a device is lost, and `pr_err` for the rest. Timestamps stay at zero until the timer starts. A line, with its prefix, is cut at 1151 characters.
 
 Output goes to port `0xE9` and to the [system console](terminals.md#the-system-console), and stays in memory for `dmesg`. Logging works from the first line of `arch_main` and in interrupt handlers. `debugf` prints without a prefix.
 

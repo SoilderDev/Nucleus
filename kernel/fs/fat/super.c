@@ -69,7 +69,7 @@ void fat_error(struct super_block* sb, cstr fmt, ...) {
     pr_err("fat: %s: error: %s\n", sb->bdev->dev.name, text);
 
     if (!sbi->continue_on_error && !(sb->flags & SB_RDONLY)) {
-        pr_err("fat: %s: now read-only\n", sb->bdev->dev.name);
+        pr_crit("fat: %s: now read-only\n", sb->bdev->dev.name);
         sb->flags |= SB_RDONLY;
     }
 }

@@ -33,7 +33,7 @@ void ext4_error(struct super_block* sb, cstr function, cstr fmt, ...) {
     pr_err("ext4: %s: error in %s: %s\n", sb->bdev->dev.name, function, text);
 
     if (sbi->errors == EXT4_ERRORS_RO && !(sb->flags & SB_RDONLY)) {
-        pr_err("ext4: %s: now read-only\n", sb->bdev->dev.name);
+        pr_crit("ext4: %s: now read-only\n", sb->bdev->dev.name);
         sb->flags |= SB_RDONLY;
     }
 }

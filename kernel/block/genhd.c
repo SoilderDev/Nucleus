@@ -412,10 +412,10 @@ static void finish_disk(struct block_device* bdev, void* arg) {
         timer_sleep_ms(1);
 
     if (__atomic_load_n(&disk->writes, __ATOMIC_SEQ_CST))
-        pr_err("%s: writes are still running\n", disk->disk_name);
+        pr_crit("%s: writes are still running\n", disk->disk_name);
 
     if (blkdev_issue_flush(bdev))
-        pr_err("%s: the cache cannot be written back\n", disk->disk_name);
+        pr_crit("%s: the cache cannot be written back\n", disk->disk_name);
 }
 
 void blk_shutdown(void) {

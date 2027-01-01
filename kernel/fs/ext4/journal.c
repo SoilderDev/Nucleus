@@ -114,7 +114,7 @@ static bool reached(u32 tid, u32 wanted) {
 static void abort_journal(struct journal* j, cstr reason) {
     if (__atomic_exchange_n(&j->aborted, true, __ATOMIC_ACQ_REL)) return;
 
-    pr_err("ext4: %s: %s: the journal is stopped, now read-only\n", j->sb->bdev->dev.name, reason);
+    pr_crit("ext4: %s: %s: the journal is stopped, now read-only\n", j->sb->bdev->dev.name, reason);
     j->sb->flags |= SB_RDONLY;
     EXT4_SB(j->sb)->mount_state |= EXT4_ERROR_FS;
     wake_up_all(&j->wait);

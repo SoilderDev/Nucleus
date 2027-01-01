@@ -75,8 +75,8 @@ bool out_of_memory(void) {
 
         struct mm_struct* mm = process_mm(victim);
 
-        pr_err("mm: out of memory: killing %s[%d], %llu KB\n", victim->comm, victim->pid,
-               largest * PAGE_SIZE / 1024);
+        pr_crit("mm: out of memory: killing %s[%d], %llu KB\n", victim->comm, victim->pid,
+                largest * PAGE_SIZE / 1024);
 
         // Its memory is only freed when nobody else uses it
         for_each_process(p) {

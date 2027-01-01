@@ -239,12 +239,12 @@ static void cache_free_locked(kpage_t* page, void* obj) {
     usize offset = (u8*)obj - slab_base(page);
 
     if (offset % cache->size || offset / cache->size >= cache->objects) {
-        pr_err("slab: %s: invalid free of %p\n", cache->name, obj);
+        pr_crit("slab: %s: invalid free of %p\n", cache->name, obj);
         return;
     }
 
     if (!page->inuse || page->freelist == obj) {
-        pr_err("slab: %s: double free of %p\n", cache->name, obj);
+        pr_crit("slab: %s: double free of %p\n", cache->name, obj);
         return;
     }
 
@@ -518,7 +518,7 @@ void* krealloc(void* ptr, usize size) {
     usize old = ksize(ptr);
 
     if (!old) {
-        pr_err("slab: krealloc of invalid pointer %p\n", ptr);
+        pr_crit("slab: krealloc of invalid pointer %p\n", ptr);
         return NULL;
     }
 
@@ -558,7 +558,7 @@ void kfree(void* ptr) {
         memset(page, 0, sizeof(kpage_t));
         pmm_free_pages((void*)VIRT_TO_PHYS(ptr), pages);
     } else {
-        pr_err("slab: kfree of invalid pointer %p\n", ptr);
+        pr_crit("slab: kfree of invalid pointer %p\n", ptr);
     }
 
     lock_release_irqrestore(&slab_lock, flags);

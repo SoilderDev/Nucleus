@@ -96,8 +96,10 @@ static void activate(struct console* con) {
 
     if (con->active) return;
 
-    while (log_read(&seq, &record, text, sizeof(text)))
-        write_record(con, &record, text, record.length);
+    while (log_read(&seq, &record, text, sizeof(text))) {
+        if (record.level <= log_get_console_level())
+            write_record(con, &record, text, record.length);
+    }
 
     con->active = true;
 }
@@ -297,7 +299,7 @@ static i64 read_log(int action, char* user, int size) {
 }
 
 SYSCALL_DEFINE3(syslog, int, action, char*, buf, int, length) {
-    static enum log_level saved = LOG_DEBUG;
+    static int saved = -1;              // while the console is off
 
     if (action != ACTION_READ_ALL && action != ACTION_SIZE_BUFFER && !capable(CAP_SYSLOG)) return -EPERM;
 
@@ -315,17 +317,23 @@ SYSCALL_DEFINE3(syslog, int, action, char*, buf, int, length) {
         clear_seq = log_next_seq();
         return 0;
     case ACTION_CONSOLE_OFF:
-        log_set_level(LOG_EMERG);
+        if (saved < 0)
+            saved = log_get_console_level();
+
+        log_set_console_level(LOG_EMERG);
         return 0;
     case ACTION_CONSOLE_ON:
-        log_set_level(saved);
+        if (saved >= 0)
+            log_set_console_level(saved);
+
+        saved = -1;
         return 0;
     case ACTION_CONSOLE_LEVEL:
         if (length < 1 || length > 8) return -EINVAL;
 
         // Linux gives the first level that is not shown
-        saved = length - 1;
-        log_set_level(saved);
+        saved = -1;
+        log_set_console_level(length - 1);
         return 0;
     case ACTION_SIZE_UNREAD: {
         char* text = kmalloc(2 * LINE_SIZE + 64);

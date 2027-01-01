@@ -46,7 +46,7 @@ void exfat_error(struct super_block* sb, cstr fmt, ...) {
     pr_err("exfat: %s: error: %s\n", sb->bdev->dev.name, text);
 
     if (!sbi->continue_on_error && !(sb->flags & SB_RDONLY)) {
-        pr_err("exfat: %s: now read-only\n", sb->bdev->dev.name);
+        pr_crit("exfat: %s: now read-only\n", sb->bdev->dev.name);
         sb->flags |= SB_RDONLY;
     }
 }

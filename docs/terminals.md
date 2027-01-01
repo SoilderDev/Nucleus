@@ -32,7 +32,9 @@ Kernel messages go to the registered consoles. `console=` on the [command line](
 console=ttyS0 console=tty0     messages on both, /dev/console is the screen
 ```
 
-Port `0xE9` always gets every message. Before the consoles exist, so does the first serial port.
+Once the first program runs, the consoles only show critical errors (`pr_crit` and worse), so that messages do not get between what people type. `dmesg` still has all of them, and `dmesg -n 8` shows them on the console again.
+
+Port `0xE9` gets every message up to `loglevel=`, also later. Before the consoles exist, so does the first serial port.
 
 The log is kept in memory. `dmesg` and the `syslog` system call read it, and `/dev/kmsg` reads and writes it.
 

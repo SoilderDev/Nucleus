@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/klog.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
 #include <sys/socket.h>
@@ -88,6 +89,7 @@ static void read_cmdline(void) {
 int main(void) {
     int count = 0;
 
+    klogctl(8, NULL, 8); // run.sh looks for messages of the kernel
     mkdir("/tmp", 01777);
     mkdir("/proc", 0555);
     mkdir("/sys", 0555);
