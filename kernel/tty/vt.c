@@ -19,6 +19,7 @@
 #define DEFAULT_COLS 80
 #define DEFAULT_ROWS 25
 #define FRAME_TICKS  10             // between two updates of the screen
+#define BLINK_TIME   500            // ms that a blinking cursor is on, and then off
 #define TAB_SIZE     8
 #define MAX_VALUE    9999
 
@@ -65,6 +66,7 @@ static mutex_t screen_mutex = MUTEX_INIT;
 static struct task_struct* vt_thread = NULL;
 static struct timer_list frame_timer;
 static bool dirty = false;
+static u64 next_blink = 0;         // in ticks, protected by vt_lock
 static u32 pending_work = 0;
 static int pending_switch = -1;
 
@@ -273,10 +275,19 @@ static void default_tabs(struct vt* vt) {
         vt->tabs[i] = 0x0101010101010101ULL;
 }
 
+// Starts the blinking again with a cursor that is on, so that one can follow it while
+// something is written. The caller holds the lock.
+static void restart_blink(struct vt* vt) {
+    vt->cursor_visible_blink = true;
+
+    if (vt == foreground)
+        next_blink = timer_ticks() + BLINK_TIME * TIMER_HZ / 1000;
+}
+
 // Everything that ESC c resets. The caller holds the lock.
 static void reset_state(struct vt* vt) {
     vt->attr = (struct vt_attributes) { .fg = -1, .bg = -1, .charsets = { 'B', 'B' } };
-    vt->autowrap = vt->cursor_visible = true;
+    vt->autowrap = vt->cursor_visible = vt->cursor_blink = vt->cursor_visible_blink = true;
     vt->origin = vt->insert = vt->newline = vt->reverse_screen = false;
     vt->app_cursor = vt->app_keypad = false;
     vt->top = 0;
@@ -435,6 +446,7 @@ static void set_mode(struct vt* vt, bool on) {
                 move_to(vt, 0, on ? vt->top : 0);
                 break;
             case 7: vt->autowrap = on; break;
+            case 12: vt->cursor_blink = on; break;
             case 25: vt->cursor_visible = on; break;
             }
         } else if (!vt->private_mark) {
@@ -702,6 +714,9 @@ static usize vt_write(struct tty_struct* tty, const u8* buf, usize count) {
     for (usize i = 0; vt && i < count; i++)
         process_byte(vt, buf[i]);
 
+    if (vt)
+        restart_blink(vt);
+
     lock_release_irqrestore(&vt_lock, flags);
     vt_mark_dirty();
 
@@ -733,6 +748,7 @@ static void console_write(struct console* con, cstr text, usize length) {
         vt->attr = attr;
         vt->state = state;
         update_attributes(vt);
+        restart_blink(vt);
     }
 
     lock_release_irqrestore(&vt_lock, flags);
@@ -939,7 +955,7 @@ static void redraw(void) {
         if (usable) {
             memcpy(row, vt->lines[y], vt->cols * sizeof(*row));
 
-            if (vt->cursor_visible && vt->y == y)
+            if (vt->cursor_visible && vt->cursor_visible_blink && vt->y == y)
                 row[vt->x].flags |= CELL_CURSOR;
         }
 
@@ -973,8 +989,10 @@ static void redraw(void) {
 static void console_flush(struct console* con) {
     (void)con;
 
-    if (foreground)
+    if (foreground) {
         foreground->kd_mode = KD_TEXT;
+        foreground->cursor_visible_blink = true;
+    }
 
     redraw();
 
@@ -1128,6 +1146,7 @@ void vt_finish_switch(int number) {
     struct vt* old = foreground;
 
     foreground = vt;
+    restart_blink(vt);
 
     if (old)
         old->next = -1;
@@ -1163,7 +1182,22 @@ static void switch_to(int number) {
     vt_finish_switch(number);
 }
 
+static void blink(void) {
+    u64 flags = vt_lock_acquire();
+    struct vt* vt = foreground;
+
+    if (vt && vt->kd_mode == KD_TEXT && vt->cursor_visible && vt->cursor_blink && timer_ticks() >= next_blink) {
+        next_blink = timer_ticks() + BLINK_TIME * TIMER_HZ / 1000;
+        vt->cursor_visible_blink = !vt->cursor_visible_blink;
+        vt_mark_dirty();
+    }
+
+    lock_release_irqrestore(&vt_lock, flags);
+}
+
 static void frame(struct timer_list* timer) {
+    blink();
+
     if (__atomic_load_n(&dirty, __ATOMIC_ACQUIRE))
         wake_up_process(vt_thread);
 

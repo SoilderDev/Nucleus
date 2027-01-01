@@ -22,6 +22,8 @@
 
 The virtual terminals understand the escape codes of `TERM=linux`, including 256 and 24-bit colours, and UTF-8. Ctrl+Alt+Del restarts the machine, or sends `SIGINT` to process 1 after `reboot(RB_DISABLE_CAD)`.
 
+The cursor blinks, and stays on while something is written. `ESC [ ? 12 l` stops the blinking, `ESC [ ? 12 h` starts it again.
+
 ## The system console
 
 Kernel messages go to the registered consoles. `console=` on the [command line](building.md#kernel-command-line) selects them, and the last one given becomes `/dev/console`. Without it, the first that exists is used: `tty0`, `ttyS0`, or port `0xE9`.

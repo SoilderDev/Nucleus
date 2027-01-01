@@ -59,6 +59,8 @@ struct vt {
     u32 fg, bg, flags;              // of new characters, computed from attr
     u64 tabs[VT_MAX_COLS / 64];
     bool autowrap, origin, insert, newline, cursor_visible, reverse_screen;
+    bool cursor_blink;              // ESC [ ? 12 h and l
+    bool cursor_visible_blink;      // false while a blinking cursor is off
     bool app_cursor, app_keypad;
 
     // Parser
